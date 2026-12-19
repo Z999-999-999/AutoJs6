@@ -1,53 +1,47 @@
-# HID 开源方案调研与安排
+# HID 开源方案调研与安排（修订版）
 
-> 需求：服务器做主控，USB 连接手机做触摸/滑动/点击；目前串口/USB 通信，
+> 形态已澄清：不是开发板。一台装 Ubuntu 的主机 USB 直连安卓手机，
+> 主机上启动主控程序，通过 USB 对安卓设备做 OTG 操作，模拟键盘鼠标。
 > 手机与服务器可能不在同一局域网，后期用 WebSocket 远程控制。
-> 安卓端与服务器端一起做，脚本 API 保持 `hidEvent` 不变。
 
-## 候选方案
+## 这是什么原理：AOA 2.0 HID
 
-### A. ESP32-S3 双 USB-C（推荐）
+Ubuntu 主机是 USB Host，手机是 USB 设备。Android Open Accessory 2.0
+允许 USB Host 向手机注册虚拟 HID 设备（键盘、鼠标、触摸屏等），
+手机输入系统把它们当普通外设处理，无需 Root、无需手机端 App。
 
-```text
-服务器主控程序 --串口(CDC)--> ESP32-S3 --原生USB HID Digitizer--> 手机
-手机脚本 --WebSocket(后期)--> 服务器主控程序 --串口--> ESP32-S3 --> 手机
-```
+主控程序通过 libusb 发四类控制请求：
+注册 HID 设备、注销、发送报告描述符、发送输入事件。
+报告描述符决定模拟成什么：键盘、相对/绝对鼠标、多点触摸 Digitizer。
 
-- ESP32-S3 有原生 USB，可声明为标准多点触摸 Digitizer + 键盘，
-  Android 按绝对坐标落点；双 USB-C 板一个口接服务器串口、一个口接手机。
-- 参考：BRANDAY/esp32s3-usb-hid-bridge（MIT）：ESP32-S3 复合 USB 设备，
-  虚拟串口收文本命令，输出键盘/相对鼠标/绝对鼠标；但它是鼠标不是触摸屏，
-  需改造为 Digitizer 才能在安卓上稳定绝对落点与多点触摸。
-- 参考：tapveo/core（Apache-2.0）：ESP32-S3 USB/BLE HID，
-  USB CDC 串口或 Wi-Fi TCP 控制，带 HMAC 认证与 mDNS；
-  偏 iOS 场景，固件与主机思路可借鉴。
-- 结论：固件自研（TinyUSB Digitizer + 键盘 + CDC 串口命令），
-  借鉴上述项目的串口命令与安全释放设计，不直接照搬。
+参考：
+- AOSP 官方 AOA 2.0 文档（协议定义）。
+- AOSP platform_testing 的 aoa-helper（Apache-2.0）：
+  主机侧工具，可无 ADB 向设备发点击、滑动、按键。
+- scrcpy 的 AOA HID 实现（Apache-2.0）：libusb 控制传输注册键盘/鼠标。
 
-### B. CH9329 串口转 HID 芯片（备选）
+## 我们的安排
 
 ```text
-服务器 --USB串口(CH340)--> CH9329 --USB HID 键盘/鼠标--> 手机
+现在（本地 USB）：
+  Ubuntu 主控程序 --USB AOA HID--> 手机（键盘/鼠标/触摸）
+  本地命令入口：CLI / 本地 socket / 串口式文本命令
+
+后期（远程 WS）：
+  手机脚本 hidEvent --WebSocket--> Ubuntu 主控程序 --USB AOA HID--> 手机
+  手机主动外连 wss，解决不在同一局域网/NAT；token 认证、心跳、ACK
 ```
 
-- 参考：sjmf/kvm-serial（MIT）、sunasaji/serial-hid-kvm（MIT）：
-  UART 转 USB HID 键盘/鼠标，串口协议成熟，有 Python 库与 TCP API。
-- 缺点：只有键盘/鼠标，没有真多点触摸 Digitizer；
-  绝对鼠标在部分安卓设备上会被忽略，落点与滑动体验不如方案 A。
-- 适合：已有 CH9329 硬件、只需点击/键盘的场景快速落地。
-
-### C. 纯软件主控（服务器端自研）
-
-无论选 A 还是 B，服务器主控程序都自研，统一协议：
-
-- 现在：串口后端（pyserial/Go serial），命令队列、ACK、超时、STOP_ALL。
-- 后期：WebSocket 服务端，手机脚本主动外连 `wss://服务器`，
-  解决不在同一局域网/NAT 问题；token 认证、心跳、设备注册表、
-  多手机多 HID 设备路由。
+- 服务器端自研主控（Go 或 Python + libusb）：
+  设备发现与 accessory 模式切换、注册键盘+鼠标+多点触摸三类 HID、
+  命令队列、坐标换算（屏幕像素 → Digitizer 逻辑范围）、
+  滑动轨迹插值、STOP_ALL 安全释放、断线重连。
 - 安卓端：`hidEvent.init({transport:"network", centerUrl:"wss://..."})`
-  走 WS；`transport:"usb"`/`"ble"` 走 ESP32 直连。脚本写法不变。
+  走 WS 到主控；脚本 API 与文档保持不变。
+- 不需要 ESP32/CH9329 等额外硬件；Ubuntu 主机直连即可。
+  ESP32-S3/BLE 方案降为无主机场景的后续可选 transport。
 
-## 协议草案（串口与 WS 共用同一命令集）
+## 协议草案（WS 与本地命令共用）
 
 ```json
 {"id":1,"cmd":"click","x":500,"y":800}
@@ -58,12 +52,11 @@
 ```
 
 响应：`{"id":1,"ok":true}` 或 `{"id":1,"ok":false,"error":"..."}`。
-坐标用手机屏幕像素坐标，固件/主控按 Digitizer 逻辑范围换算；
-连接时上报屏幕宽高与方向。
+连接时手机上报屏幕宽高与方向，主控据此换算坐标。
 
-## 安排顺序
+## 待验证
 
-1. YOLO 接入（进行中）→ OCR 接入 → HID。
-2. HID 先做服务器主控串口后端 + ESP32-S3 Digitizer 固件，
-   安卓端 `hidEvent` network transport 对接。
-3. 再加 WebSocket 远程通道与认证；BLE/USB 直连 transport 后补。
+- 目标手机是否支持 AOA accessory 模式（个别厂商可能禁用）。
+- accessory 模式下 ADB 是否同时可用（影响截图/调试通道）。
+- 多点触摸 Digitizer 描述符在目标机上的落点与横竖屏行为。
+- Ubuntu 主机 USB 权限（udev 规则）与多手机同时连接的设备区分。
