@@ -71,6 +71,9 @@ private val modules = listOf(
     "expandable-layout",
     "expandable-recyclerview",
     "recyclerview-flexibledivider",
+    "feature-api",
+    "feature-yolo",
+    "feature-hid",
 )
 
 private val libs = listOf(
