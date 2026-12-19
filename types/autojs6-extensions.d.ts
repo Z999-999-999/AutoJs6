@@ -1,0 +1,186 @@
+/**
+ * AutoJs6 二开项目脚本 API 类型声明（草案）
+ * OCR / YOLO / HID 内置接口，供编辑器补全与文档生成使用。
+ */
+
+type Backend = "auto" | "cpu" | "vulkan";
+type BindCpu = "ALL" | "BIG" | "LITTLE";
+
+interface Point {
+  x: number;
+  y: number;
+}
+
+/* ---------------- OCR ---------------- */
+
+interface OcrConfig {
+  /** 引擎类型，首版为 PP-OCRv6 NCNN */
+  type: "paddleOcrNcnnV6";
+  /** 模型档位，默认 small */
+  modelTier?: "tiny" | "small" | "medium";
+  /** CPU 线程数 */
+  numThread?: number;
+  /** 图像外接白框，默认 32 */
+  padding?: number;
+  /** 长边缩放，默认 640，0 表示不缩放 */
+  maxSideLen?: number;
+  /** 推理后端，默认 auto */
+  backend?: Backend;
+  /** 外部模型目录，不填用内置模型 */
+  modelsDir?: string;
+  detName?: string;
+  recName?: string;
+  keysName?: string;
+}
+
+interface OcrExtra {
+  region?: { x: number; y: number; width: number; height: number };
+  minConfidence?: number;
+  [key: string]: unknown;
+}
+
+interface OcrResultItem {
+  label: string;
+  confidence: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  center: Point;
+}
+
+interface OcrInstance {
+  initOcr(config: OcrConfig): boolean;
+  ocrBitmap(bitmap: unknown, timeout?: number, extra?: OcrExtra): OcrResultItem[];
+  ocrImage(image: unknown, timeout?: number, extra?: OcrExtra): OcrResultItem[];
+  getErrorMsg(): string | null;
+  releaseAll(): boolean;
+}
+
+declare const ocr: {
+  newOcr(): OcrInstance;
+};
+
+/* ---------------- YOLO ---------------- */
+
+interface YoloConfig {
+  modelName: string;
+  inputSize: number;
+  confThreshold: number;
+  iouThreshold: number;
+  bindCpu: BindCpu;
+  /** 1 启用 Vulkan，0 关闭，"auto" 自动选择 */
+  useVulkanCompute: 0 | 1 | "auto";
+  labels: string[];
+  num_thread?: number;
+  [key: string]: unknown;
+}
+
+interface YoloResultItem {
+  name: string;
+  classId: number;
+  confidence: number;
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  center: Point;
+}
+
+interface Yolov8Instance {
+  getDefaultConfig(
+    modelName: string,
+    inputSize: number,
+    confThreshold: number,
+    iouThreshold: number,
+    bindCpu: BindCpu,
+    useVulkanCompute: 0 | 1 | "auto",
+    labels: string[]
+  ): YoloConfig;
+  initYoloModel(config: YoloConfig, paramPath: string, binPath: string): boolean;
+  detectBitmap(bitmap: unknown, labels?: string[]): YoloResultItem[];
+  detectImage(image: unknown, labels?: string[]): YoloResultItem[];
+  getErrorMsg(): string | null;
+  release(): boolean;
+}
+
+declare const yolov8Api: {
+  newYolov8(): Yolov8Instance;
+};
+
+/* ---------------- HID ---------------- */
+
+interface HidConfig {
+  transport: "ble" | "usb" | "network";
+  /** BLE 设备名，空表示用设置中保存的设备 */
+  deviceName?: string;
+  /** 网络主控地址，transport=network 时使用 */
+  centerUrl?: string;
+  timeout?: number;
+}
+
+interface HidTouchPoint {
+  /** 0 按下，1 弹起，2 移动 */
+  action: 0 | 1 | 2;
+  x: number;
+  y: number;
+  /** 手指编号，从 1 起 */
+  pointer: number;
+  /** 该动作延迟毫秒 */
+  delay: number;
+}
+
+interface HidEventApi {
+  init(config: HidConfig): boolean;
+  isConnected(): boolean;
+  close(): boolean;
+  getErrorMsg(): string | null;
+
+  clickPoint(x: number, y: number): boolean;
+  doubleClickPoint(x: number, y: number): boolean;
+  press(x: number, y: number, delay: number): boolean;
+  swipe(x1: number, y1: number, x2: number, y2: number, duration: number): boolean;
+  multiTouch(points: HidTouchPoint[], timeout: number): boolean;
+  touchDown(x: number, y: number): boolean;
+  touchMove(x: number, y: number): boolean;
+  touchUp(x: number, y: number): boolean;
+
+  home(): boolean;
+  back(): boolean;
+  recents(): boolean;
+  openNotification(): boolean;
+
+  keyPress(modifier: string, keyCode: number): boolean;
+  keyPressChar(modifier: string, char: string): boolean;
+
+  /* 兼容别名 */
+  setHidCenter(url: string): boolean;
+  initUsbDevice(): boolean;
+  closeUsbDevice(): boolean;
+  initUsbDeviceByUsb(): boolean;
+  clickPointByUsb(x: number, y: number): boolean;
+  doubleClickPointByUsb(x: number, y: number): boolean;
+  pressByUsb(x: number, y: number, delay: number): boolean;
+  swipeByUsb(x1: number, y1: number, x2: number, y2: number, duration: number): boolean;
+  multiTouchByUsb(points: HidTouchPoint[], timeout: number): boolean;
+  homeByUsb(): boolean;
+  backByUsb(): boolean;
+  recentAppsByUsb(): boolean;
+  openNotificationByUsb(): boolean;
+}
+
+declare const hidEvent: HidEventApi;
+
+interface BleEventApi extends HidEventApi {
+  startConnect(deviceName: string, autoReconnect: boolean, timeout: number): boolean;
+  stopConnect(): boolean;
+  doubleClick(x: number, y: number, interval: number): boolean;
+}
+
+declare const bleEvent: BleEventApi;
+
+/* ---------------- 功能勾选 ---------------- */
+
+declare const features: {
+  isAvailable(feature: "ocr" | "yolo" | "hid"): boolean;
+};
