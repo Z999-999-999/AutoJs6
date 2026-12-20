@@ -71,6 +71,43 @@ val yoloR6ReleaseAndroidTest = providers.gradleProperty(yoloR6ReleaseAndroidTest
     }
     .orElse(false)
 val buildConfigFieldNameIsInrt = "is${flavorNameInrt.uppercaseFirstChar()}"
+
+// Selectable feature packs (OCR / YOLO / HID). The host app flavor always
+// packages all three (本体开发全开); the inrt packaged-app template
+// packages none by default and only the ticked ones when a template build
+// passes them explicitly, e.g.
+//   ./gradlew :app:assembleInrtRelease -Pfeature.ocr=true -Pfeature.hid=true
+// One source drives the inrt dependencies (below), the inrt BuildConfig
+// FEATURE_* fields and FeatureAppWiring's registry/providers, so the
+// three cannot drift apart. The default (none) template must stay within
+// the inrt-slim size budget (tools/size/inrt-size-budget.json): pulling
+// the engines + NCNN stub into every template is what the package gates
+// in Android CI reject.
+fun featureSelectionProperty(name: String): Boolean =
+    providers.gradleProperty(name)
+        .map { value ->
+            value.trim().toBooleanStrictOrNull()
+                ?: throw GradleException("$name must be true or false; was '$value'")
+        }
+        .orElse(false)
+        .get()
+val featureOcrInTemplate = featureSelectionProperty("feature.ocr")
+val featureYoloInTemplate = featureSelectionProperty("feature.yolo")
+val featureHidInTemplate = featureSelectionProperty("feature.hid")
+val featureTemplateId = listOfNotNull(
+    "ocr".takeIf { featureOcrInTemplate },
+    "yolo".takeIf { featureYoloInTemplate },
+    "hid".takeIf { featureHidInTemplate },
+).joinToString("-").ifEmpty { "none" }
+providers.gradleProperty("feature.templateId").orNull?.let { requested ->
+    if (requested != featureTemplateId) {
+        throw GradleException(
+            "feature.templateId=$requested does not match " +
+                "feature.ocr=$featureOcrInTemplate feature.yolo=$featureYoloInTemplate " +
+                "feature.hid=$featureHidInTemplate (derived templateId=$featureTemplateId)",
+        )
+    }
+}
 val buildTypeNames = listOf(buildTypeDebug, buildTypeRelease)
 val releaseFlavorNames = listOf(flavorNameApp, flavorNameInrt)
 val supportedResourceLocales = setOf(
@@ -1096,14 +1133,41 @@ dependencies /* Build Logic */ {
 }
 
 dependencies /* Feature packs (ocr / yolo / hid) */ {
-    // Selectable feature packs. First integration: host app includes all
-    // three; ticked packaging must later make these conditional together
-    // with FeatureAppWiring's registrations/providers.
+    // feature-api (registry/stubs) and feature-bridge (script globals) are
+    // always packaged so ocr.newOcr / yolov8Api / hidEvent / bleEvent /
+    // features always exist and unticked calls fail with
+    // FEATURE_NOT_INCLUDED instead of a missing-symbol crash.
     implementation(project(":modules:feature-api"))
     implementation(project(":modules:feature-bridge"))
-    implementation(project(":modules:feature-ocr"))
-    implementation(project(":modules:feature-yolo"))
-    implementation(project(":modules:feature-hid"))
+    // Engines/transports: the host app always packages all three; the inrt
+    // template packages only the ticked ones (-Pfeature.*, default none)
+    // and compiles against the rest (inrtCompileOnly, the same pattern the
+    // inrt flavor already uses for host-only libraries), so main-source
+    // wiring still compiles but no unticked implementation class, native
+    // library or manifest permission enters the template APK. feature-ncnn
+    // arrives transitively via feature-ocr/feature-yolo, so the shared
+    // NCNN runtime is present iff OCR or YOLO is packaged, exactly once.
+    // Caveat (no R8 in release): the wiring dex keeps class references to
+    // unpackaged engines; guarded by the BuildConfig FEATURE_* constants
+    // they are never resolved at runtime in the template.
+    "appImplementation"(project(":modules:feature-ocr"))
+    "appImplementation"(project(":modules:feature-yolo"))
+    "appImplementation"(project(":modules:feature-hid"))
+    if (featureOcrInTemplate) {
+        "inrtImplementation"(project(":modules:feature-ocr"))
+    } else {
+        "inrtCompileOnly"(project(":modules:feature-ocr"))
+    }
+    if (featureYoloInTemplate) {
+        "inrtImplementation"(project(":modules:feature-yolo"))
+    } else {
+        "inrtCompileOnly"(project(":modules:feature-yolo"))
+    }
+    if (featureHidInTemplate) {
+        "inrtImplementation"(project(":modules:feature-hid"))
+    } else {
+        "inrtCompileOnly"(project(":modules:feature-hid"))
+    }
 }
 
 dependencies /* Archived */ {
@@ -1237,6 +1301,12 @@ android {
             versionName = versions.appVersionName
             buildConfigField("String", "CHANNEL", "\"$flavorNameApp\"")
             buildConfigField("boolean", buildConfigFieldNameIsInrt, "false")
+            // Host app: every feature pack is packaged (see the feature
+            // selection vals above); FeatureAppWiring reads these fields.
+            buildConfigField("boolean", "FEATURE_OCR", "true")
+            buildConfigField("boolean", "FEATURE_YOLO", "true")
+            buildConfigField("boolean", "FEATURE_HID", "true")
+            buildConfigField("String", "FEATURE_TEMPLATE_ID", "\"ocr-yolo-hid\"")
             val authorities = "org.autojs.autojs6.fileprovider"
             buildConfigField("String", buildConfigFieldNameFileProviderAuthority, "\"$authorities\"")
             manifestPlaceholders.putAll(
@@ -1262,6 +1332,12 @@ android {
 
             buildConfigField("String", "CHANNEL", "\"$flavorNameInrt\"")
             buildConfigField("boolean", buildConfigFieldNameIsInrt, "true")
+            // Packaged-app template: only the ticked feature packs (the
+            // -Pfeature.* selection above, default none).
+            buildConfigField("boolean", "FEATURE_OCR", featureOcrInTemplate.toString())
+            buildConfigField("boolean", "FEATURE_YOLO", featureYoloInTemplate.toString())
+            buildConfigField("boolean", "FEATURE_HID", featureHidInTemplate.toString())
+            buildConfigField("String", "FEATURE_TEMPLATE_ID", "\"$featureTemplateId\"")
             val authorities = "org.autojs.autojs6.$flavorNameInrt.fileprovider"
             buildConfigField("String", buildConfigFieldNameFileProviderAuthority, "\"$authorities\"")
 

@@ -1,6 +1,7 @@
 package org.autojs.autojs.runtime.api.modules.feature
 
 import org.autojs.autojs.runtime.ScriptRuntime
+import org.autojs.autojs6.BuildConfig
 import org.autojs.feature.api.Feature
 import org.autojs.feature.api.FeatureRegistry
 import org.autojs.feature.bridge.FeatureBridge
@@ -24,13 +25,14 @@ import org.autojs.feature.yolo.YoloEngine
 /**
  * App-layer wiring of the selectable feature packs into one script runtime.
  *
- * First integration step (本体开发全开): the app depends on
- * feature-ocr / feature-yolo / feature-hid unconditionally, all three
- * features are registered, and every provider is wired. The ticked
- * packaging step must later make the dependencies + registrations +
- * providers conditional together (per flavor / build property); until
- * then `features.isAvailable(...)` is always true in the host app and
- * FEATURE_NOT_INCLUDED only fires in builds that drop a provider.
+ * The selection comes from BuildConfig.FEATURE_OCR/YOLO/HID, generated
+ * from the same source that switches the Gradle dependencies: the host
+ * app flavor packages all three (本体开发全开), the inrt packaged-app
+ * template packages only the ticked ones (-Pfeature.* at template build
+ * time, default none) and compiles against the rest. Registry, providers
+ * and dependencies therefore always agree, and `features.isAvailable(...)`
+ * tells the truth in every build: an unpackaged feature has no provider
+ * wired and the bridge throws FEATURE_NOT_INCLUDED on first use.
  *
  * installOcrGlobal = false: upstream already owns the `ocr` global;
  * `ocr.newOcr()` is added to the upstream OcrModule and forwards to
@@ -40,14 +42,30 @@ object FeatureAppWiring {
 
     /** One Globals per ScriptRuntime; HID state is therefore per-script. */
     fun createGlobals(runtime: ScriptRuntime): FeatureBridge.Globals {
-        FeatureRegistry.register(Feature.OCR)
-        FeatureRegistry.register(Feature.YOLO)
-        FeatureRegistry.register(Feature.HID)
+        if (BuildConfig.FEATURE_OCR) FeatureRegistry.register(Feature.OCR)
+        if (BuildConfig.FEATURE_YOLO) FeatureRegistry.register(Feature.YOLO)
+        if (BuildConfig.FEATURE_HID) FeatureRegistry.register(Feature.HID)
         return FeatureBridge.Globals(
             FeatureBridgeConfig(
-                ocrProvider = OcrProvider { OcrEngine(ScriptRuntime.applicationContext) },
-                yoloProvider = YoloProvider { YoloEngine() },
-                hidTransportFactory = AppHidTransportFactory,
+                // Unpackaged: provider stays null and the engine class is
+                // compileOnly in this flavor, i.e. absent from the APK;
+                // the branch is a BuildConfig constant, so it is never
+                // taken at runtime.
+                ocrProvider = if (BuildConfig.FEATURE_OCR) {
+                    OcrProvider { OcrEngine(ScriptRuntime.applicationContext) }
+                } else {
+                    null
+                },
+                yoloProvider = if (BuildConfig.FEATURE_YOLO) {
+                    YoloProvider { YoloEngine() }
+                } else {
+                    null
+                },
+                hidTransportFactory = if (BuildConfig.FEATURE_HID) {
+                    AppHidTransportFactory
+                } else {
+                    null
+                },
                 screenSizeProvider = {
                     val metrics = ScriptRuntime.applicationContext.resources.displayMetrics
                     metrics.widthPixels to metrics.heightPixels
