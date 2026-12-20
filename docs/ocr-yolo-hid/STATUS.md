@@ -1,0 +1,112 @@
+# OCR / YOLO / HID 完成度与真机调试清单
+
+> 更新：2026-12-20。口径：**代码/文档已写 ≠ 已验证**。未标注「已验证」的
+> 一律按未验证处理；真机项在拿到手机与 Ubuntu 主控后逐项勾选并回填结果
+> （设备型号、Android 版本、数据、结论）。
+> 相关：[ARCHITECTURE.md](ARCHITECTURE.md) · [SCRIPT-API-SPEC.md](SCRIPT-API-SPEC.md) ·
+> [IMPLEMENTATION-PLAN.md](IMPLEMENTATION-PLAN.md) · [PACKAGING.md](PACKAGING.md) ·
+> [PHASE0-CHECKLIST.md](PHASE0-CHECKLIST.md)
+
+## 1. 完成度总览
+
+图例：✅ 已完成并验证 · 🟡 已写未验证 · ⬜ 未开始
+
+| 领域 | 项 | 状态 | 备注 |
+|---|---|---|---|
+| 决策 | 单机版、AutoJs6 二开、单 APK 内置、可勾选 | ✅ | 已定版，不做双包 |
+| 决策 | OCR PP-OCRv6 small FP16 + NCNN、arm64、Auto CPU/Vulkan | ✅ | 均衡配置 |
+| 决策 | YOLO 首版复用现有 YOLOv8s NCNN 权重（param+bin），YOLO11 预留、YOLO26 后续 | ✅ | 权重精度（FP16/FP32）未确认 |
+| 决策 | HID 形态：Ubuntu 主机 USB 直连（OTG/AOA 模拟键鼠）+ 后期 WebSocket 远程 | ✅ | transport 抽象：ble/usb/network |
+| 仓库 | fork 同步上游 6.8.1、`feature/ocr-yolo-hid` 分支、首批文档/schema/示例/类型声明 | ✅ | 已提交 |
+| 文档 | 架构蓝图、脚本 API 规范、实施计划、Phase 0 清单、YOLO 核查/草案 | 🟡 | 随实现同步修订 |
+| 文档 | 打包说明 PACKAGING.md（8 模板/权限/模型/包体估算） | 🟡 | 包体为估算，待实测回填 |
+| 配置 | `schemas/project-features.schema.json` | 🟡 | 与解析器字段一致性待单测覆盖 |
+| 代码 | `modules/feature-api`：FeatureRegistry / FEATURE_NOT_INCLUDED 桩 | 🟡 | 未构建验证 |
+| 代码 | `ProjectFeatures.kt`：project.json features 解析、模板 id、权限导出、合并预勾选 | 🟡 | 纯 JVM 逻辑，待单测 |
+| 代码 | `FeatureScanner.kt`：脚本扫描预勾选（忽略注释/字符串、transport 推断） | 🟡 | 纯 JVM 逻辑，待单测 |
+| 代码 | `modules/feature-yolo`：YoloConfig / YoloDecoder（解码+NMS） | 🟡 | 待 golden 图片验证 |
+| 代码 | `modules/feature-hid`：HidTransport 抽象与类型 | 🟡 | 仅接口层 |
+| 代码 | `feature-ncnn` 共用运行时封装 | ⬜ | OCR/YOLO 共用加载/线程/Vulkan |
+| 代码 | `feature-ocr` PP-OCRv6 NCNN 实现 | ⬜ | det/rec/keys、档位切换 |
+| 代码 | YOLO NCNN JNI 推理接入 | ⬜ | 现有权重直接导入验证在前 |
+| 代码 | HID 安卓端 transport 实现（usb/AOA、network/WS、ble） | ⬜ | 顺序：先 usb，再 network，ble 视需求 |
+| 代码 | Ubuntu 主控程序（AOA 模拟键鼠 + WS 服务端） | ⬜ | 与安卓端协议一并定版 |
+| 代码 | 脚本 API 桥接（ocr/yolov8Api/hidEvent/bleEvent/features 注册） | ⬜ | 本体与 inrt 共用注册代码 |
+| 打包 | inrt 8 模板 flavor/条件依赖裁剪 | ⬜ | CI 草案已备（`.yml.draft` 不触发） |
+| 打包 | 打包 UI 勾选 + 扫描预勾选 + 模型内嵌/外置 | ⬜ | 逻辑层已备（解析/扫描/合并） |
+| 打包 | Manifest 权限按勾选裁剪与校验 | ⬜ | 期望值已由纯逻辑导出 |
+| 测试 | 单元测试（解析/扫描/解码） | ⬜ | 纯 JVM，先行补齐 |
+| 测试 | 真机调试（§2 清单） | ⬜ | 待手机 + Ubuntu 主机 |
+
+## 2. 真机调试清单
+
+每项记录：设备/系统版本、构建（模板 id + commit）、步骤、实测数据、结论。
+失败项开 issue 并链接回本表，不口头「应该可以」。
+
+### 2.1 AOA / USB HID 支持
+
+- [ ] 手机型号与 Android 版本登记；USB OTG 供电/充电共存方式确认
+- [ ] Ubuntu 主机识别手机（AOA 模式切换成功），主控程序可下发键鼠事件
+- [ ] 键盘：普通键、修饰键组合、Home/Back/Recents 等系统键行为
+- [ ] 鼠标/触控：点击、双击、长按、滑动、多点触摸（Digitizer 绝对坐标）
+- [ ] 坐标映射：屏幕分辨率/旋转/刘海下归一化坐标换算正确
+- [ ] 插拔恢复：拔线重插、锁屏唤醒、主控重启后自动恢复连接
+- [ ] 异常释放：脚本停止/主控崩溃时所有触点与按键释放（stopAll）
+
+### 2.2 ADB 共存
+
+- [ ] AOA 占用 USB 时 ADB（USB 调试）是否可用；不可用时的替代
+      （无线 ADB / 分时切换）流程定版并写文档
+- [ ] 开发者调试流程：装包、看日志、传模型文件在 AOA 连接下可完成
+- [ ] USB 授权弹窗行为：首次/每次、记住授权、不同 ROM 差异
+
+### 2.3 NCNN 精度与耗时（OCR / YOLO）
+
+- [ ] YOLO：现有 YOLOv8s 权重（`yolov8s-640`，conf 0.25 / IoU 0.35 /
+      类别 `aixin`、`pinglun`）golden 图片检出与闭源软件结果对照
+      （框、类别、置信度容差内一致）；权重精度 FP16/FP32 确认
+- [ ] OCR：PP-OCRv6 small FP16 与官方 ONNX 对照（识别文本、置信度）
+- [ ] 耗时：OCR det/rec、YOLO 单帧，CPU（线程数 1/2/4、绑核 ALL/BIG/LITTLE）
+      与 Vulkan 分别测，定 Auto 策略阈值；记录冷启动（模型加载）耗时
+- [ ] 内存与发热：连续推理 10 分钟内存占用、降频情况
+- [ ] 截图链路：无障碍截图/MediaProjection 帧到推理输入的转换耗时
+
+### 2.4 Digitizer 落点精度
+
+- [ ] 九宫格落点测试：目标点 vs 实际落点误差（像素），含屏幕四角/边缘
+- [ ] 滑动轨迹跟随：快速滑动、折线轨迹的采样与插值平滑度
+- [ ] 多点触摸：双指缩放/旋转场景下 pointer id 稳定性
+- [ ] 与无障碍点击对照：同一脚本两种输入后端的落点/时序差异
+- [ ] 若走相对鼠标模式：校准流程与漂移量（Digitizer 绝对坐标为优先方案）
+
+### 2.5 打包实测（8 模板）
+
+- [ ] 8 种组合模板均可构建、安装、启动；`templateId` 与勾选一致
+- [ ] 都不勾：三接口抛 `FEATURE_NOT_INCLUDED`，无蓝牙权限，包体最小
+- [ ] 只勾 YOLO：含模型（内嵌）离线检出；无 OCR 模型、无蓝牙权限
+- [ ] 只勾 HID+usb：无蓝牙权限；HID+ble：蓝牙权限齐全（含 ≤11 声明）
+- [ ] 全勾：OCR/YOLO/HID 示例离线运行
+- [ ] 模型外置模式：缺失/损坏模型时错误提示明确，不崩溃
+- [ ] 实测包体回填 PACKAGING.md §7，替换估算并设 CI 增量门禁
+- [ ] 预勾选：示例脚本扫描结果与人工勾选一致（ocr/yolo/hid 各一）
+
+### 2.6 模型校验
+
+- [ ] param/bin 配对校验：错配、截断、空文件均被拦截并报错
+- [ ] 输入尺寸与脚本 `inputSize=640`、类别数与 `labels` 长度一致性校验
+- [ ] OCR det/rec/keys 同档位成组校验，混搭档位被拦截
+- [ ] 内嵌模型哈希清单：打包写入、运行时校验、篡改可检出
+- [ ] 外置模型路径（`/sdcard/model.ncnn.param` 等）权限与 scoped storage 兼容
+
+### 2.7 WebSocket 远程（后期）
+
+- [ ] 手机与主控不同局域网下 WS 连接、断线重连、心跳与超时
+- [ ] 指令时延与抖动对点击/滑动的影响；轨迹下发（整段轨迹 vs 逐点）
+- [ ] 鉴权：token 配对，未授权连接拒绝；明文/加密传输取舍定版
+
+## 3. 下一步顺序（已定）
+
+1. 代码先行：YOLO → OCR → HID 全功能开发完整（不依赖真机部分先做完，
+   纯逻辑补单测）。
+2. 打包链路：inrt 条件依赖 + 8 模板 + 勾选 UI 接入解析/扫描逻辑。
+3. 真机阶段：按 §2 清单逐项验证并回填，CI 草案改名启用。

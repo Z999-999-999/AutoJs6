@@ -1,0 +1,124 @@
+# DRAFT — intentionally suffixed `.yml.draft` so GitHub Actions does NOT run it.
+# Rename to `feature-templates.yml` only after: (1) inrt flavor/conditional
+# dependencies for feature modules land, (2) a maintainer approves CI cost
+# (8 template builds), (3) placeholder steps below are replaced with the real
+# Gradle tasks verified locally. Do not enable by accident in a docs PR.
+#
+# Purpose: prebuild the 8 inrt packaging templates (OCR/YOLO/HID on/off),
+# verify each template's permission set and size delta, and publish them as
+# artifacts the host app's packaging flow can pick by templateId.
+# See docs/ocr-yolo-hid/PACKAGING.md.
+
+name: feature-templates (draft)
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload_artifacts:
+        description: "Upload template APKs as artifacts"
+        type: boolean
+        default: false
+  # TODO(enable-later): push on feature/** + tags, once build time is known.
+  # push:
+  #   branches: ["feature/**"]
+  #   paths:
+  #     - "modules/feature-*/**"
+  #     - "app/src/inrt/**"
+  #     - ".github/workflows/feature-templates.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: feature-templates-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  templates:
+    name: template ${{ matrix.template }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { template: none,         ocr: false, yolo: false, hid: false }
+          - { template: ocr,          ocr: true,  yolo: false, hid: false }
+          - { template: yolo,         ocr: false, yolo: true,  hid: false }
+          - { template: hid,          ocr: false, yolo: false, hid: true }
+          - { template: ocr-yolo,     ocr: true,  yolo: true,  hid: false }
+          - { template: ocr-hid,      ocr: true,  yolo: false, hid: true }
+          - { template: yolo-hid,     ocr: false, yolo: true,  hid: true }
+          - { template: ocr-yolo-hid, ocr: true,  yolo: true,  hid: true }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle/libs.versions.toml') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      # PLACEHOLDER: replace with the real inrt template task once flavors /
+      # conditional feature dependencies exist. The -P properties are the
+      # proposed contract between CI, the host build and the packaging UI:
+      # they mirror project.json `features.*.enabled`.
+      - name: Build inrt template (${{ matrix.template }})
+        run: |
+          echo "TODO: ./gradlew :app:assembleInrtRelease \\"
+          echo "  -Pfeature.ocr=${{ matrix.ocr }} \\"
+          echo "  -Pfeature.yolo=${{ matrix.yolo }} \\"
+          echo "  -Pfeature.hid=${{ matrix.hid }} \\"
+          echo "  -Pfeature.templateId=${{ matrix.template }}"
+          echo "Placeholder only — no build is performed by this draft."
+          exit 1
+
+      # PLACEHOLDER: dump merged manifest permissions and assert against
+      # ProjectFeatures.additionalPermissions() expectations, e.g.
+      # Bluetooth permissions present iff hid=true (ble transport in template).
+      - name: Verify permissions (${{ matrix.template }})
+        if: false
+        run: |
+          echo "TODO: aapt2 dump permissions <template.apk> > permissions.txt"
+          echo "TODO: assert BLUETOOTH_* present iff hid template with ble"
+
+      # PLACEHOLDER: record APK size; compare against the `none` template to
+      # backfill the size table in docs/ocr-yolo-hid/PACKAGING.md §7 and
+      # fail on unexpected growth.
+      - name: Record template size (${{ matrix.template }})
+        if: false
+        run: |
+          echo "TODO: stat -c%s <template.apk> | tee size-${{ matrix.template }}.txt"
+
+      - name: Upload template artifact
+        if: ${{ inputs.upload_artifacts }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: inrt-template-${{ matrix.template }}
+          path: |
+            **/outputs/apk/**/inrt*.apk
+            size-${{ matrix.template }}.txt
+            permissions.txt
+          if-no-files-found: warn
+          retention-days: 14
+
+  # PLACEHOLDER: aggregate the 8 sizes/permissions into one report comment /
+  # artifact after the matrix job, once real builds exist.
+  report:
+    name: size & permission report (placeholder)
+    needs: templates
+    if: false
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "TODO aggregate matrix results"

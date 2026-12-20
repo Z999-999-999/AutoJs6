@@ -1,0 +1,188 @@
+# 功能勾选与单 APK 打包
+
+> 状态：设计 + 纯逻辑实现（`ProjectFeatures.kt` / `FeatureScanner.kt`），
+> 模板构建与打包 UI 待接入；包体数字为**估算**，须以真机/CI 实测校准
+> （见 [STATUS.md](STATUS.md) 真机调试清单）。
+> 配置 schema：`schemas/project-features.schema.json`；
+> 脚本 API：[SCRIPT-API-SPEC.md](SCRIPT-API-SPEC.md)。
+
+## 1. 原则
+
+- **单 APK 内置**：勾选的功能代码、native 库、模型直接合并进包体；
+  不做「脚本 APK + 插件 APK」双包，独立 APK 离线可运行。
+- **可勾选**：OCR / YOLO / HID 三个开关，本体开发与打包独立 APK 共用
+  同一份勾选（`project.json` 的 `features` 字段）。
+- **不勾不打包**：未勾选功能无代码、无 native 库、无模型、无相关权限；
+  脚本调用对应接口抛 `FEATURE_NOT_INCLUDED` 并提示勾选位置，
+  而不是符号缺失崩溃（`feature-api` 桩永远包含）。
+- **预勾选**：打包界面扫描脚本 `ocr.` / `yolov8Api.` / `hidEvent.` /
+  `bleEvent.` 自动预勾选（`FeatureScanner`，忽略注释与字符串字面量）；
+  扫描只能**打开**开关、不能关掉用户已勾选的功能，用户可手动改。
+- **ABI**：含 NCNN 的模板仅 `arm64-v8a`；都不勾的模板沿用上游 ABI 策略。
+
+## 2. 配置（project.json）
+
+```json
+{
+  "features": {
+    "ocr":  { "enabled": true,  "modelTier": "small", "embedModel": true },
+    "yolo": { "enabled": true,  "family": "yolov8", "variant": "s",
+              "embedModel": true, "modelDir": "models/yolo" },
+    "hid":  { "enabled": true,  "transports": ["usb", "network"] }
+  }
+}
+```
+
+| 字段 | 取值 | 默认 | 说明 |
+|---|---|---|---|
+| `ocr.enabled` | bool | `false` | PP-OCRv6 NCNN |
+| `ocr.modelTier` | `tiny`/`small`/`medium` | `small` | FP16，精度/体积均衡档 |
+| `ocr.embedModel` | bool | `true` | 模型内嵌 assets / 外置目录 |
+| `yolo.enabled` | bool | `false` | 首版兼容现有 YOLOv8s NCNN 权重 |
+| `yolo.family` | `yolov8`/`yolo11`/`yolo26` | `yolov8` | `yolo11` 为预留 profile，`yolo26` 为后续可选升级 |
+| `yolo.variant` | `n`/`s`/`m`/`l`/`x` | `s` | 与自备权重对应 |
+| `yolo.embedModel` | bool | `true` | 同 OCR |
+| `yolo.modelDir` | string | — | 项目内模型目录（`model.ncnn.param` + `model.ncnn.bin`） |
+| `hid.enabled` | bool | `false` | HID 输入 |
+| `hid.transports` | `ble`/`usb`/`network` 数组 | `["ble"]` | 见 §5，可多选 |
+
+解析由 `ProjectFeaturesParser` 完成（纯 JVM、手写最小 JSON 解析，
+不依赖 org.json，可单测）；未知键/非法枚举不抛异常，收集为
+`FeatureConfigIssue` 在打包界面提示并回退默认值。无 `features` 字段的
+旧项目 = 三个都不勾。
+
+## 3. 8 种模板矩阵
+
+CI 预构建 8 个 inrt 模板（`templateId` 固定顺序 ocr→yolo→hid），
+手机端打包时按勾选选模板 → 注入脚本与模型 → 改包名/应用名/图标 → 签名。
+模板只含代码与运行时，**模型在注入阶段按 `embedModel` 决定是否写入**，
+因此同一模板可服务内嵌/外置两种选择。
+
+| # | templateId | OCR | YOLO | HID | 含 NCNN 运行时 | 含模块 |
+|---|---|---|---|---|---|---|
+| 0 | `none` | – | – | – | – | feature-api（桩） |
+| 1 | `ocr` | ✓ | – | – | ✓ | + feature-ncnn, feature-ocr |
+| 2 | `yolo` | – | ✓ | – | ✓ | + feature-ncnn, feature-yolo |
+| 3 | `hid` | – | – | ✓ | – | + feature-hid |
+| 4 | `ocr-yolo` | ✓ | ✓ | – | ✓（共用一份） | + feature-ncnn, feature-ocr, feature-yolo |
+| 5 | `ocr-hid` | ✓ | – | ✓ | ✓ | + feature-ncnn, feature-ocr, feature-hid |
+| 6 | `yolo-hid` | – | ✓ | ✓ | ✓ | + feature-ncnn, feature-yolo, feature-hid |
+| 7 | `ocr-yolo-hid` | ✓ | ✓ | ✓ | ✓（共用一份） | 全部 |
+
+要点：
+
+- NCNN 运行时 OCR/YOLO **共用一份**，`ocr-yolo` 不是两个单功能包体之和。
+- HID 为纯 Kotlin 为主（BLE/USB/WS 通讯），增量最小；其体积主要来自
+  transport 实现而非 native 库。
+- 本体开发版等价于 `ocr-yolo-hid` 全勾（或按开发者设置裁剪的精简版）。
+
+CI 草案见 `.github/workflows/feature-templates.yml.draft`
+（`.draft` 后缀不触发，定版后改名启用）。
+
+## 4. 权限差异清单
+
+基线权限（无障碍、悬浮窗、截图等）由上游模板决定，三功能在此之上
+**只增不减**；下表为勾选带来的差异，由
+`ProjectFeatures.additionalPermissions()` / `additionalUsesFeatures()`
+纯逻辑导出，打包与 CI 校验共用同一份定义，避免文档与代码漂移。
+
+| 勾选 | 新增权限 | 新增 uses-feature | 说明 |
+|---|---|---|---|
+| OCR | 无 | 无 | 截图复用宿主无障碍/MediaProjection |
+| YOLO | 无 | 无 | 同上 |
+| HID + `ble` | `BLUETOOTH_SCAN`、`BLUETOOTH_CONNECT`（Android 12+）；Android ≤11 需 `BLUETOOTH`、`BLUETOOTH_ADMIN` + 扫描用 `ACCESS_FINE_LOCATION` | `android.hardware.bluetooth_le`（`required=false`） | **蓝牙权限仅在勾选 HID 且含 ble transport 时出现** |
+| HID + `usb` | 无新增运行时权限（USB accessory/host 走系统授权弹窗） | `android.hardware.usb.host`（`required=false`） | Ubuntu 主控 USB OTG/AOA 直连形态 |
+| HID + `network` | `INTERNET`、`ACCESS_NETWORK_STATE` | 无 | WebSocket 连远程主控；若基线模板已声明 INTERNET 则无增量 |
+| 未勾 HID | — | — | 包内**不得**出现任何蓝牙权限（CI 校验项） |
+
+注意：
+
+- `uses-feature` 一律 `required=false`，避免应用商店/安装过滤误伤
+  无蓝牙或无 USB Host 的设备；运行时再做能力检测与报错。
+- 外置模型（§5）若放在公共存储目录，可能需要存储权限或 SAF 授权；
+  内嵌模型无此问题，这也是默认内嵌的原因之一。
+
+## 5. 模型内嵌 / 外置
+
+| | 内嵌（`embedModel: true`，默认） | 外置（`embedModel: false`） |
+|---|---|---|
+| 位置 | APK `assets/models/...`，首次运行解压/直读 | 设备目录，如 `/sdcard/...` 或项目 `modelDir` 指向路径 |
+| 离线运行 | ✓ 装完即用 | 需预先把模型放到设备上 |
+| 包体 | 含模型体积 | 最小 |
+| 更新模型 | 重新打包 | 替换文件即可，适合开发期调参/换权重 |
+| 校验 | 打包时校验 param/bin 配对与哈希，写入清单 | 运行时校验，缺失/不匹配给明确错误码 |
+| 适用 | 正式分发 | 开发调试、超大模型、多脚本共享同一权重 |
+
+- YOLO 现有权重已是 NCNN `model.ncnn.param` + `model.ncnn.bin`，
+  脚本端传路径（如 `/sdcard/model.ncnn.param`）属外置用法；
+  打包内嵌时把同一对文件放入 `modelDir` 注入 assets，
+  脚本改用内置模型名/默认路径（接口兼容细节见 SCRIPT-API-SPEC）。
+- OCR 模型按 `modelTier` 选择 det/rec/keys 一组文件，整组内嵌或整组外置，
+  不允许混搭档位。
+- 模型校验（打包与运行时共用）：文件存在、param 与 bin 配对、
+  输入尺寸/类别数与脚本 `labels` 一致、哈希与清单一致（内嵌时）。
+
+## 6. HID transport 与勾选
+
+| transport | 形态 | 典型场景 |
+|---|---|---|
+| `usb` | Ubuntu 主机 USB 直连手机，OTG/AOA 模拟键鼠/Digitizer，主控程序在主机侧 | 当前主形态，落点精度优先 |
+| `network` | 手机脚本经 WebSocket 连主控（主控再驱动 USB HID） | 手机与服务器不在同一局域网、远程控制 |
+| `ble` | BLE HID 外设 + GATT 指令通道 | 无线单机形态 |
+
+transport 是勾选的子选项：只勾 `usb` 的包不含蓝牙权限与 BLE 代码路径
+（代码裁剪粒度到 transport 为优化项，首版至少保证权限裁剪）。
+脚本 API（`hidEvent` / `bleEvent`）不随 transport 变化。
+
+## 7. 包体估算（待实测校准）
+
+以下为量级估算，**不是实测值**；CI 模板构建后以 APK 实际大小回填本表
+并设增量门禁（见 STATUS.md）。估算口径：arm64-v8a、release、R8、
+模型 FP16（YOLO 现有权重精度未确认，若为 FP32 则 bin 约翻倍）。
+
+| 增量项 | 估算增量 | 备注 |
+|---|---|---|
+| feature-api（桩，永远包含） | < 0.1 MB | 纯 Kotlin 接口/注册表 |
+| NCNN 运行时（arm64，含 Vulkan） | 约 4–10 MB | OCR/YOLO 共用一份；裁剪算子/Vulkan 可再降 |
+| feature-ocr 代码 | < 0.5 MB | 不含模型 |
+| OCR 模型 tiny / small / medium | 约 3–6 / 8–16 / 20–40 MB | det+rec+keys，FP16 |
+| feature-yolo 代码 | < 0.5 MB | 解码/NMS 纯 Kotlin |
+| YOLOv8s 模型（FP16） | 约 22 MB | FP32 约 44 MB；n 档约 6 MB（FP16） |
+| feature-hid（全部 transport） | < 1 MB | 纯 Kotlin，无模型 |
+| 脚本与资源 | 按项目 | — |
+
+示例组合（相对 `none` 模板的增量，模型内嵌）：
+
+| 组合 | 估算增量 |
+|---|---|
+| 只勾 HID（usb） | < 1 MB |
+| 只勾 YOLO（v8s FP16 内嵌） | 约 27–33 MB |
+| 只勾 OCR（small 内嵌） | 约 13–27 MB |
+| 全勾（OCR small + YOLO v8s + HID，模型内嵌） | 约 35–50 MB |
+| 全勾但模型外置 | 约 5–12 MB |
+
+减小包体的杠杆（按收益排序）：模型外置 > OCR 降档（small→tiny）>
+YOLO 降档/量化 > NCNN 算子裁剪与关 Vulkan > 代码裁剪。
+默认配置（OCR small FP16 + YOLOv8s + Auto CPU/Vulkan）即按
+「性能较强、包体可控」取的均衡点。
+
+## 8. 打包流程（目标形态）
+
+1. 读 `project.json` → `ProjectFeaturesParser` 解析勾选与问题清单。
+2. `FeatureScanner` 扫描全部脚本 → 预勾选建议与证据（文件:行号）；
+   与用户勾选合并（只开不开关，`mergedWithSuggestion`）。
+   若脚本用到未勾选功能，打包前强提示（可一键补勾或确认继续）。
+3. 按 `templateId()` 选 CI 预构建 inrt 模板（离线模板随本体分发或按需下载）。
+4. 注入脚本；`embedModel` 时注入模型并写校验清单；改包名/应用名/图标；
+   按 §4 校验最终 Manifest 权限与勾选一致（多权限即失败）。
+5. 签名输出单个 APK；记录模板 id、勾选、模型哈希到打包日志，
+   便于复现与排障。
+
+## 9. 验收（打包相关）
+
+- 只勾 YOLO：含 YOLO 代码与模型，不含 OCR 模型与蓝牙权限，
+  独立安装可检出示例类别。
+- 全勾：OCR/YOLO/HID 示例离线可运行。
+- 都不勾：调用三接口抛 `FEATURE_NOT_INCLUDED`，包体最小，无蓝牙权限。
+- 只勾 HID+usb：无蓝牙权限；勾 HID+ble：有蓝牙权限且 ≤11 兼容声明齐全。
+- 8 模板 CI 构建全绿，包体增量与权限清单自动校验并回填 §7。
