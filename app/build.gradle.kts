@@ -1139,35 +1139,11 @@ dependencies /* Feature packs (ocr / yolo / hid) */ {
     // FEATURE_NOT_INCLUDED instead of a missing-symbol crash.
     implementation(project(":modules:feature-api"))
     implementation(project(":modules:feature-bridge"))
-    // Engines/transports: the host app always packages all three; the inrt
-    // template packages only the ticked ones (-Pfeature.*, default none)
-    // and compiles against the rest (inrtCompileOnly, the same pattern the
-    // inrt flavor already uses for host-only libraries), so main-source
-    // wiring still compiles but no unticked implementation class, native
-    // library or manifest permission enters the template APK. feature-ncnn
-    // arrives transitively via feature-ocr/feature-yolo, so the shared
-    // NCNN runtime is present iff OCR or YOLO is packaged, exactly once.
-    // Caveat (no R8 in release): the wiring dex keeps class references to
-    // unpackaged engines; guarded by the BuildConfig FEATURE_* constants
-    // they are never resolved at runtime in the template.
-    "appImplementation"(project(":modules:feature-ocr"))
-    "appImplementation"(project(":modules:feature-yolo"))
-    "appImplementation"(project(":modules:feature-hid"))
-    if (featureOcrInTemplate) {
-        "inrtImplementation"(project(":modules:feature-ocr"))
-    } else {
-        "inrtCompileOnly"(project(":modules:feature-ocr"))
-    }
-    if (featureYoloInTemplate) {
-        "inrtImplementation"(project(":modules:feature-yolo"))
-    } else {
-        "inrtCompileOnly"(project(":modules:feature-yolo"))
-    }
-    if (featureHidInTemplate) {
-        "inrtImplementation"(project(":modules:feature-hid"))
-    } else {
-        "inrtCompileOnly"(project(":modules:feature-hid"))
-    }
+    // The engine/transport flavor dependencies live in the "Flavored"
+    // dependencies block after the android block: the flavor
+    // configurations (appImplementation / inrtImplementation /
+    // inrtCompileOnly) do not exist before productFlavors are declared,
+    // and referencing them here fails configuration.
 }
 
 dependencies /* Archived */ {
@@ -1511,6 +1487,37 @@ android {
 }
 
 dependencies /* Flavored (after the android block, which creates the flavor configurations) */ {
+
+    // Feature pack engines/transports: the host app always packages all
+    // three; the inrt template packages only the ticked ones
+    // (-Pfeature.*, default none) and compiles against the rest
+    // (inrtCompileOnly, the same pattern the inrt flavor already uses for
+    // host-only libraries), so main-source wiring still compiles but no
+    // unticked implementation class, native library or manifest
+    // permission enters the template APK. feature-ncnn arrives
+    // transitively via feature-ocr/feature-yolo, so the shared NCNN
+    // runtime is present iff OCR or YOLO is packaged, exactly once.
+    // Caveat (no R8 in release): the wiring dex keeps class references to
+    // unpackaged engines; guarded by the BuildConfig FEATURE_* constants
+    // they are never resolved at runtime in the template.
+    "appImplementation"(project(":modules:feature-ocr"))
+    "appImplementation"(project(":modules:feature-yolo"))
+    "appImplementation"(project(":modules:feature-hid"))
+    if (featureOcrInTemplate) {
+        "inrtImplementation"(project(":modules:feature-ocr"))
+    } else {
+        "inrtCompileOnly"(project(":modules:feature-ocr"))
+    }
+    if (featureYoloInTemplate) {
+        "inrtImplementation"(project(":modules:feature-yolo"))
+    } else {
+        "inrtCompileOnly"(project(":modules:feature-yolo"))
+    }
+    if (featureHidInTemplate) {
+        "inrtImplementation"(project(":modules:feature-hid"))
+    } else {
+        "inrtCompileOnly"(project(":modules:feature-hid"))
+    }
 
     // R8 (D8): packaged with the host only. The inrt template compiles against it (rhino/D8Compiler.kt) but leaves it out,
     // about 5.4 MiB with resources/new_api_database.ser; packaged apps get it back through the "Runtime DEX compilation"

@@ -54,7 +54,7 @@ print_failure_tail() {
     # is diagnosable from the checks UI / annotations API without
     # downloading the full log or the failure-log artifact.
     if [ -n "${GITHUB_ACTIONS:-}" ]; then
-        grep -aE '^(e: |w: .*error)|error:|FAILED|FAILURE:|What went wrong|Caused by:|CMake Error|ninja: error|undefined reference|AssertionError|tests? failed' "$log_file" 2>/dev/null \
+        grep -aE '^(e: |w: .*error)|error:|FAILED|FAILURE:|What went wrong|A problem occurred|Execution failed|Could not|Unknown configuration|Caused by:|CMake Error|ninja: error|undefined reference|AssertionError|tests? failed|^> ' "$log_file" 2>/dev/null \
             | head -n 25 \
             | while IFS= read -r line; do
                 line="${line//%/%25}"
