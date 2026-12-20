@@ -143,10 +143,10 @@ class NetworkHidTransport(
     // ---- HidTransport commands --------------------------------------------
 
     override fun clickPoint(x: Int, y: Int): Boolean =
-        sendCommand { id -> HidJson.click(id, x, y) }
+        sendCommand({ id -> HidJson.click(id, x, y) })
 
     override fun doubleClickPoint(x: Int, y: Int): Boolean =
-        sendCommand { id -> HidJson.doubleClick(id, x, y) }
+        sendCommand({ id -> HidJson.doubleClick(id, x, y) })
 
     override fun press(x: Int, y: Int, delayMs: Long): Boolean =
         sendCommand({ id -> HidJson.press(id, x, y, delayMs) }, extraWaitMs = delayMs)
@@ -161,26 +161,26 @@ class NetworkHidTransport(
     }
 
     override fun touchDown(x: Int, y: Int): Boolean =
-        sendCommand { id -> HidJson.touchDown(id, x, y) }
+        sendCommand({ id -> HidJson.touchDown(id, x, y) })
 
     override fun touchMove(x: Int, y: Int): Boolean =
-        sendCommand { id -> HidJson.touchMove(id, x, y) }
+        sendCommand({ id -> HidJson.touchMove(id, x, y) })
 
     override fun touchUp(x: Int, y: Int): Boolean =
-        sendCommand { id -> HidJson.touchUp(id, x, y) }
+        sendCommand({ id -> HidJson.touchUp(id, x, y) })
 
-    override fun home(): Boolean = sendCommand { id -> HidJson.keyNamed(id, "home") }
-    override fun back(): Boolean = sendCommand { id -> HidJson.keyNamed(id, "back") }
-    override fun recents(): Boolean = sendCommand { id -> HidJson.keyNamed(id, "recents") }
+    override fun home(): Boolean = sendCommand({ id -> HidJson.keyNamed(id, "home") })
+    override fun back(): Boolean = sendCommand({ id -> HidJson.keyNamed(id, "back") })
+    override fun recents(): Boolean = sendCommand({ id -> HidJson.keyNamed(id, "recents") })
     override fun openNotification(): Boolean =
-        sendCommand { id -> HidJson.keyNamed(id, "notification") }
+        sendCommand({ id -> HidJson.keyNamed(id, "notification") })
 
     override fun keyPress(modifier: String, keyCode: Int): Boolean =
-        sendCommand { id -> HidJson.keyCode(id, modifier, keyCode) }
+        sendCommand({ id -> HidJson.keyCode(id, modifier, keyCode) })
 
     override fun keyPressChar(modifier: String, char: String): Boolean {
         if (char.isEmpty()) return fail("HID_INVALID_ARGUMENT", "keyPressChar char is empty")
-        return sendCommand { id -> HidJson.keyChar(id, modifier, char) }
+        return sendCommand({ id -> HidJson.keyChar(id, modifier, char) })
     }
 
     override fun stopAll(): Boolean =
@@ -278,9 +278,9 @@ class NetworkHidTransport(
             startHeartbeat()
 
             // Host needs the screen size to map pixels -> Digitizer range.
-            val helloOk = sendCommand { id ->
+            val helloOk = sendCommand({ id ->
                 HidJson.hello(id, screenWidth, screenHeight, orientation, options.deviceId)
-            }
+            })
             if (!helloOk) {
                 val reason = lastError ?: "hello rejected"
                 teardown("HID_HELLO_FAILED", reason)
