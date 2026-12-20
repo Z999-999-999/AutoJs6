@@ -74,6 +74,9 @@ private val modules = listOf(
     "feature-api",
     "feature-yolo",
     "feature-hid",
+    "feature-ncnn",
+    "feature-ocr",
+    "feature-bridge",
 )
 
 private val libs = listOf(
