@@ -29,6 +29,14 @@ val ncnnRequired: Boolean = providers.gradleProperty("autojs.ncnn.required")
 android {
     namespace = "org.autojs.feature.ncnn"
     compileSdk = versions.sdkVersionCompile
+    // Pin the same NDK as :app (app/build.gradle.kts). Without this the
+    // library falls back to AGP's default NDK version, which the CI runner
+    // may not have installed; AGP then tries to download it (license /
+    // network) and the first build that pulls feature-ncnn into the app
+    // graph fails in externalNativeBuild. Same for the CMake version
+    // below: :app pins 3.22.1, an unpinned library picks the newest CMake
+    // in the SDK, which AGP may not support.
+    ndkVersion = "28.2.13676358"
 
     defaultConfig {
         minSdk = versions.sdkVersionMin
@@ -57,8 +65,8 @@ android {
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
-            // No pinned CMake version: use the newest CMake installed in
-            // the local Android SDK. CMakeLists.txt only requires 3.18.1+.
+            // Same CMake as :app; do not float to the newest SDK CMake.
+            version = "3.22.1"
         }
     }
 

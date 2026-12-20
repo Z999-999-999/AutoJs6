@@ -81,7 +81,7 @@ class BleEventModule(private val runtime: ScriptRuntime) {
     fun keyPress(modifier: String, keyCode: Int): Boolean = bridge.keyPress(modifier, keyCode)
 
     @ScriptFunction
-    fun keyPressChar(modifier: String, char: String): Boolean = bridge.keyPressChar(modifier, char)
+    fun keyPressChar(modifier: String, charValue: String): Boolean = bridge.keyPressChar(modifier, charValue)
 
     @ScriptFunction
     fun stopAll(): Boolean = bridge.stopAll()

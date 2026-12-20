@@ -57,7 +57,7 @@ if(ANDROID)
     # 16 KB page-size alignment for newer arm64 devices. If the project's
     # native-alignment tooling already injects this, the duplicate flag is
     # harmless.
-    target_link_options(autojs_ncnn PRIVATE "-Wl,-z,max-page-size=16384")
+    target_link_options(autojs_ncnn PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")
 endif()
 
 # ---------------------------------------------------------------------------

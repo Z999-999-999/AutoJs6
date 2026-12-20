@@ -50,6 +50,19 @@ print_failure_tail() {
     echo "===== Gradle log tail ====="
     tail -n 300 "$log_file" 2>/dev/null || true
     echo "===== End Gradle log tail ====="
+    # Surface the decisive error lines as check annotations, so a failure
+    # is diagnosable from the checks UI / annotations API without
+    # downloading the full log or the failure-log artifact.
+    if [ -n "${GITHUB_ACTIONS:-}" ]; then
+        grep -aE '^(e: |w: .*error)|error:|FAILED|FAILURE:|What went wrong|Caused by:|CMake Error|ninja: error|undefined reference|AssertionError|tests? failed' "$log_file" 2>/dev/null \
+            | head -n 25 \
+            | while IFS= read -r line; do
+                line="${line//%/%25}"
+                line="${line//$'\r'/%0D}"
+                line="${line//$'\n'/%0A}"
+                echo "::error title=Gradle CI failure::${line}"
+            done || true
+    fi
 }
 
 print_resource_snapshot() {
