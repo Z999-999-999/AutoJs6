@@ -1,0 +1,153 @@
+package org.autojs.autojs.runtime.api.modules.feature
+
+import org.autojs.autojs.runtime.ScriptRuntime
+import org.autojs.feature.api.Feature
+import org.autojs.feature.api.FeatureRegistry
+import org.autojs.feature.bridge.FeatureBridge
+import org.autojs.feature.bridge.FeatureBridgeConfig
+import org.autojs.feature.bridge.HidInitConfig
+import org.autojs.feature.bridge.HidTouchPointInput
+import org.autojs.feature.bridge.HidTransportFactory
+import org.autojs.feature.bridge.HidTransportHandle
+import org.autojs.feature.bridge.OcrProvider
+import org.autojs.feature.bridge.YoloProvider
+import org.autojs.feature.hid.BleHidTransportStub
+import org.autojs.feature.hid.HidConfig
+import org.autojs.feature.hid.HidTouchPoint
+import org.autojs.feature.hid.HidTransport
+import org.autojs.feature.hid.HidTransportType
+import org.autojs.feature.hid.NetworkHidOptions
+import org.autojs.feature.hid.NetworkHidTransport
+import org.autojs.feature.ocr.OcrEngine
+import org.autojs.feature.yolo.YoloEngine
+
+/**
+ * App-layer wiring of the selectable feature packs into one script runtime.
+ *
+ * First integration step (本体开发全开): the app depends on
+ * feature-ocr / feature-yolo / feature-hid unconditionally, all three
+ * features are registered, and every provider is wired. The ticked
+ * packaging step must later make the dependencies + registrations +
+ * providers conditional together (per flavor / build property); until
+ * then `features.isAvailable(...)` is always true in the host app and
+ * FEATURE_NOT_INCLUDED only fires in builds that drop a provider.
+ *
+ * installOcrGlobal = false: upstream already owns the `ocr` global;
+ * `ocr.newOcr()` is added to the upstream OcrModule and forwards to
+ * `runtime.featureGlobals.ocr` (see PLAN.md, ocr naming conflict).
+ */
+object FeatureAppWiring {
+
+    /** One Globals per ScriptRuntime; HID state is therefore per-script. */
+    fun createGlobals(runtime: ScriptRuntime): FeatureBridge.Globals {
+        FeatureRegistry.register(Feature.OCR)
+        FeatureRegistry.register(Feature.YOLO)
+        FeatureRegistry.register(Feature.HID)
+        return FeatureBridge.Globals(
+            FeatureBridgeConfig(
+                ocrProvider = OcrProvider { OcrEngine(ScriptRuntime.applicationContext) },
+                yoloProvider = YoloProvider { YoloEngine() },
+                hidTransportFactory = AppHidTransportFactory,
+                screenSizeProvider = {
+                    val metrics = ScriptRuntime.applicationContext.resources.displayMetrics
+                    metrics.widthPixels to metrics.heightPixels
+                },
+                installOcrGlobal = false,
+            ),
+        )
+    }
+}
+
+/** "network" -> NetworkHidTransport, "ble" -> stub, anything else -> null. */
+private object AppHidTransportFactory : HidTransportFactory {
+    override fun create(transport: String): HidTransportHandle? = when (transport) {
+        "network" -> HidTransportHandleAdapter { config ->
+            NetworkHidTransport(
+                NetworkHidOptions(
+                    token = config.token,
+                    screenWidth = config.screenWidth,
+                    screenHeight = config.screenHeight,
+                    orientation = config.orientation,
+                    deviceId = config.deviceId,
+                    autoReconnect = config.autoReconnect,
+                ),
+            )
+        }
+        "ble" -> HidTransportHandleAdapter { config -> BleHidTransportStub(config.autoReconnect) }
+        else -> null // "usb": bridge reports HID_USB_NOT_IMPLEMENTED
+    }
+}
+
+/**
+ * Adapts feature-hid's HidTransport to the bridge's HidTransportHandle.
+ * The transport is created inside connect() because NetworkHidOptions
+ * (token / screen size / autoReconnect) only exist once the script's
+ * init config is parsed.
+ */
+private class HidTransportHandleAdapter(
+    private val createTransport: (HidInitConfig) -> HidTransport,
+) : HidTransportHandle {
+
+    @Volatile
+    private var transport: HidTransport? = null
+
+    override val isConnected: Boolean get() = transport?.isConnected == true
+
+    override val lastError: String? get() = transport?.lastError
+
+    override fun connect(config: HidInitConfig): Boolean {
+        val created = createTransport(config)
+        transport = created
+        return created.connect(
+            HidConfig(
+                transport = when (config.transport) {
+                    "ble" -> HidTransportType.BLE
+                    "usb" -> HidTransportType.USB
+                    else -> HidTransportType.NETWORK
+                },
+                deviceName = config.deviceName,
+                centerUrl = config.centerUrl,
+                timeoutMs = config.timeoutMs,
+            ),
+        )
+    }
+
+    override fun close(): Boolean = transport?.close() ?: true
+
+    override fun clickPoint(x: Int, y: Int): Boolean = transport?.clickPoint(x, y) ?: false
+
+    override fun doubleClickPoint(x: Int, y: Int): Boolean = transport?.doubleClickPoint(x, y) ?: false
+
+    override fun press(x: Int, y: Int, delayMs: Long): Boolean = transport?.press(x, y, delayMs) ?: false
+
+    override fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean =
+        transport?.swipe(x1, y1, x2, y2, durationMs) ?: false
+
+    override fun multiTouch(points: List<HidTouchPointInput>, timeoutMs: Long): Boolean =
+        transport?.multiTouch(
+            points.map { HidTouchPoint(it.action, it.x, it.y, it.pointer, it.delayMs) },
+            timeoutMs,
+        ) ?: false
+
+    override fun touchDown(x: Int, y: Int): Boolean = transport?.touchDown(x, y) ?: false
+
+    override fun touchMove(x: Int, y: Int): Boolean = transport?.touchMove(x, y) ?: false
+
+    override fun touchUp(x: Int, y: Int): Boolean = transport?.touchUp(x, y) ?: false
+
+    override fun home(): Boolean = transport?.home() ?: false
+
+    override fun back(): Boolean = transport?.back() ?: false
+
+    override fun recents(): Boolean = transport?.recents() ?: false
+
+    override fun openNotification(): Boolean = transport?.openNotification() ?: false
+
+    override fun keyPress(modifier: String, keyCode: Int): Boolean =
+        transport?.keyPress(modifier, keyCode) ?: false
+
+    override fun keyPressChar(modifier: String, char: String): Boolean =
+        transport?.keyPressChar(modifier, char) ?: false
+
+    override fun stopAll(): Boolean = transport?.stopAll() ?: true
+}

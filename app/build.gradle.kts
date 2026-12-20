@@ -1095,6 +1095,17 @@ dependencies /* Build Logic */ {
     kspTest(libs.ksp.script.modules.processor)
 }
 
+dependencies /* Feature packs (ocr / yolo / hid) */ {
+    // Selectable feature packs. First integration: host app includes all
+    // three; ticked packaging must later make these conditional together
+    // with FeatureAppWiring's registrations/providers.
+    implementation(project(":modules:feature-api"))
+    implementation(project(":modules:feature-bridge"))
+    implementation(project(":modules:feature-ocr"))
+    implementation(project(":modules:feature-yolo"))
+    implementation(project(":modules:feature-hid"))
+}
+
 dependencies /* Archived */ {
     // @Comment by SuperMonster003 on May 19, 2022.
     //  ! It is no longer necessary to declare a dependency on the stdlib library in any Kotlin Gradle project.

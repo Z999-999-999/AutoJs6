@@ -1262,6 +1262,50 @@
         "$debugging"
       ],
       "callable": false
+    },
+    {
+      "module": "yolov8Api",
+      "class": "feature.Yolov8ApiModule",
+      "source": "app/src/main/java/org/autojs/autojs/runtime/api/modules/feature/Yolov8ApiModule.kt",
+      "operation": "module",
+      "target": "target",
+      "aliases": [
+        "yolov8Api"
+      ],
+      "callable": false
+    },
+    {
+      "module": "hidEvent",
+      "class": "feature.HidEventModule",
+      "source": "app/src/main/java/org/autojs/autojs/runtime/api/modules/feature/HidEventModule.kt",
+      "operation": "module",
+      "target": "target",
+      "aliases": [
+        "hidEvent"
+      ],
+      "callable": false
+    },
+    {
+      "module": "bleEvent",
+      "class": "feature.BleEventModule",
+      "source": "app/src/main/java/org/autojs/autojs/runtime/api/modules/feature/BleEventModule.kt",
+      "operation": "module",
+      "target": "target",
+      "aliases": [
+        "bleEvent"
+      ],
+      "callable": false
+    },
+    {
+      "module": "features",
+      "class": "feature.FeaturesModule",
+      "source": "app/src/main/java/org/autojs/autojs/runtime/api/modules/feature/FeaturesModule.kt",
+      "operation": "module",
+      "target": "target",
+      "aliases": [
+        "features"
+      ],
+      "callable": false
     }
   ],
   "records": [
