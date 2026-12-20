@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Merged only when the HID feature is packaged (本体勾选 / 打包勾选).
+     NETWORK transport connects out to the Ubuntu HID host over WebSocket;
+     cleartext ws:// to a LAN host also needs usesCleartextTraffic or a
+     networkSecurityConfig in the app manifest when targetSdk >= 28.
+     Prefer wss:// for anything beyond the local network. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+</manifest>

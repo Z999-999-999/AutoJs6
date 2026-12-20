@@ -1,0 +1,475 @@
+package org.autojs.feature.bridge
+
+import org.autojs.feature.api.Feature
+import org.autojs.feature.api.FeatureNotIncludedException
+import org.autojs.feature.api.FeatureRegistry
+
+/**
+ * Script-global bridge for the selectable feature packs:
+ *
+ *   ocr        -> [OcrBridge]       (ocr.newOcr())
+ *   yolov8Api  -> [YoloBridge]      (yolov8Api.newYolov8())
+ *   hidEvent   -> [HidBridge]       (unified HID, transport in config)
+ *   bleEvent   -> [BleBridge]       (BLE alias over the same HID slot)
+ *   features   -> [FeaturesBridge]  (features.isAvailable("hid"))
+ *
+ * Packaging rule (the reason this module only depends on feature-api):
+ * the bridge is always packaged so the globals always exist, while
+ * feature-ocr / feature-yolo / feature-hid are only packaged when the
+ * user ticks them. Implementations therefore arrive through provider
+ * interfaces injected by the app layer, which is also where the
+ * feature-selection build variant decides what to register:
+ *
+ *   FeatureRegistry.register(Feature.HID)          // only when ticked
+ *   FeatureBridge.install(registrar, FeatureBridgeConfig(
+ *       hidTransportFactory = if (hidTicked) AppHidTransportFactory else null,
+ *       ...
+ *   ))
+ *
+ * Calling a feature that was not ticked throws
+ * [FeatureNotIncludedException] (FEATURE_NOT_INCLUDED). A feature that
+ * was registered but has no provider is a build wiring bug and throws
+ * FEATURE_PROVIDER_MISSING instead of pretending to work.
+ *
+ * Engine decoupling: this file knows nothing about Rhino. The app layer
+ * supplies a [ScriptGlobalRegistrar] (define the object on the script
+ * global scope) and converts script values (JS object/array) to
+ * Map/List/Number/String before calling in; every bridge method only
+ * accepts those plain types. See docs/ocr-yolo-hid/HID-ANDROID-BRIDGE.md
+ * for the exact upstream registration points.
+ */
+
+/** Defines one script global, e.g. `global.defineProperty(name, value, ...)`. */
+fun interface ScriptGlobalRegistrar {
+    fun define(name: String, value: Any)
+}
+
+/** Creates OCR instances; implemented in the app layer over feature-ocr. */
+fun interface OcrProvider {
+    /** Returns the script-facing OCR instance (initOcr/ocrImage/releaseAll/...). */
+    fun newOcr(): Any
+}
+
+/** Creates YOLO instances; implemented in the app layer over feature-yolo. */
+fun interface YoloProvider {
+    /** Returns the script-facing YOLO instance (initYoloModel/detectBitmap/...). */
+    fun newYolov8(): Any
+}
+
+/** One multiTouch point as parsed from the script config. */
+data class HidTouchPointInput(
+    val action: Int, // 0 down, 1 up, 2 move
+    val x: Int,
+    val y: Int,
+    val pointer: Int, // from 1
+    val delayMs: Long,
+)
+
+/** Parsed hidEvent.init({...}) config handed to the transport factory. */
+data class HidInitConfig(
+    val transport: String, // "ble" | "usb" | "network"
+    val deviceName: String = "",
+    val centerUrl: String = "",
+    val token: String = "",
+    val timeoutMs: Long = 15_000,
+    val autoReconnect: Boolean = true,
+    val screenWidth: Int = 0,
+    val screenHeight: Int = 0,
+    val orientation: Int = 0,
+    val deviceId: String = "",
+)
+
+/**
+ * The HID operations the bridge needs. feature-hid's HidTransport has the
+ * same shape; the app layer adapts it (a few lines) so this module does
+ * not depend on feature-hid. If HidTransport/HidConfig/HidTouchPoint are
+ * later moved into feature-api, this interface can be deleted and the
+ * bridge can use them directly.
+ */
+interface HidTransportHandle {
+    val isConnected: Boolean
+    val lastError: String?
+    fun connect(config: HidInitConfig): Boolean
+    fun close(): Boolean
+    fun clickPoint(x: Int, y: Int): Boolean
+    fun doubleClickPoint(x: Int, y: Int): Boolean
+    fun press(x: Int, y: Int, delayMs: Long): Boolean
+    fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean
+    fun multiTouch(points: List<HidTouchPointInput>, timeoutMs: Long): Boolean
+    fun touchDown(x: Int, y: Int): Boolean
+    fun touchMove(x: Int, y: Int): Boolean
+    fun touchUp(x: Int, y: Int): Boolean
+    fun home(): Boolean
+    fun back(): Boolean
+    fun recents(): Boolean
+    fun openNotification(): Boolean
+    fun keyPress(modifier: String, keyCode: Int): Boolean
+    fun keyPressChar(modifier: String, char: String): Boolean
+    fun stopAll(): Boolean
+}
+
+/** Creates a transport for "ble" / "usb" / "network"; null result = unsupported here. */
+fun interface HidTransportFactory {
+    fun create(transport: String): HidTransportHandle?
+}
+
+class FeatureBridgeConfig(
+    val ocrProvider: OcrProvider? = null,
+    val yoloProvider: YoloProvider? = null,
+    val hidTransportFactory: HidTransportFactory? = null,
+    /** Current screen size for the HID hello; app layer reads the display. */
+    val screenSizeProvider: (() -> Pair<Int, Int>)? = null,
+    /**
+     * Upstream AutoJs6 already has a global `ocr` module. Keep this true
+     * only if the fork replaces/merges that module; otherwise install the
+     * OCR bridge under [ocrGlobalName] or not at all and add newOcr() to
+     * the existing ocr module instead. Same caution does not apply to
+     * yolov8Api / hidEvent / bleEvent / features (no upstream globals).
+     */
+    val installOcrGlobal: Boolean = true,
+    val ocrGlobalName: String = "ocr",
+)
+
+object FeatureBridge {
+
+    /** Bridge objects for one script runtime; keep one per runtime so HID state is per-script. */
+    class Globals(config: FeatureBridgeConfig) {
+        val ocr = OcrBridge(config)
+        val yolov8Api = YoloBridge(config)
+        val hidEvent = HidBridge(config)
+        val bleEvent = BleBridge(hidEvent)
+        val features = FeaturesBridge()
+
+        /** Script-stop cleanup: never leave a touch/key held on the host. */
+        fun onScriptStop() {
+            hidEvent.releaseForScriptStop()
+        }
+    }
+
+    /**
+     * Defines all globals on the script scope and returns the [Globals]
+     * so the runtime can call [Globals.onScriptStop] on exit.
+     */
+    fun install(registrar: ScriptGlobalRegistrar, config: FeatureBridgeConfig): Globals {
+        val globals = Globals(config)
+        if (config.installOcrGlobal) registrar.define(config.ocrGlobalName, globals.ocr)
+        registrar.define("yolov8Api", globals.yolov8Api)
+        registrar.define("hidEvent", globals.hidEvent)
+        registrar.define("bleEvent", globals.bleEvent)
+        registrar.define("features", globals.features)
+        return globals
+    }
+}
+
+private fun requireProvider(feature: Feature, provider: Any?) {
+    FeatureRegistry.require(feature) // throws FEATURE_NOT_INCLUDED when unticked
+    check(provider != null) {
+        "FEATURE_PROVIDER_MISSING: ${feature.displayName} is registered as included " +
+            "but no provider was wired in FeatureBridgeConfig"
+    }
+}
+
+/** `ocr` global: multi-instance, see SCRIPT-API-SPEC section 2. */
+class OcrBridge(private val config: FeatureBridgeConfig) {
+    fun newOcr(): Any {
+        requireProvider(Feature.OCR, config.ocrProvider)
+        return config.ocrProvider!!.newOcr()
+    }
+}
+
+/** `yolov8Api` global: multi-instance, see SCRIPT-API-SPEC section 3. */
+class YoloBridge(private val config: FeatureBridgeConfig) {
+    fun newYolov8(): Any {
+        requireProvider(Feature.YOLO, config.yoloProvider)
+        return config.yoloProvider!!.newYolov8()
+    }
+
+    /**
+     * Pure config-map builder, available even before init so scripts can
+     * tweak fields (e.g. num_thread). Still requires the YOLO feature:
+     * an unticked build must fail at the first yolov8Api call, not later.
+     */
+    fun getDefaultConfig(
+        modelName: String,
+        inputSize: Int,
+        confThreshold: Double,
+        iouThreshold: Double,
+        bindCpu: String,
+        useVulkan: Int,
+        labels: List<String>,
+    ): Map<String, Any?> {
+        FeatureRegistry.require(Feature.YOLO)
+        return linkedMapOf(
+            "modelName" to modelName,
+            "inputSize" to inputSize,
+            "confThreshold" to confThreshold,
+            "iouThreshold" to iouThreshold,
+            "bindCpu" to bindCpu,
+            "useVulkan" to useVulkan,
+            "labels" to labels,
+        )
+    }
+}
+
+/** `features` global: pre-check before calling an optional feature. */
+class FeaturesBridge {
+    fun isAvailable(feature: String): Boolean = FeatureRegistry.isAvailable(feature)
+}
+
+/**
+ * `hidEvent` global: single connection slot shared with `bleEvent`.
+ * All action methods return boolean; query [getErrorMsg] on failure.
+ * Only [init] throws FEATURE_NOT_INCLUDED (unticked build); actions
+ * before a successful init return false with HID_NOT_CONNECTED.
+ */
+class HidBridge(private val config: FeatureBridgeConfig) {
+
+    @Volatile private var transport: HidTransportHandle? = null
+    @Volatile private var transportName: String? = null
+    @Volatile private var bridgeError: String? = null
+    @Volatile private var centerUrl: String = ""
+
+    fun init(configMap: Map<String, Any?>): Boolean {
+        requireProvider(Feature.HID, config.hidTransportFactory)
+        val parsed = parseInitConfig(configMap)
+        return connectWith(parsed)
+    }
+
+    internal fun connectWith(parsed: HidInitConfig): Boolean {
+        if (config.hidTransportFactory == null) {
+            bridgeError = "FEATURE_PROVIDER_MISSING: HID is registered as included " +
+                "but no transport factory was wired in FeatureBridgeConfig"
+            return false
+        }
+        val current = transport
+        if (current != null && current.isConnected) {
+            if (transportName == parsed.transport) return true
+            bridgeError = "HID_TRANSPORT_CONFLICT: already connected via $transportName; " +
+                "call hidEvent.close() before switching to ${parsed.transport}"
+            return false
+        }
+        val created = config.hidTransportFactory!!.create(parsed.transport)
+        if (created == null) {
+            bridgeError = when (parsed.transport) {
+                "usb" -> "HID_USB_NOT_IMPLEMENTED: direct USB transport is not available; " +
+                    "use transport:\"network\" to reach the Ubuntu AOA HID host"
+                "ble" -> "HID_BLE_NOT_IMPLEMENTED: BLE transport is not available in this build; " +
+                    "use transport:\"network\""
+                else -> "HID_INVALID_TRANSPORT: unknown transport \"${parsed.transport}\", use ble|usb|network"
+            }
+            return false
+        }
+        transport = created
+        transportName = parsed.transport
+        val withScreen = if (parsed.screenWidth > 0 && parsed.screenHeight > 0) {
+            parsed
+        } else {
+            val size = config.screenSizeProvider?.invoke()
+            if (size != null) parsed.copy(screenWidth = size.first, screenHeight = size.second) else parsed
+        }
+        val ok = created.connect(withScreen)
+        bridgeError = if (ok) null else created.lastError
+        if (!ok) {
+            transport = null
+            transportName = null
+        }
+        return ok
+    }
+
+    fun isConnected(): Boolean = transport?.isConnected == true
+
+    fun getErrorMsg(): String? = transport?.lastError ?: bridgeError
+
+    fun close(): Boolean {
+        val current = transport ?: return true
+        val ok = runCatching { current.stopAll() }.getOrDefault(false)
+        val closed = runCatching { current.close() }.getOrDefault(false)
+        transport = null
+        transportName = null
+        if (closed) bridgeError = null
+        return ok || closed
+    }
+
+    internal fun releaseForScriptStop() {
+        val current = transport ?: return
+        runCatching { current.stopAll() }
+        runCatching { current.close() }
+        transport = null
+        transportName = null
+    }
+
+    // ---- actions (delegate, or HID_NOT_CONNECTED) --------------------------
+
+    fun clickPoint(x: Int, y: Int): Boolean = action { it.clickPoint(x, y) }
+    fun doubleClickPoint(x: Int, y: Int): Boolean = action { it.doubleClickPoint(x, y) }
+    fun press(x: Int, y: Int, delayMs: Long): Boolean = action { it.press(x, y, delayMs) }
+    fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean =
+        action { it.swipe(x1, y1, x2, y2, durationMs) }
+
+    fun multiTouch(points: List<Map<String, Any?>>, timeoutMs: Long): Boolean {
+        val parsed = points.map { point ->
+            HidTouchPointInput(
+                action = point.int("action", 0),
+                x = point.int("x", 0),
+                y = point.int("y", 0),
+                pointer = point.int("pointer", 1),
+                delayMs = point.long("delay", 0),
+            )
+        }
+        return action { it.multiTouch(parsed, timeoutMs) }
+    }
+
+    fun touchDown(x: Int, y: Int): Boolean = action { it.touchDown(x, y) }
+    fun touchMove(x: Int, y: Int): Boolean = action { it.touchMove(x, y) }
+    fun touchUp(x: Int, y: Int): Boolean = action { it.touchUp(x, y) }
+    fun home(): Boolean = action { it.home() }
+    fun back(): Boolean = action { it.back() }
+    fun recents(): Boolean = action { it.recents() }
+    fun openNotification(): Boolean = action { it.openNotification() }
+    fun keyPress(modifier: String, keyCode: Int): Boolean = action { it.keyPress(modifier, keyCode) }
+    fun keyPressChar(modifier: String, char: String): Boolean = action { it.keyPressChar(modifier, char) }
+    fun stopAll(): Boolean = action { it.stopAll() }
+
+    private inline fun action(block: (HidTransportHandle) -> Boolean): Boolean {
+        val current = transport
+        if (current == null || !current.isConnected) {
+            bridgeError = "HID_NOT_CONNECTED: call hidEvent.init({...}) first" +
+                (current?.lastError?.let { " (last error: $it)" } ?: "")
+            return false
+        }
+        val ok = block(current)
+        bridgeError = if (ok) null else current.lastError
+        return ok
+    }
+
+    // ---- compatibility aliases (SCRIPT-API-SPEC section 4) -----------------
+
+    /** Remember the network host URL; used by the next initUsbDevice(). */
+    fun setHidCenter(url: String): Boolean {
+        centerUrl = url
+        return true
+    }
+
+    /** Legacy network-mode init: connect to the URL from setHidCenter(). */
+    fun initUsbDevice(): Boolean {
+        requireProvider(Feature.HID, config.hidTransportFactory)
+        if (centerUrl.isBlank()) {
+            bridgeError = "HID_INVALID_URL: call hidEvent.setHidCenter(url) before initUsbDevice()"
+            return false
+        }
+        return connectWith(HidInitConfig(transport = "network", centerUrl = centerUrl))
+    }
+
+    fun closeUsbDevice(): Boolean = close()
+
+    fun initUsbDeviceByUsb(): Boolean = usbNotImplemented("initUsbDeviceByUsb")
+    fun clickPointByUsb(x: Int, y: Int): Boolean = usbNotImplemented("clickPointByUsb")
+    fun doubleClickPointByUsb(x: Int, y: Int): Boolean = usbNotImplemented("doubleClickPointByUsb")
+    fun pressByUsb(x: Int, y: Int, delayMs: Long): Boolean = usbNotImplemented("pressByUsb")
+    fun swipeByUsb(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean =
+        usbNotImplemented("swipeByUsb")
+
+    fun multiTouchByUsb(points: List<Map<String, Any?>>, timeoutMs: Long): Boolean =
+        usbNotImplemented("multiTouchByUsb")
+
+    fun homeByUsb(): Boolean = usbNotImplemented("homeByUsb")
+    fun backByUsb(): Boolean = usbNotImplemented("backByUsb")
+    fun recentAppsByUsb(): Boolean = usbNotImplemented("recentAppsByUsb")
+    fun openNotificationByUsb(): Boolean = usbNotImplemented("openNotificationByUsb")
+
+    private fun usbNotImplemented(method: String): Boolean {
+        bridgeError = "HID_USB_NOT_IMPLEMENTED: hidEvent.$method (direct USB) is not available; " +
+            "the Ubuntu host is reached with transport:\"network\""
+        return false
+    }
+
+    private fun parseInitConfig(map: Map<String, Any?>): HidInitConfig = HidInitConfig(
+        transport = map.string("transport", "ble").lowercase(),
+        deviceName = map.string("deviceName", ""),
+        centerUrl = map.string("centerUrl", centerUrl),
+        token = map.string("token", ""),
+        timeoutMs = map.long("timeout", 15_000),
+        autoReconnect = map.boolean("autoReconnect", true),
+        screenWidth = map.int("screenWidth", 0),
+        screenHeight = map.int("screenHeight", 0),
+        orientation = map.int("orientation", 0),
+        deviceId = map.string("deviceId", ""),
+    )
+}
+
+/**
+ * `bleEvent` global: alias layer over the shared [HidBridge] slot,
+ * forcing transport=ble. Until a real BLE transport is wired, the
+ * factory returns the stub and every call reports
+ * HID_BLE_NOT_IMPLEMENTED (see BleHidTransportStub in feature-hid).
+ */
+class BleBridge(private val hid: HidBridge) {
+
+    fun startConnect(deviceName: String, autoReconnect: Boolean, timeoutMs: Long): Boolean {
+        FeatureRegistry.require(Feature.HID)
+        return hid.connectWith(
+            HidInitConfig(
+                transport = "ble",
+                deviceName = deviceName,
+                timeoutMs = timeoutMs,
+                autoReconnect = autoReconnect,
+            ),
+        )
+    }
+
+    fun stopConnect(): Boolean = hid.close()
+    fun isConnected(): Boolean = hid.isConnected()
+    fun getErrorMsg(): String? = hid.getErrorMsg()
+    fun init(configMap: Map<String, Any?>): Boolean =
+        hid.init(configMap + ("transport" to "ble"))
+
+    fun close(): Boolean = hid.close()
+    fun clickPoint(x: Int, y: Int): Boolean = hid.clickPoint(x, y)
+    fun doubleClickPoint(x: Int, y: Int): Boolean = hid.doubleClickPoint(x, y)
+
+    /** Legacy bleEvent shape; interval is accepted and ignored for now. */
+    fun doubleClick(x: Int, y: Int, @Suppress("UNUSED_PARAMETER") intervalMs: Long): Boolean =
+        hid.doubleClickPoint(x, y)
+
+    fun press(x: Int, y: Int, delayMs: Long): Boolean = hid.press(x, y, delayMs)
+    fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean =
+        hid.swipe(x1, y1, x2, y2, durationMs)
+
+    fun multiTouch(points: List<Map<String, Any?>>, timeoutMs: Long): Boolean =
+        hid.multiTouch(points, timeoutMs)
+
+    fun touchDown(x: Int, y: Int): Boolean = hid.touchDown(x, y)
+    fun touchMove(x: Int, y: Int): Boolean = hid.touchMove(x, y)
+    fun touchUp(x: Int, y: Int): Boolean = hid.touchUp(x, y)
+    fun home(): Boolean = hid.home()
+    fun back(): Boolean = hid.back()
+    fun recents(): Boolean = hid.recents()
+    fun openNotification(): Boolean = hid.openNotification()
+    fun keyPress(modifier: String, keyCode: Int): Boolean = hid.keyPress(modifier, keyCode)
+    fun keyPressChar(modifier: String, char: String): Boolean = hid.keyPressChar(modifier, char)
+    fun stopAll(): Boolean = hid.stopAll()
+}
+
+// ---- plain-value config parsing (JS numbers arrive as Double) -------------
+
+private fun Map<String, Any?>.string(key: String, default: String): String =
+    (this[key] as? String) ?: this[key]?.toString() ?: default
+
+private fun Map<String, Any?>.int(key: String, default: Int): Int = when (val v = this[key]) {
+    is Number -> v.toInt()
+    is String -> v.toIntOrNull() ?: default
+    else -> default
+}
+
+private fun Map<String, Any?>.long(key: String, default: Long): Long = when (val v = this[key]) {
+    is Number -> v.toLong()
+    is String -> v.toLongOrNull() ?: default
+    else -> default
+}
+
+private fun Map<String, Any?>.boolean(key: String, default: Boolean): Boolean = when (val v = this[key]) {
+    is Boolean -> v
+    is Number -> v.toInt() != 0
+    is String -> v.equals("true", ignoreCase = true) || v == "1"
+    else -> default
+}
