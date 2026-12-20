@@ -1,0 +1,340 @@
+"""Pure-logic unit tests: no phone, no pyusb, no network server needed
+(one loopback WebSocket round-trip is included and skipped if sockets are
+unavailable).  Run from the hid-host directory:
+
+    python3 -m unittest discover -s tests -v
+"""
+
+import json
+import os
+import struct
+import sys
+import threading
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import aoa_hid
+import commands
+import server
+from aoa_hid import RecordingDevice, TouchContact
+from commands import CommandError, CommandExecutor
+
+
+class TestAoaConstantsAndDescriptors(unittest.TestCase):
+    def test_request_codes(self):
+        self.assertEqual(aoa_hid.AOA_GET_PROTOCOL, 51)
+        self.assertEqual(aoa_hid.AOA_START, 53)
+        self.assertEqual(aoa_hid.AOA_REGISTER_HID, 54)
+        self.assertEqual(aoa_hid.AOA_UNREGISTER_HID, 55)
+        self.assertEqual(aoa_hid.AOA_SET_HID_REPORT_DESC, 56)
+        self.assertEqual(aoa_hid.AOA_SEND_HID_EVENT, 57)
+
+    def test_descriptors_nonempty_and_balanced_collections(self):
+        for desc in (aoa_hid.KEYBOARD_REPORT_DESCRIPTOR,
+                     aoa_hid.MOUSE_REPORT_DESCRIPTOR,
+                     aoa_hid.TOUCH_REPORT_DESCRIPTOR):
+            self.assertTrue(desc)
+            # Collection (0xA1) count must match End Collection (0xC0).
+            # (0xC0/0xA1 do not appear as operand bytes in these descriptors
+            # except the touch logical-maximum which is <= 10.)
+            self.assertEqual(desc.count(0xA1), desc.count(0xC0))
+
+    def test_touch_descriptor_has_digitizer_usage(self):
+        desc = aoa_hid.TOUCH_REPORT_DESCRIPTOR
+        self.assertEqual(desc[:4], bytes([0x05, 0x0D, 0x09, 0x04]))
+        self.assertEqual(aoa_hid.TOUCH_REPORT_SIZE, 61)
+
+
+class TestReportPacking(unittest.TestCase):
+    def test_keyboard_report(self):
+        report = aoa_hid.pack_keyboard_report(0x01, [aoa_hid.key_code_for("a")])
+        self.assertEqual(report, bytes([0x01, 0, 4, 0, 0, 0, 0, 0]))
+        self.assertEqual(aoa_hid.pack_keyboard_report(), bytes(8))
+
+    def test_keyboard_rejects_too_many_keys(self):
+        with self.assertRaises(ValueError):
+            aoa_hid.pack_keyboard_report(0, [4] * 7)
+
+    def test_mouse_report_little_endian_abs(self):
+        report = aoa_hid.pack_mouse_report(0x01, 32767, 0)
+        self.assertEqual(report, struct.pack("<BHH", 1, 32767, 0))
+        # Out-of-range coordinates clamp instead of wrapping.
+        self.assertEqual(aoa_hid.pack_mouse_report(0, 99999, -5),
+                         struct.pack("<BHH", 0, 32767, 0))
+
+    def test_touch_report_layout(self):
+        report = aoa_hid.pack_touch_report([
+            TouchContact(0, 100, 200, tip=True),
+            TouchContact(1, 300, 400, tip=True),
+        ])
+        self.assertEqual(len(report), aoa_hid.TOUCH_REPORT_SIZE)
+        self.assertEqual(report[0:6], struct.pack("<BBHH", 1, 0, 100, 200))
+        self.assertEqual(report[6:12], struct.pack("<BBHH", 1, 1, 300, 400))
+        self.assertEqual(report[-1], 2)  # contact count
+
+    def test_touch_report_tip_up_and_empty(self):
+        report = aoa_hid.pack_touch_report([TouchContact(0, 5, 6, tip=False)])
+        self.assertEqual(report[0], 0)
+        self.assertEqual(report[-1], 0)
+        self.assertEqual(aoa_hid.empty_touch_report(), bytes(61))
+
+    def test_touch_report_rejects_duplicates_and_overflow(self):
+        with self.assertRaises(ValueError):
+            aoa_hid.pack_touch_report([TouchContact(0, 0, 0),
+                                       TouchContact(0, 1, 1)])
+        with self.assertRaises(ValueError):
+            aoa_hid.pack_touch_report(
+                [TouchContact(i, 0, 0) for i in range(11)])
+
+    def test_key_names_and_modifiers(self):
+        self.assertEqual(aoa_hid.key_code_for("Enter"), 40)
+        self.assertEqual(aoa_hid.key_code_for("z"), 29)
+        self.assertEqual(aoa_hid.modifier_mask(["ctrl", "shift"]), 0x03)
+        with self.assertRaises(ValueError):
+            aoa_hid.key_code_for("ctrl")       # modifier, not a key
+        with self.assertRaises(ValueError):
+            aoa_hid.key_code_for("no-such-key")
+        with self.assertRaises(ValueError):
+            aoa_hid.modifier_mask(["hyper"])
+
+
+class TestCoordinatesAndInterpolation(unittest.TestCase):
+    def test_pixel_to_abs_endpoints_and_midpoint(self):
+        self.assertEqual(commands.pixel_to_abs(0, 1080), 0)
+        self.assertEqual(commands.pixel_to_abs(1079, 1080), 32767)
+        self.assertAlmostEqual(commands.pixel_to_abs(539.5, 1080), 16384,
+                               delta=1)
+
+    def test_pixel_to_abs_clamps(self):
+        self.assertEqual(commands.pixel_to_abs(-100, 1080), 0)
+        self.assertEqual(commands.pixel_to_abs(99999, 1080), 32767)
+
+    def test_pixel_to_abs_rejects_bad_screen(self):
+        with self.assertRaises(CommandError):
+            commands.pixel_to_abs(10, 1)
+        with self.assertRaises(CommandError):
+            commands.pixel_to_abs(10, None)
+
+    def test_swipe_points_endpoints_and_monotonic_time(self):
+        pts = commands.generate_swipe_points(0, 100, 200, 300, 160, step_ms=16)
+        self.assertEqual(pts[0], (0.0, 100.0, 0))
+        self.assertEqual(pts[-1], (200.0, 300.0, 160))
+        times = [t for _, _, t in pts]
+        self.assertEqual(times, sorted(times))
+        xs = [x for x, _, _ in pts]
+        self.assertEqual(xs, sorted(xs))
+
+    def test_swipe_zero_duration_and_easing(self):
+        self.assertEqual(commands.generate_swipe_points(1, 2, 3, 4, 0),
+                         [(1.0, 2.0, 0), (3.0, 4.0, 0)])
+        pts = commands.generate_swipe_points(0, 0, 100, 0, 100,
+                                             easing="easeInOut")
+        self.assertAlmostEqual(pts[len(pts) // 2][0], 50, delta=2)
+        with self.assertRaises(CommandError):
+            commands.generate_swipe_points(0, 0, 1, 1, 100, easing="bounce")
+
+
+class TestCommandParsing(unittest.TestCase):
+    def test_parse_click_with_defaults(self):
+        cmd = commands.parse_command(
+            {"id": "c1", "type": "click", "x": 10, "y": 20},
+            default_screen_w=1080, default_screen_h=2400)
+        self.assertEqual((cmd.id, cmd.type, cmd.x, cmd.y), ("c1", "click", 10, 20))
+        self.assertEqual(cmd.screen_w, 1080)
+        self.assertEqual(cmd.duration_ms, 80)
+
+    def test_parse_json_string_and_swipe(self):
+        cmd = commands.parse_command(json.dumps({
+            "id": 2, "type": "swipe", "x1": 1, "y1": 2, "x2": 3, "y2": 4,
+            "screenWidth": 100, "screenHeight": 200, "durationMs": 500}))
+        self.assertEqual(cmd.duration_ms, 500)
+
+    def test_parse_multi_touch_and_key(self):
+        cmd = commands.parse_command({
+            "id": "m", "type": "multiTouch", "screenWidth": 100,
+            "screenHeight": 100,
+            "contacts": [{"id": 0, "path": [{"x": 1, "y": 2}]},
+                         {"id": 1, "path": [{"x": 3, "y": 4}, {"x": 5, "y": 6}]}]})
+        self.assertEqual(len(cmd.contacts), 2)
+        cmd = commands.parse_command({"id": "k", "type": "key", "key": "enter",
+                                      "modifiers": ["ctrl"]})
+        self.assertEqual(cmd.keys, ["enter"])
+
+    def test_parse_stop_all_needs_no_screen(self):
+        cmd = commands.parse_command({"id": "s", "type": "stopAll"})
+        self.assertEqual(cmd.type, "stopAll")
+
+    def test_rejects_invalid_commands(self):
+        bad = [
+            "not json",
+            {"type": "click", "x": 1, "y": 2},                       # no id
+            {"id": "1", "type": "teleport"},                         # bad type
+            {"id": "1", "type": "click", "x": 1},                    # missing y
+            {"id": "1", "type": "click", "x": 1, "y": 2},            # no screen
+            {"id": "1", "type": "click", "x": "a", "y": 2,
+             "screenWidth": 100, "screenHeight": 100},
+            {"id": "1", "type": "swipe", "x1": 0, "y1": 0, "x2": 1, "y2": 1,
+             "screenWidth": 100, "screenHeight": 100, "durationMs": -5},
+            {"id": "1", "type": "key", "key": "no-such-key"},
+            {"id": "1", "type": "key", "key": "a", "modifiers": ["hyper"]},
+            {"id": "1", "type": "multiTouch", "screenWidth": 100,
+             "screenHeight": 100, "contacts": []},
+            {"id": "1", "type": "multiTouch", "screenWidth": 100,
+             "screenHeight": 100,
+             "contacts": [{"id": 0, "path": [{"x": 1, "y": 1}]},
+                          {"id": 0, "path": [{"x": 2, "y": 2}]}]},
+        ]
+        for raw in bad:
+            with self.assertRaises(CommandError, msg=repr(raw)):
+                commands.parse_command(raw)
+
+
+class TestExecutorAndStopAll(unittest.TestCase):
+    def setUp(self):
+        self.device = RecordingDevice()
+        self.executor = CommandExecutor(
+            self.device, default_screen_w=1080, default_screen_h=2400,
+            sleep_fn=lambda s: None)
+
+    def test_click_sends_down_then_up(self):
+        cmd = self.executor.parse({"id": "1", "type": "click",
+                                   "x": 1079, "y": 0, "durationMs": 10})
+        result = self.executor.execute(cmd)
+        self.assertEqual(result["xAbs"], 32767)
+        kinds = [k for k, _ in self.device.events]
+        self.assertEqual(kinds, ["touch", "touch"])
+        down, up = self.device.events[0][1], self.device.events[1][1]
+        self.assertEqual(down[0], 1)   # tip down
+        self.assertEqual(up[0], 0)     # tip up
+        self.assertEqual(down[-1], 1)  # contact count
+
+    def test_key_press_and_release(self):
+        cmd = self.executor.parse({"id": "1", "type": "key", "key": "a",
+                                   "modifiers": ["shift"], "durationMs": 0})
+        self.executor.execute(cmd)
+        self.assertEqual(self.device.events[0][1],
+                         aoa_hid.pack_keyboard_report(0x02, [4]))
+        self.assertEqual(self.device.events[1][1], bytes(8))
+
+    def test_swipe_and_multi_touch(self):
+        cmd = self.executor.parse({"id": "1", "type": "swipe", "x1": 0,
+                                   "y1": 0, "x2": 100, "y2": 100,
+                                   "durationMs": 32})
+        result = self.executor.execute(cmd)
+        self.assertGreaterEqual(result["points"], 2)
+        self.assertEqual(self.device.events[-1][1][0], 0)  # final tip up
+
+        self.device.events.clear()
+        cmd = self.executor.parse({
+            "id": "2", "type": "multiTouch", "durationMs": 32,
+            "contacts": [{"id": 0, "path": [{"x": 0, "y": 0}, {"x": 100, "y": 0}]},
+                         {"id": 1, "path": [{"x": 200, "y": 0}, {"x": 100, "y": 0}]}]})
+        result = self.executor.execute(cmd)
+        self.assertEqual(result["contacts"], 2)
+        first = self.device.events[0][1]
+        self.assertEqual(first[-1], 2)  # two contacts down
+
+    def test_stop_all_cancels_queued_generation(self):
+        generation = self.executor.state.generation
+        info = self.executor.stop_all()
+        self.assertEqual(info["generation"], generation + 1)
+        self.assertIn(("release_all", None), self.device.events)
+        # A command captured before stopAll must not run.
+        cmd = self.executor.parse({"id": "old", "type": "click",
+                                   "x": 1, "y": 1})
+        with self.assertRaises(CommandError):
+            self.executor.execute(cmd, generation=generation)
+        # But stopAll is not a latch: new commands run normally.
+        self.executor.execute(cmd)
+
+    def test_stop_all_interrupts_running_swipe(self):
+        # sleep_fn triggers stopAll mid-swipe; executor must abort + lift.
+        holder = {}
+
+        def interrupting_sleep(_seconds):
+            holder["executor"].stop_all()
+        executor = CommandExecutor(self.device, default_screen_w=100,
+                                   default_screen_h=100,
+                                   sleep_fn=interrupting_sleep)
+        holder["executor"] = executor
+        cmd = executor.parse({"id": "1", "type": "swipe", "x1": 0, "y1": 0,
+                              "x2": 90, "y2": 90, "durationMs": 1000})
+        with self.assertRaises(CommandError):
+            executor.execute(cmd)
+        self.assertEqual(self.device.events[-1][1][0], 0)  # finger lifted
+
+    def test_ack_shape(self):
+        self.assertEqual(commands.make_ack("1", True),
+                         {"id": "1", "ok": True})
+        self.assertEqual(commands.make_ack("1", False, error="x"),
+                         {"id": "1", "ok": False, "error": "x"})
+
+
+class TestWebSocketCodec(unittest.TestCase):
+    def test_accept_key_rfc6455_example(self):
+        # Example from RFC 6455 section 1.3.
+        self.assertEqual(
+            server.websocket_accept_key("dGhlIHNhbXBsZSBub25jZQ=="),
+            "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+
+    def test_frame_roundtrip_unmasked_and_masked(self):
+        for payload in (b"hi", b"x" * 200, b"y" * 70000):
+            for mask in (None, b"\x01\x02\x03\x04"):
+                frame = server.encode_frame(payload, opcode=1, mask_key=mask)
+                fin, opcode, masked, length, header_len = \
+                    server.decode_frame_header(frame)
+                self.assertTrue(fin)
+                self.assertEqual(opcode, 1)
+                self.assertEqual(masked, mask is not None)
+                self.assertEqual(length, len(payload))
+                body = frame[header_len:header_len + length]
+                if masked:
+                    body = server.unmask_payload(
+                        body, frame[header_len - 4:header_len])
+                self.assertEqual(body, payload)
+
+    def test_incomplete_header_returns_none(self):
+        self.assertIsNone(server.decode_frame_header(b"\x81"))
+        self.assertIsNone(server.decode_frame_header(b"\x81\xfe\x01"))
+
+
+class TestLoopbackServer(unittest.TestCase):
+    """End-to-end over loopback with a recording device (no phone)."""
+
+    def test_click_ack_and_bad_token_rejected(self):
+        import cli  # local import: cli imports server/commands
+        device = RecordingDevice()
+        executor = CommandExecutor(device, default_screen_w=1080,
+                                   default_screen_h=2400,
+                                   sleep_fn=lambda s: None)
+        srv = server.serve("127.0.0.1", 0, executor, token="secret",
+                           heartbeat_interval=3600)
+        port = srv.server_address[1]
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with self.assertRaises(Exception):
+                cli.WsClient("127.0.0.1", port, token="wrong", timeout=5)
+            client = cli.WsClient("127.0.0.1", port, token="secret", timeout=5)
+            try:
+                client.send_json({"id": "a", "type": "click", "x": 10,
+                                  "y": 20, "durationMs": 0})
+                ack = client.recv_json()
+                self.assertEqual(ack["id"], "a")
+                self.assertTrue(ack["ok"])
+                client.send_json({"id": "b", "type": "nope"})
+                ack = client.recv_json()
+                self.assertFalse(ack["ok"])
+                client.send_json({"id": "c", "type": "stopAll"})
+                ack = client.recv_json()
+                self.assertTrue(ack["ok"])
+            finally:
+                client.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+
+if __name__ == "__main__":
+    unittest.main()

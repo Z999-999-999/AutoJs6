@@ -1,0 +1,140 @@
+# hid-host — Ubuntu AOA HID 主控程序
+
+Ubuntu 主机 USB 直连安卓手机，通过 **AOA 2.0 HID**（Android Open Accessory）
+把主机模拟成键盘 / 绝对鼠标 / 多点触摸 Digitizer 操作手机。手机端脚本
+（AutoJs6 二开）通过 **WebSocket 外连**本主控发 JSON 命令，主控经 USB AOA
+执行；手机与主机可以不在同一局域网（只要脚本能连到主控的 WS 端口）。
+
+> 状态：代码已完成并通过纯逻辑单元测试，**尚未真机验证**（见文末清单）。
+
+## 架构
+
+```
+手机脚本 ──WebSocket(JSON命令/ACK)──▶ server.py ──队列──▶ commands.py
+                                                            │ 坐标换算/轨迹
+                                                            ▼
+                                              aoa_hid.py ──USB AOA──▶ 手机
+cli.py：本地命令行入口（serve / click / swipe / key / stop-all / raw）
+```
+
+| 文件 | 职责 |
+|---|---|
+| `aoa_hid.py` | AOA 常量（51/53/54/55/56/57）、键盘/鼠标/多点触摸报告描述符、报告打包、`AoaDevice`（可选 pyusb）、`RecordingDevice`（dry-run） |
+| `commands.py` | JSON 命令解析校验、像素→0..32767 坐标换算、滑动插值、stopAll 状态机、执行器 |
+| `server.py` | 标准库实现的最小 WebSocket 服务端（握手/帧/心跳）、token 认证、命令队列、ACK、断线 stopAll |
+| `cli.py` | 本地 CLI：启动服务或经 WS 发单条命令；`--dry-run` 无设备打印报告 |
+| `tests/test_hid_host.py` | unittest 纯逻辑测试（解析/坐标/打包/插值/帧编解码/回环 WS） |
+
+核心逻辑只用 Python 3 标准库。`pyusb` 仅真机 USB 时需要（可选导入，缺失时
+给出清晰报错）；`websockets` 不需要（服务端为标准库实现）。
+
+## 协议
+
+一条命令 = 一个 WebSocket 文本帧（JSON），坐标为**手机像素**；
+每条命令回一个 ACK：`{"id": ..., "ok": true, "result": {...}}` 或
+`{"id": ..., "ok": false, "error": "..."}`。
+
+```jsonc
+{"id":"c1","type":"click","x":540,"y":1200,"durationMs":80,
+ "screenWidth":1080,"screenHeight":2400}
+{"id":"c2","type":"swipe","x1":540,"y1":1800,"x2":540,"y2":600,
+ "durationMs":300,"easing":"linear"}            // easing: linear|easeInOut
+{"id":"c3","type":"multiTouch","durationMs":250,"contacts":[
+  {"id":0,"path":[{"x":200,"y":1000},{"x":400,"y":1000}]},
+  {"id":1,"path":[{"x":800,"y":1000},{"x":600,"y":1000}]}]}
+{"id":"c4","type":"key","key":"enter","modifiers":["ctrl"],"durationMs":50}
+// 多键同按：{"type":"key","keys":["a","b"]}；键名 a-z/0-9/enter/esc/tab/
+// space/backspace/delete/home/end/pageup/pagedown/方向键/f1-f12/back/menu…
+{"id":"c5","type":"stopAll"}
+```
+
+- `screenWidth/screenHeight` 可逐条传，也可在服务端用
+  `--screen-width/--screen-height` 设默认值；点击类命令必须能拿到屏幕尺寸。
+- 命令串行执行（HID 是串行资源）；`stopAll` 不排队：立即取消排队与正在
+  执行的命令并抬起所有手指/按键/鼠标键。客户端断线也会自动 stopAll。
+- 心跳：服务端定时发 WS ping，超时断开；客户端也可发文本 `ping`，
+  服务端回 `{"type":"pong"}`。
+- 认证：启动时设 `--token`（或环境变量 `HID_HOST_TOKEN`），客户端以
+  `ws://host:8765/?token=...`、`Authorization: Bearer ...` 或
+  `X-Auth-Token` 头任一方式携带。**跨网部署务必设 token**，并建议再套
+  TLS 反代或 VPN——本服务本身是明文 WS，谁连上谁就能控制手机。
+
+## 部署（Ubuntu）
+
+```bash
+# 1) 依赖（真机才需要 pyusb + libusb；dry-run/测试不需要）
+sudo apt install python3 libusb-1.0-0
+pip install pyusb        # 或 pip install -r requirements.txt 后取消注释
+
+# 2) udev 规则：让普通用户能访问 accessory 模式的手机（18d1:2d00/2d01）
+#    以及手机普通模式的 VID（切换 accessory 前需要，按自己手机改）
+sudo tee /etc/udev/rules.d/51-android-aoa.rules <<'EOF'
+SUBSYSTEM=="usb", ATTR{idVendor}=="18d1", ATTR{idProduct}=="2d00", MODE="0666", GROUP="plugdev"
+SUBSYSTEM=="usb", ATTR{idVendor}=="18d1", ATTR{idProduct}=="2d01", MODE="0666", GROUP="plugdev"
+# 示例：小米 2717、华为 12d1、三星 04e8、OPPO 22d9、vivo 2d95、Google 18d1
+SUBSYSTEM=="usb", ATTR{idVendor}=="2717", MODE="0666", GROUP="plugdev"
+EOF
+sudo udevadm control --reload-rules && sudo udevadm trigger
+# 重新插拔手机；lsusb 应能看到手机，普通用户无需 sudo 即可访问
+
+# 3) 先 dry-run 验证链路（无手机也可）
+python3 cli.py serve --dry-run --port 8765 --token SECRET \
+    --screen-width 1080 --screen-height 2400
+python3 cli.py click --x 540 --y 1200 --token SECRET     # 另一终端
+python3 cli.py stop-all --token SECRET
+
+# 4) 真机运行
+#    手机已在 accessory 模式（lsusb 显示 18d1:2d00/2d01）时：
+python3 cli.py serve --port 8765 --token SECRET \
+    --screen-width 1080 --screen-height 2400
+#    手机还在普通模式时，先给普通模式 VID/PID（lsusb 查看）自动切换：
+python3 cli.py serve --usb-vid 0x2717 --usb-pid 0xff40 \
+    --port 8765 --token SECRET --screen-width 1080 --screen-height 2400
+```
+
+可选 systemd 服务（`/etc/systemd/system/hid-host.service`）：
+
+```ini
+[Unit]
+Description=AOA HID host
+After=network.target
+[Service]
+WorkingDirectory=/opt/hid-host
+Environment=HID_HOST_TOKEN=change-me
+ExecStart=/usr/bin/python3 cli.py serve --port 8765 --screen-width 1080 --screen-height 2400
+Restart=on-failure
+[Install]
+WantedBy=multi-user.target
+```
+
+注意：AOA accessory 模式与 ADB 共存取决于 PID（2d01 带 ADB）；部分手机
+切换 accessory 后会弹授权/模式选择框，需在手机上确认。USB 断开重连后需
+重启服务重新注册 HID（当前版本未做自动重连，见遗留项）。
+
+## 测试
+
+```bash
+cd hid-host
+python3 -m py_compile aoa_hid.py commands.py server.py cli.py tests/test_hid_host.py
+python3 -m unittest discover -s tests -v
+```
+
+## 真机验证清单（尚未执行）
+
+- [ ] `lsusb` 确认手机普通模式 VID/PID；udev 规则后普通用户可访问
+- [ ] `getProtocol` 返回 2（AOA 2.0，HID 需 ≥2）；`start_accessory` 后
+      手机重枚举为 18d1:2d00/2d01，授权弹窗处理
+- [ ] 三个 HID（键盘/鼠标/触摸）注册成功，描述符被手机接受
+      （`register_hid` 的分片偏移 wIndex 语义需实测确认）
+- [ ] click 落点准确：四角/中心像素→绝对坐标映射、横竖屏/刘海/导航栏
+      对坐标原点的影响
+- [ ] swipe 轨迹平滑、无跳点；长按 duration 准确
+- [ ] multiTouch 双指捏合/放大可被应用识别（Digitizer 描述符兼容性，
+      部分 ROM 可能只认单点或需要 Contact Count 语义调整）
+- [ ] key：字母/enter/方向键有效；`back/menu` 映射在目标 ROM 上是否生效
+- [ ] 鼠标报告（绝对坐标）是否出现光标、点击是否生效（当前 click 走
+      触摸通道，鼠标通道已注册但命令层未用）
+- [ ] stopAll 中断长滑动后手指确实抬起；WS 断线后无粘连触摸
+- [ ] token 错误被拒（401）；跨网（非同一局域网）WS 连接与心跳保活
+- [ ] USB 拔插/手机重启后的恢复流程（当前需手动重启服务）
+- [ ] 长时间运行稳定性、连续命令吞吐与 ACK 延迟
