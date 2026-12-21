@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Minimal host backend (control panel) for hid-host: scan / activate /
-reset / test-inject, no authentication (test-stage decision 2026-12-21;
+"""Minimal host backend (control panel) for hid-host: scan / status /
+activate / reset / test-inject / logs, no authentication (test-stage decision 2026-12-21;
 a SaaS cloud-control backend may replace this later).
 
     python3 cli.py serve-backend --dry-run --screen-width 1080 --screen-height 2400
@@ -8,7 +8,9 @@ a SaaS cloud-control backend may replace this later).
 
 Open http://127.0.0.1:8770/ for the panel, or use the JSON API:
 
-    GET  /api/status    -> {state, dryRun, device, screen, lastError}
+    GET  /api/status    -> {state, dryRun, device, devices, modes, screen,
+                            lastError, logCount}
+    GET  /api/logs?limit=100 -> {logs: [{time, event, detail}]} (ring buffer)
     POST /api/scan      -> {devices: [{vid, pid, accessory, ...}], error}
     POST /api/activate  -> {vid, pid, confirm: true} switch/register HID
     POST /api/reset     -> stopAll + unregister + close, back to scanned
@@ -23,6 +25,7 @@ now, so only use it on a trusted LAN.
 
 from __future__ import annotations
 
+import collections
 import json
 import threading
 import time
@@ -52,17 +55,66 @@ class DeviceManager:
         self._executor = None
         self._active_info = None
         self._last_error = None
+        self._logs = collections.deque(maxlen=200)
+
+    # -- logs --------------------------------------------------------------
+    def _log(self, event, detail=None):
+        # Caller holds the lock (or is __init__); keep entries JSON-safe.
+        self._logs.append({
+            "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "event": event,
+            "detail": detail,
+        })
+
+    def logs(self, limit: int = 100) -> dict:
+        with self._lock:
+            entries = list(self._logs)
+        if limit is not None and limit >= 0:
+            entries = entries[-limit:] if limit else []
+        return {"logs": entries, "count": len(entries)}
+
+    @staticmethod
+    def _classify(devices, hid_registered: bool) -> list:
+        """Annotate scanned devices: normal/accessory mode, ADB interface
+        (accessory+adb PID 0x2d01), and whether this backend has HID
+        registered on the active session.  WS is served by a separate
+        `cli.py serve` process, so the backend reports it as such instead
+        of pretending to observe it."""
+        out = []
+        for dev in devices:
+            item = dict(dev)
+            pid = str(item.get("pid", "")).lower()
+            item["mode"] = "accessory" if item.get("accessory") else "normal"
+            item["adbInterface"] = bool(item.get("accessory")
+                                        and pid == "2d01")
+            item["hidRegistered"] = bool(hid_registered
+                                         and item.get("accessory"))
+            out.append(item)
+        return out
 
     # -- introspection ---------------------------------------------------
     def status(self) -> dict:
         with self._lock:
+            hid = self._state == "active"
+            devices = self._classify(self._devices, hid)
             return {
                 "state": self._state,
                 "dryRun": self.dry_run,
                 "device": self._active_info,
-                "devices": list(self._devices),
+                "devices": devices,
+                "modes": {
+                    "usb": ("accessory" if any(d["accessory"]
+                                               for d in devices)
+                            else "normal" if devices else "none-scanned"),
+                    "hid": "registered" if hid else "not-registered",
+                    "adb": ("accessory+adb" if any(d["adbInterface"]
+                                                   for d in devices)
+                            else "unknown"),
+                    "ws": "separate-process (cli.py serve)",
+                },
                 "screen": {"width": self.screen_w, "height": self.screen_h},
                 "lastError": self._last_error,
+                "logCount": len(self._logs),
             }
 
     # -- scan --------------------------------------------------------------
@@ -85,13 +137,18 @@ class DeviceManager:
             if self._state != "active":
                 self._state = "scanned"
             self._last_error = error
-            return {"devices": list(self._devices), "error": error,
-                    "state": self._state}
+            self._log("scan", {"count": len(self._devices),
+                               "error": error})
+            return {"devices": self._classify(
+                        self._devices, self._state == "active"),
+                    "error": error, "state": self._state}
 
     # -- activate ------------------------------------------------------------
     def activate(self, vid=None, pid=None, confirm: bool = False) -> dict:
         """Switch (if needed) + register HID.  Requires confirm=True."""
         if not confirm:
+            with self._lock:
+                self._log("activate-refused", "confirm missing")
             raise BackendError(
                 "activation requires confirm=true: switching to accessory "
                 "mode can drop ADB; only activate with the phone in hand")
@@ -108,6 +165,7 @@ class DeviceManager:
                     device, info = self._activate_real(vid, pid)
             except AoaError as exc:
                 self._last_error = str(exc)
+                self._log("activate-failed", str(exc))
                 raise BackendError(str(exc)) from exc
             self._device = device
             self._executor = CommandExecutor(
@@ -116,6 +174,7 @@ class DeviceManager:
             self._active_info = info
             self._state = "active"
             self._last_error = None
+            self._log("activate", info)
             return {"state": "active", "device": info}
 
     def _activate_real(self, vid, pid):
@@ -167,6 +226,7 @@ class DeviceManager:
             self._active_info = None
             self._state = "scanned" if self._devices else "idle"
             self._last_error = "; ".join(errors) or None
+            self._log("reset", {"state": self._state, "errors": errors})
             return {"state": self._state, "errors": errors}
 
     # -- test injection --------------------------------------------------------
@@ -185,7 +245,11 @@ class DeviceManager:
                 result = self._executor.execute(
                     self._executor.parse(command))
             except CommandError as exc:
+                self._log("inject-failed",
+                          {"type": command.get("type"), "error": str(exc)})
                 raise BackendError(str(exc)) from exc
+            self._log("inject", {"id": command["id"],
+                                 "type": command.get("type")})
             return {"id": command["id"], "ok": True, "result": result}
 
 
@@ -210,6 +274,7 @@ pre{background:#111;color:#ddd;padding:10px;overflow:auto;max-height:320px}
 手机在手边（激活切 accessory 可能断 adb）</label>
 <button onclick="activate()">激活</button>
 <button onclick="api('/api/reset',{})">重置</button>
+<button onclick="showLogs()">看日志</button>
 <h3>测试注入</h3>
 <label>X <input id="x" type="number" value="540"></label>
 <label>Y <input id="y" type="number" value="1200"></label>
@@ -224,7 +289,10 @@ const log=document.getElementById('log');
 function show(o){log.textContent=JSON.stringify(o,null,1)+"\\n"+log.textContent}
 async function refresh(){const r=await fetch('/api/status');const d=await r.json();
  document.getElementById('status').textContent='状态：'+d.state+
- (d.dryRun?'（dry-run）':'')+(d.device?' '+JSON.stringify(d.device):'')}
+ (d.dryRun?'（dry-run）':'')+' 模式：'+JSON.stringify(d.modes)+
+ (d.device?' '+JSON.stringify(d.device):'')}
+async function showLogs(){const r=await fetch('/api/logs?limit=100');
+ show(await r.json())}
 async function api(path,body){const r=await fetch(path,{method:'POST',
  headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
  show(await r.json());refresh()}
@@ -257,6 +325,17 @@ def make_backend_server(host: str, port: int, manager: DeviceManager):
                 self._send(200, _PANEL_HTML, "text/html; charset=utf-8")
             elif self.path == "/api/status":
                 self._json(200, manager.status())
+            elif self.path == "/api/logs" or self.path.startswith(
+                    "/api/logs?"):
+                limit = 100
+                if "?" in self.path:
+                    for pair in self.path.split("?", 1)[1].split("&"):
+                        if pair.startswith("limit="):
+                            try:
+                                limit = max(0, min(200, int(pair[6:])))
+                            except ValueError:
+                                pass
+                self._json(200, manager.logs(limit))
             else:
                 self._json(404, {"ok": False, "error": "not found"})
 

@@ -23,7 +23,7 @@ Ubuntu 主机 USB 直连安卓手机，通过 **AOA 2.0 HID**（Android Open Acc
                                                     ▼
                                               aoa_hid.py ──USB AOA HID──▶ 手机
 cli.py：本地命令行入口（serve / serve-usb / serve-backend / click / swipe / key / stop-all / raw）
-backend.py：主控后台最小版（扫描/激活/重置/测试注入，无鉴权）
+backend.py：主控后台最小版（扫描/状态/激活/重置/测试注入/日志，无鉴权）
 ```
 
 | 文件 | 职责 |
@@ -32,7 +32,7 @@ backend.py：主控后台最小版（扫描/激活/重置/测试注入，无鉴�
 | `commands.py` | JSON 命令解析校验、像素→0..32767 坐标换算、滑动插值、stopAll 状态机、执行器 |
 | `server.py` | 标准库实现的最小 WebSocket 服务端（握手/帧/心跳）、token 认证、命令队列、ACK、断线 stopAll |
 | `usb_channel.py` | USB 直连通道：NDJSON 分帧、与 WS 共用 `CommandExecutor`、EOF/出错自动 stopAll |
-| `backend.py` | 主控后台最小版：`serve-backend` 网页/API（扫描 USB 设备、激活切 accessory+注册 HID、重置 stopAll+注销、测试注入 click/swipe/key）；暂不做鉴权，默认只绑 127.0.0.1:8770，`--host 0.0.0.0` 仅限可信局域网；激活须勾选「手机在手边」确认（切 accessory 可能断 adb） |
+| `backend.py` | 主控后台最小版：`serve-backend` 网页/API（扫描 USB 设备、设备状态分类 普通/配件/HID/adb 接口、激活切 accessory+注册 HID、重置 stopAll+注销、测试注入 click/swipe/key、`GET /api/logs` 环形日志；WS 由独立 `serve` 进程提供，后台状态中如实标注）；暂不做鉴权，默认只绑 127.0.0.1:8770，`--host 0.0.0.0` 仅限可信局域网；激活须勾选「手机在手边」确认（切 accessory 可能断 adb） |
 | `cli.py` | 本地 CLI：启动 WS/USB 服务或经 WS 发单条命令；`--dry-run` 无设备打印报告（serve-usb 时 NDJSON 走 stdin/stdout） |
 | `tests/test_hid_host.py` | unittest 纯逻辑测试（解析/坐标/打包/插值/帧编解码/回环 WS） |
 

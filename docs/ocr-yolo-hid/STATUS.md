@@ -14,29 +14,29 @@
 | 领域 | 项 | 状态 | 备注 |
 |---|---|---|---|
 | 决策 | 单机版、AutoJs6 二开、单 APK 内置、可勾选 | ✅ | 已定版，不做双包 |
-| 决策 | OCR PP-OCRv6 small FP16 + NCNN、arm64、Auto CPU/Vulkan | ✅ | 均衡配置 |
+| 决策 | OCR PP-OCRv6 small + NCNN、arm64 | ✅ | 真机定版：BGR、FP16 默认关（`useFp16` 可开）、后端默认 cpu、Vulkan opt-in 待真机验证 |
 | 决策 | YOLO 首版复用现有 YOLOv8s NCNN 权重（param+bin），YOLO11 预留、YOLO26 后续 | ✅ | 权重精度（FP16/FP32）未确认 |
-| 决策 | HID 形态：Ubuntu 主机 USB 直连（OTG/AOA 模拟键鼠）+ 后期 WebSocket 远程 | ✅ | transport 抽象：ble/usb/network |
+| 决策 | HID 形态：Ubuntu 主机 USB 直连（OTG/AOA 模拟键鼠）+ WebSocket 远程，两档实际实现 | ✅ | WS/USB/蓝牙共用同一 `hidEvent` 接口、只改 `transport` 变量；蓝牙保留接口位（stub 报错）、暂不实现 |
 | 仓库 | fork 同步上游 6.8.1、`feature/ocr-yolo-hid` 分支、首批文档/schema/示例/类型声明 | ✅ | 已提交 |
 | 文档 | 架构蓝图、脚本 API 规范、实施计划、Phase 0 清单、YOLO 核查/草案 | 🟡 | 随实现同步修订 |
 | 文档 | 打包说明 PACKAGING.md（8 模板/权限/模型/包体估算） | 🟡 | 包体为估算，待实测回填 |
 | 配置 | `schemas/project-features.schema.json` | 🟡 | 解析器单测已覆盖字段/枚举/回退（`ProjectFeaturesTest`，CI 门禁） |
-| 代码 | `modules/feature-api`：FeatureRegistry / FEATURE_NOT_INCLUDED 桩 | 🟡 | 未构建验证 |
+| 代码 | `modules/feature-api`：FeatureRegistry / FEATURE_NOT_INCLUDED 桩 | ✅ | CI 构建与单测已覆盖（见各轮 CI 记录） |
 | 代码 | `ProjectFeatures.kt`：project.json features 解析、模板 id、权限导出、合并预勾选 | 🟡 | 纯 JVM 逻辑，单测已补并接入 CI（`:modules:feature-api:testDebugUnitTest`） |
 | 代码 | `FeatureScanner.kt`：脚本扫描预勾选（忽略注释/字符串、transport 推断） | 🟡 | 纯 JVM 逻辑，单测已补并接入 CI（`FeatureScannerTest`） |
-| 代码 | `modules/feature-yolo`：YoloConfig / YoloDecoder（解码+NMS） | 🟡 | 待 golden 图片验证 |
-| 代码 | `modules/feature-hid`：HidTransport 抽象与类型 | 🟡 | 仅接口层 |
-| 代码 | `feature-ncnn` 共用运行时封装 | ⬜ | OCR/YOLO 共用加载/线程/Vulkan |
-| 代码 | `feature-ocr` PP-OCRv6 NCNN 实现 | ⬜ | det/rec/keys、档位切换 |
-| 代码 | YOLO NCNN JNI 推理接入 | ⬜ | 现有权重直接导入验证在前 |
+| 代码 | `modules/feature-yolo`：YoloConfig / YoloDecoder（解码+NMS） | ✅ | 真机抖音 6 类检出已验证（§4）；golden 图片对照未做 |
+| 代码 | `modules/feature-hid`：HidTransport 抽象与类型 | 🟡 | usb/network 两实现见下行；ble 为 stub |
+| 代码 | `feature-ncnn` 共用运行时封装 | ✅ | NCNN 真链接（`libautojs_ncnn.so` 11.3MB）+ `NcnnNativeExecutor` 单线程收敛，真机已跑 |
+| 代码 | `feature-ocr` PP-OCRv6 NCNN 实现 | ✅ | det/rec/keys + 模型打包进 assets，真机识别完美（conf 多为 0.99+） |
+| 代码 | YOLO NCNN JNI 推理接入 | ✅ | 现有 YOLOv8s 权重真机检出 5/6 类（约 2.85s/帧，CPU FP32） |
 | 代码 | HID 安卓端 transport 实现（usb/AOA、network/WS） | 🟡 | usb+network 代码与单测已写、未真机验证；ble 按决策不做（stub 报错） |
-| 代码 | Ubuntu 主控程序（AOA 模拟键鼠 + WS/USB 直连服务端） | 🟡 | WS 与 USB(NDJSON) 共用同一执行器/协议 + 主控后台最小版（扫描/激活/重置/测试注入，无鉴权），单测 42/42；真机落点待测 |
-| 代码 | 脚本 API 桥接（ocr/yolov8Api/hidEvent/bleEvent/features 注册） | ⬜ | 本体与 inrt 共用注册代码 |
+| 代码 | Ubuntu 主控程序（AOA 模拟键鼠 + WS/USB 直连服务端） | 🟡 | WS 与 USB(NDJSON) 共用同一执行器/协议 + 主控后台最小版（扫描/状态分类/激活/重置/测试注入/日志，无鉴权），单测见 hid-host/tests；真机落点待测 |
+| 代码 | 脚本 API 桥接（ocr/yolov8Api/hidEvent/features 注册） | 🟡 | 本体真机已用（OCR/YOLO/HID-WS）；inrt 打包内同代码路径待模板实测 |
 | 打包 | inrt 8 模板 flavor/条件依赖裁剪 | 🟡 | `-Pfeature.*` 条件依赖已落地；CI 门禁校验 none 模板无 NCNN 库、全勾模板含 `libautojs_ncnn.so`，其余 6 组合待矩阵构建 |
 | 打包 | 打包 UI 勾选 + 扫描预勾选 + 模型内嵌/外置 | 🟡 | 打包页已接预检（`FeaturePackagingPrecheck`：project.json 勾选 vs 脚本扫描，缺勾选/配置问题打包前提示、「补勾并继续」一键写回 project.json、单测入 CI）；勾选控件与模型注入待接 |
 | 打包 | Manifest 权限按勾选裁剪与校验 | 🟡 | `-Pfeature.hid.transports` 驱动 manifest 片段注入/蓝牙权限 remove + 运行时 `HID_TRANSPORT_NOT_INCLUDED` 门禁与 `features.hidTransports()`；待 CI 与真机模板实测（§2.5） |
 | 测试 | 单元测试（解析/扫描/解码） | 🟡 | 解析/扫描单测已补并接入 CI；解码单测（feature-ocr）同轮接入 CI |
-| 测试 | 真机调试（§2 清单） | ⬜ | 待手机 + Ubuntu 主机 |
+| 测试 | 真机调试（§2 清单） | 🟡 | OCR/YOLO/HID-WS dry-run 已真机验证；HID-USB 真机 AOA 激活待 biao 在场（手机/服务器不在身边，防丢 ADB） |
 
 ## 2. 真机调试清单
 
@@ -62,10 +62,12 @@
 
 ### 2.3 NCNN 精度与耗时（OCR / YOLO）
 
-- [ ] YOLO：现有 YOLOv8s 权重（`yolov8s-640`，conf 0.25 / IoU 0.35 /
-      类别 `aixin`、`pinglun`）golden 图片检出与闭源软件结果对照
-      （框、类别、置信度容差内一致）；权重精度 FP16/FP32 确认
-- [ ] OCR：PP-OCRv6 small FP16 与官方 ONNX 对照（识别文本、置信度）
+- [x] YOLO：现有 YOLOv8s 权重实为 6 类 `aixin/pinglun/2/3/4/share`
+      （点赞/评论/收藏/转发/关注/分享），抖音视频页检出 5 个
+      （0.918–0.957，letterbox+RGB 默认最佳，约 2.85s/帧）；
+      golden 图片对照与权重精度确认未做
+- [x] OCR：PP-OCRv6 small（BGR、FP16 默认关）抖音界面识别完美，
+      conf 多为 0.99+；与官方 ONNX 逐项对照未做
 - [ ] 耗时：OCR det/rec、YOLO 单帧，CPU（线程数 1/2/4、绑核 ALL/BIG/LITTLE）
       与 Vulkan 分别测，定 Auto 策略阈值；记录冷启动（模型加载）耗时
 - [ ] 内存与发热：连续推理 10 分钟内存占用、降频情况
@@ -84,7 +86,7 @@
 - [ ] 8 种组合模板均可构建、安装、启动；`templateId` 与勾选一致
 - [ ] 都不勾：三接口抛 `FEATURE_NOT_INCLUDED`，无蓝牙权限，包体最小
 - [ ] 只勾 YOLO：含模型（内嵌）离线检出；无 OCR 模型、无蓝牙权限
-- [ ] 只勾 HID+usb：无蓝牙权限；HID+ble：蓝牙权限齐全（含 ≤11 声明）
+- [ ] 只勾 HID+usb：无蓝牙权限（蓝牙按决策不实现，仅保留接口位）
 - [ ] 全勾：OCR/YOLO/HID 示例离线运行
 - [ ] 模型外置模式：缺失/损坏模型时错误提示明确，不崩溃
 - [ ] 实测包体回填 PACKAGING.md §7，替换估算并设 CI 增量门禁
@@ -98,18 +100,23 @@
 - [ ] 内嵌模型哈希清单：打包写入、运行时校验、篡改可检出
 - [ ] 外置模型路径（`/sdcard/model.ncnn.param` 等）权限与 scoped storage 兼容
 
-### 2.7 WebSocket 远程（后期）
+### 2.7 WebSocket 远程
 
+- [x] 同局域网 dry-run 联调：`transport=network` 连接主控，
+      click/swipe/home 指令到达并生成 HID 报告（未真注入）
 - [ ] 手机与主控不同局域网下 WS 连接、断线重连、心跳与超时
 - [ ] 指令时延与抖动对点击/滑动的影响；轨迹下发（整段轨迹 vs 逐点）
-- [ ] 鉴权：token 配对，未授权连接拒绝；明文/加密传输取舍定版
+- [ ] 鉴权：当前测试阶段按 biao 决策不做鉴权/TLS，后续搬 SaaS
+      云控后台时再统一加（主控后台同口径）
 
 ## 3. 下一步顺序（已定）
 
-1. 代码先行：YOLO → OCR → HID 全功能开发完整（不依赖真机部分先做完，
-   纯逻辑补单测）。
-2. 打包链路：inrt 条件依赖 + 8 模板 + 勾选 UI 接入解析/扫描逻辑。
-3. 真机阶段：按 §2 清单逐项验证并回填，CI 草案改名启用。
+1. ~~代码先行：YOLO → OCR → HID~~ 已完成：YOLO 6 类 + OCR 真机双通，
+   HID-WS dry-run 联调通，HID-USB 代码+单测完成。
+2. 打包链路收尾：勾选控件与模型注入待接（预检 + 一键补勾已落地）；
+   8 模板矩阵构建与包体实测回填。
+3. 真机 AOA 激活与落点验证：等 biao 在场或明确指令后按 §2.1/§2.4
+   逐项实测（远程激活可能丢 ADB 且无人恢复，禁止无人值守激活）。
 
 ## 4. 真机记录（2026-12-21）
 
@@ -221,8 +228,9 @@
   `--dry-run` 走 stdin/stdout 已冒烟）；bridge 的 `*ByUsb` 别名
   路由到 usb transport；usb manifest 片段去掉误导的 usb.host
   feature（手机在 accessory 模式不是 USB host）。主机单测
-  42/42（含主控后台 `backend.py`/`serve-backend`：扫描/激活确认
-  门禁/重置/测试注入 + HTTP API 回环，biao 2026-12-21 决定暂不做
+  42/42（含主控后台 `backend.py`/`serve-backend`：扫描/状态分类
+  （普通/配件/HID/adb，WS 为独立进程如实标注）/激活确认门禁/
+  重置/测试注入/`/api/logs` 环形日志 + HTTP API 回环，biao 2026-12-21 决定暂不做
   鉴权、后续可能搬 SaaS 云控），安卓单测随 CI。**真机 AOA 激活未做**：手机/服务器不在
   biao 身边，切 accessory 可能丢 ADB，须 biao 在场或明确指令后
   按 §2.1 清单实测（授权弹窗、hello、落点、拔线恢复、ADB 共存）。

@@ -521,9 +521,36 @@ class TestBackendPanel(unittest.TestCase):
             self.assertTrue(json.loads(body)["ok"])
             code, body = call("/api/reset", {})
             self.assertEqual(json.loads(body)["state"], "scanned")
+            code, body = call("/api/logs?limit=50")
+            events = [e["event"] for e in json.loads(body)["logs"]]
+            self.assertIn("scan", events)
+            self.assertIn("activate", events)
+            self.assertIn("inject", events)
+            self.assertIn("reset", events)
         finally:
             server.shutdown()
             server.server_close()
+
+
+    def test_status_modes_and_log_ring(self):
+        manager = self._manager()
+        scanned = manager.scan()
+        dev = scanned["devices"][0]
+        self.assertEqual(dev["mode"], "accessory")
+        self.assertTrue(dev["adbInterface"])  # dry-run pid 2d01
+        self.assertFalse(dev["hidRegistered"])
+        manager.activate(confirm=True)
+        status = manager.status()
+        self.assertEqual(status["modes"]["usb"], "accessory")
+        self.assertEqual(status["modes"]["hid"], "registered")
+        self.assertEqual(status["modes"]["adb"], "accessory+adb")
+        self.assertIn("separate-process", status["modes"]["ws"])
+        self.assertTrue(status["devices"][0]["hidRegistered"])
+        manager.inject({"type": "click", "x": 1, "y": 2})
+        logs = manager.logs(limit=2)["logs"]
+        self.assertEqual(len(logs), 2)
+        self.assertEqual(logs[-1]["event"], "inject")
+        self.assertEqual(manager.logs(limit=0)["logs"], [])
 
 
 if __name__ == "__main__":
