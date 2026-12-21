@@ -101,10 +101,14 @@ jstring StdToJString(JNIEnv* env, const std::string& value) {
     return env->NewStringUTF(value.c_str());
 }
 
+#if !AUTOJS_HAS_NCNN
+// Stub-only: keep this string out of a real NCNN link so artifact checks
+// (strings / size) can tell a stub .so from a linked one unambiguously.
 const char* kNotLinkedMessage =
     "NCNN not linked in this build: rebuild with "
     "-Pautojs.ncnn.root=/path/to/ncnn-<version>-android-vulkan "
     "(see modules/feature-ncnn/README.md)";
+#endif
 
 }  // namespace
 

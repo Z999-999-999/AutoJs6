@@ -31,9 +31,9 @@ plugins {
 //
 // With fetch disabled and no NCNN root found, CMake builds a stub
 // libautojs_ncnn.so whose calls fail gracefully at runtime ("NCNN not
-// linked in this build"). Release packaging with YOLO or OCR selected
-// MUST pass -Pautojs.ncnn.required=true so a missing NCNN fails the
-// build instead of silently shipping the stub.
+// linked in this build"). That stub is only for explicit offline builds:
+// autojs.ncnn.required defaults to the fetch setting, so the default
+// CI/release build fails instead of silently shipping the stub.
 val ncnnVersion = "20261020"
 val ncnnPackage = "ncnn-$ncnnVersion-android-vulkan"
 val ncnnZipName = "$ncnnPackage.zip"
@@ -55,9 +55,13 @@ val ncnnExplicitRoot: String? = providers.gradleProperty("autojs.ncnn.root").orN
 val ncnnFetchEnabled: Boolean = providers.gradleProperty("autojs.ncnn.fetch")
     .map { it.toBoolean() }
     .getOrElse(true)
+// Required by default whenever auto-fetch is enabled (the CI / release
+// path): if NCNN cannot be fetched or found, configuration fails instead
+// of silently packaging the stub .so. Only an explicit offline stub build
+// (-Pautojs.ncnn.fetch=false, without required=true) may ship the stub.
 val ncnnRequired: Boolean = providers.gradleProperty("autojs.ncnn.required")
     .map { it.toBoolean() }
-    .getOrElse(false)
+    .getOrElse(ncnnFetchEnabled)
 val ncnnExistingRoot: String? = listOf(
     ncnnFetchedRoot.path,
     rootProject.file("vendor-ncnn/$ncnnPackage").path,
@@ -94,6 +98,10 @@ val fetchNcnn by tasks.registering {
         ncnnFetchEnabled && ncnnExplicitRoot == null &&
             !ncnnRootHasLib(ncnnFetchedRoot.path)
     }
+    // Declared so downstream native tasks (and the build cache) can see
+    // the fetched tree as a real input; without this, a stub .so built
+    // before NCNN existed was restored FROM-CACHE and never relinked.
+    outputs.dir(ncnnFetchedRoot)
     doLast {
         ncnnCacheDir.mkdirs()
         val zipFile = File(ncnnCacheDir, ncnnZipName)
@@ -156,11 +164,72 @@ val fetchNcnn by tasks.registering {
 
 // The CMake configure/build tasks must see the fetched tree, so they
 // depend on the fetch; unit-test-only invocations never download.
+//
+// The NCNN static library is also declared as an input and the build
+// cache is disabled for these tasks: previously neither was true, so CI
+// (--build-cache plus the setup-java Gradle cache) restored the stub
+// libautojs_ncnn.so from a pre-NCNN build and the fetched library was
+// never linked, even though fetchNcnn itself ran.
+val ncnnLibCandidates: List<File> = listOfNotNull(
+    ncnnRoot?.let { File(it, "arm64-v8a/lib/libncnn.a") },
+    ncnnRoot?.let { File(it, "lib/libncnn.a") },
+)
 tasks.matching {
     it.name.startsWith("externalNativeBuild") ||
         it.name.startsWith("configureCMake") ||
         it.name.startsWith("buildCMake")
-}.configureEach { dependsOn(fetchNcnn) }
+}.configureEach {
+    dependsOn(fetchNcnn)
+    inputs.files(ncnnLibCandidates)
+    inputs.property("autojs.ncnn.version", ncnnVersion)
+    inputs.property("autojs.ncnn.required", ncnnRequired)
+    inputs.property("autojs.ncnn.root", ncnnRoot ?: "")
+    outputs.cacheIf("NCNN link result must reflect the fetched library") {
+        false
+    }
+}
+
+// Fail the build if a stub .so somehow reaches packaging while NCNN is
+// required (e.g. a stale intermediate restored outside the build cache).
+// The real Vulkan NCNN link is several MB; the stub is a few hundred KB
+// and carries the "NCNN not linked in this build" string.
+val verifyNcnnLinked by tasks.registering {
+    group = "verification"
+    description = "Fail if libautojs_ncnn.so is the stub while NCNN is required"
+    onlyIf { ncnnRequired }
+    doLast {
+        val sos = layout.buildDirectory.asFile.get()
+            .walkTopDown()
+            .filter { it.isFile && it.name == "libautojs_ncnn.so" }
+            .toList()
+        check(sos.isNotEmpty()) {
+            "NCNN is required but no libautojs_ncnn.so was built"
+        }
+        sos.forEach { so ->
+            val bytes = so.readBytes()
+            val stubMarker = "NCNN not linked in this build".toByteArray()
+            val isStub = bytes.size < 2 * 1024 * 1024 ||
+                (0..bytes.size - stubMarker.size).any { i ->
+                    stubMarker.indices.all { j -> bytes[i + j] == stubMarker[j] }
+                }
+            check(!isStub) {
+                "Stub libautojs_ncnn.so detected at $so (${bytes.size} bytes) " +
+                    "while NCNN $ncnnVersion is required; refusing to package it"
+            }
+            logger.lifecycle(
+                "Verified real NCNN link: $so (${bytes.size} bytes)"
+            )
+        }
+    }
+}
+tasks.matching {
+    it.name.startsWith("assemble") || it.name.startsWith("bundle")
+}.configureEach { dependsOn(verifyNcnnLinked) }
+// Ordering only: assemble already pulls the native build into the graph;
+// verification must inspect its output, not run before it exists.
+verifyNcnnLinked.configure {
+    mustRunAfter(tasks.matching { it.name.startsWith("externalNativeBuild") })
+}
 
 android {
     namespace = "org.autojs.feature.ncnn"
