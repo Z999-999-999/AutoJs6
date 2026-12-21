@@ -116,8 +116,8 @@
 - NCNN 真链接已确认（`f87bb12`，`libautojs_ncnn.so` 11.3MB 无 stub）。
   HONOR RMO-AN00 首跑：YOLO init 274ms、detect 约 2.4s/帧（CPU，
   FP32 权重 640 输入）；OCR init 报 `OCR_MODEL_NOT_INCLUDED`
-  （PP-OCRv6 small 未进 `assets/models/ocr/small/`，待构建时自动
-  下载打包）。
+  （PP-OCRv6 small 未进 `assets/models/ocr/small/`；构建时自动下载
+  打包已随后落地，见下）。
 - **二次 init 卡死**：同进程第二次运行脚本时 `initYoloModel`
   CPU ~100% 不返回。修复：所有 native 调用收敛到进程级常驻单线程
   执行器 `NcnnNativeExecutor`（脚本线程每轮销毁、OpenMP 线程池绑
@@ -127,3 +127,19 @@
   只在模式变化时调用，native load 分阶段日志（load_param /
   load_model / loaded + 耗时）便于 logcat 定位。待真机复测：
   同进程连续 init/release 两次 + 脚本连跑两次 + 抖音 4 类检出。
+- **OCR 模型打包**：`app/build.gradle.kts` 的 `PackageOcrModelsTask`
+  按勾选注入 assets（本体 app 恒含、inrt 仅 `-Pfeature.ocr=true`）：
+  PP-OCRv6 small 无官方 NCNN 版，采用社区转换版
+  `qefro/pp-OCRv5-6-ncnn`（apache-2.0，钉 revision
+  `aa770c1e01b22010522bfaebe3f9bc4d239984fc`），构建时下载到 Gradle
+  user home、逐文件 SHA256 校验（二进制不入仓），确定性适配引擎
+  约定（blob `input/output`→`in0/out0`、rec 去末层 Softmax 变
+  logits、keys 去首行 blank 与末行空格类）后写入
+  `assets/models/ocr/small/{det,rec}.ncnn.{param,bin}` + `keys.txt`
+  + `model.json`（来源/revision/原始与打包后 SHA256/许可证）。
+  `-Pautojs.ocr.fetch=false` 可关下载（离线且无缓存时明确报错，
+  不静默缺模型）。待 CI 验 artifact 内五文件、真机复测 OCR init +
+  识别（通道顺序 RGB/BGR、det 阈值、FP16 NaN 仍待真机确认）。
+- **二次 init 修复 CI 已绿**：`9facb83` Android CI run 50771294232
+  build + Packaged app source gates 成功（coverage 失败仍为 fork 缺
+  上游文档仓库，忽略）。可真机复测二次 init + 抖音 4 类检出。

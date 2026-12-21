@@ -119,6 +119,15 @@ CI 草案见 `.github/workflows/feature-templates.yml.draft`
   脚本改用内置模型名/默认路径（接口兼容细节见 SCRIPT-API-SPEC）。
 - OCR 模型按 `modelTier` 选择 det/rec/keys 一组文件，整组内嵌或整组外置，
   不允许混搭档位。
+- OCR small 内嵌已落地：本体 app 风味恒含、inrt 模板仅
+  `-Pfeature.ocr=true` 时含（未勾选模板不带模型）。权重不入仓：
+  构建时从钉住 revision 的社区 NCNN 转换版
+  `qefro/pp-OCRv5-6-ncnn`（apache-2.0；PP-OCRv6 small 无官方
+  NCNN 版）下载到 Gradle user home、逐文件 SHA256 校验，适配
+  blob 名（`in0/out0`）、rec 输出语义（去末层 Softmax，logits）
+  与 keys 约定后写入 `assets/models/ocr/small/`，并附
+  `model.json` 记录来源与哈希。`-Pautojs.ocr.fetch=false` 关下载，
+  离线无缓存时构建明确报错。
 - 模型校验（打包与运行时共用）：文件存在、param 与 bin 配对、
   输入尺寸/类别数与脚本 `labels` 一致、哈希与清单一致（内嵌时）。
 

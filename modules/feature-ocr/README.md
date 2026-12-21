@@ -3,7 +3,8 @@
 AutoJs6 二开的内置 OCR 功能模块。打包时勾选 **OCR** 才进包体；与 YOLO 共用
 `feature-ncnn` 的一份 NCNN 运行时（CPU / Vulkan），不带 ONNX Runtime、不带完整 OpenCV。
 默认档位为性能均衡配置：**PP-OCRv6 small FP16**、arm64-v8a、后端 `auto`。
-模型文件由用户自定义训练 / 提供（外置目录或打包内嵌），本模块不内置权重。
+默认 small 模型由构建打包内嵌（本体 app 恒含、inrt 勾选 OCR 时含，
+见下「模型放置约定」）；用户也可外置目录自定义训练 / 提供模型覆盖。
 
 脚本 API 规范见仓库 `docs/ocr-yolo-hid/SCRIPT-API-SPEC.md` 第 2 节，类型声明见
 `types/autojs6-extensions.d.ts`。本 README 只讲模块内部约定与验证事项。
@@ -83,6 +84,12 @@ main();
   `initOcr` 返回 false，错误码 `OCR_MODEL_DIR_REQUIRED` / `OCR_MODEL_NOT_INCLUDED`。
 - 模型须已转换为 **NCNN FP16**（det + rec 两对 param/bin）。本模块不在手机端做格式转换，
   也不下载模型。
+- 内嵌 small 模型来源：PP-OCRv6 small 无官方 NCNN 版，构建时从
+  社区转换版 `qefro/pp-OCRv5-6-ncnn`（apache-2.0，钉 revision）
+  下载、SHA256 校验并适配本模块约定（blob `in0/out0`、rec 输出
+  logits、keys 不含 blank）后写入 assets，附 `model.json` 记录
+  来源与哈希；权重二进制不入仓。细节见
+  `docs/ocr-yolo-hid/PACKAGING.md` §5。
 
 ## 字典（keys）约定与校验
 

@@ -5,7 +5,11 @@ import com.android.build.api.variant.FilterConfiguration
 import org.autojs.build.alignment.ElfLoadAlignment
 import org.autojs.build.alignment.VerifyNativePageAlignment
 import org.gradle.kotlin.dsl.support.uppercaseFirstChar
+import java.net.URI
 import java.nio.ByteBuffer
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.zip.ZipEntry
@@ -704,6 +708,292 @@ androidComponents {
         }
     }
 }
+
+// PP-OCRv6 small model packaging (docs/ocr-yolo-hid/PACKAGING.md section
+// 5): the host app flavor always packages OCR, the inrt template only
+// when -Pfeature.ocr=true, so the model assets follow exactly that
+// selection -- an inrt template without OCR must not grow by the ~15.5MB
+// model, and a build with OCR must not silently ship without it (the
+// real-device OCR_MODEL_NOT_INCLUDED failure of 2026-12-21).
+//
+// The weights are NOT vendored in git. PP-OCRv6 small has no official
+// NCNN release (official builds are ONNX only), so the pinned community
+// NCNN conversion below (apache-2.0) is fetched at build time into the
+// Gradle user home, SHA256-verified per file, and deterministically
+// adapted to this engine's conventions before it lands in
+// assets/models/ocr/small/:
+//   - blob names input/output -> in0/out0 (OcrTypes defaults);
+//   - the rec net's trailing Softmax layer is dropped so its output is
+//     logits, matching recOutputIsProbability=false;
+//   - keys: the leading blank line and trailing space-class line are
+//     dropped (the engine's dictionary excludes the CTC blank and
+//     accounts for the trailing space class via its +2 check).
+// Every adaptation is validated while it runs; an unexpected upstream
+// layout fails the build instead of packaging a subtly wrong model.
+// Disable the download with -Pautojs.ocr.fetch=false for offline
+// builds; with no verified cache that fails loudly rather than
+// packaging OCR without its model.
+val ocrModelRevision = "aa770c1e01b22010522bfaebe3f9bc4d239984fc"
+val ocrModelBaseUrl =
+    "https://huggingface.co/qefro/pp-OCRv5-6-ncnn/resolve/$ocrModelRevision"
+val ocrModelFetchEnabled: Boolean = providers.gradleProperty("autojs.ocr.fetch")
+    .map {
+        it.trim().toBooleanStrictOrNull()
+            ?: throw GradleException("autojs.ocr.fetch must be true or false; was '$it'")
+    }
+    .getOrElse(true)
+val ocrModelCacheDir = File(gradle.gradleUserHomeDir, "autojs-ocr/pp-ocrv6-small/$ocrModelRevision")
+
+abstract class PackageOcrModelsTask : DefaultTask() {
+
+    @get:Input
+    abstract val modelRevision: Property<String>
+
+    @get:Input
+    abstract val modelBaseUrl: Property<String>
+
+    @get:Input
+    abstract val fetchEnabled: Property<Boolean>
+
+    @get:Internal
+    abstract val cacheDirectory: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    // source file -> (pinned SHA256, packaged file name)
+    private val modelFiles = listOf(
+        Triple(
+            "PP_OCRv6_small_det.param",
+            "1e4d9fcbdddaf0efe9d9b7e290c5f7a8a4fe1f1264a868da8f490b76302d06fc",
+            "det.ncnn.param",
+        ),
+        Triple(
+            "PP_OCRv6_small_det.bin",
+            "7ec068ccdcb60a9997be633846a53c03b48356d5a7f328be5bbdd7354bf39933",
+            "det.ncnn.bin",
+        ),
+        Triple(
+            "PP_OCRv6_small_rec.param",
+            "1fecb3c24adb55ec900a4f5928090e5e960e79f12c58d87e5768541e0462f4d2",
+            "rec.ncnn.param",
+        ),
+        Triple(
+            "PP_OCRv6_small_rec.bin",
+            "a674dd8d3bebeac8f9b5ddf40bd4502917783bef5120582d875b69d98bd0ab41",
+            "rec.ncnn.bin",
+        ),
+        Triple(
+            "ppocr_keys_v6.txt",
+            "e07ed91571983f5ee096df61ad7cb585eb79411715553ff14f5882b6052b24e0",
+            "keys.txt",
+        ),
+    )
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun verifiedCacheFile(sourceName: String, expectedSha256: String): File {
+        val cacheDir = cacheDirectory.get().asFile
+        cacheDir.mkdirs()
+        val cached = File(cacheDir, sourceName)
+        if (cached.isFile && sha256(cached) == expectedSha256) return cached
+        if (!fetchEnabled.get()) {
+            throw GradleException(
+                "OCR model $sourceName is not in the verified cache ($cacheDir) " +
+                    "and autojs.ocr.fetch=false. Drop -Pautojs.ocr.fetch=false " +
+                    "for one online build, or pre-populate the cache with the " +
+                    "pinned PP-OCRv6 small files (revision ${modelRevision.get()}).",
+            )
+        }
+        val url = "${modelBaseUrl.get()}/$sourceName"
+        logger.lifecycle("Downloading PP-OCRv6 small model file $sourceName from $url")
+        // Unique temp file + atomic move: several variants may fetch into
+        // the shared cache in parallel, and a half-written file must
+        // never be mistaken for the pinned one.
+        val part = File.createTempFile("$sourceName.", ".part", cacheDir)
+        try {
+            val connection = URI(url).toURL().openConnection().apply {
+                connectTimeout = 30_000
+                readTimeout = 120_000
+                setRequestProperty("User-Agent", "AutoJs6-build (OCR model fetch)")
+            }
+            connection.getInputStream().use { input ->
+                part.outputStream().use { output -> input.copyTo(output) }
+            }
+            val actual = sha256(part)
+            check(actual == expectedSha256) {
+                "OCR model $sourceName SHA256 mismatch: expected " +
+                    "$expectedSha256, got $actual from $url"
+            }
+            try {
+                Files.move(part.toPath(), cached.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            } catch (e: FileAlreadyExistsException) {
+                // A parallel variant won the race; its file is the same
+                // pinned content (verified again below). A pre-existing
+                // corrupt cache file is replaced instead.
+                if (!cached.isFile || sha256(cached) != expectedSha256) {
+                    cached.delete()
+                    Files.move(part.toPath(), cached.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                }
+            }
+        } finally {
+            part.delete()
+        }
+        check(cached.isFile && sha256(cached) == expectedSha256) {
+            "OCR model cache file failed verification after download: $cached"
+        }
+        return cached
+    }
+
+    // Whole-token blob rename; layer parameters that merely contain the
+    // old name as a substring are untouched.
+    private fun renameBlobs(lines: List<String>): List<String> = lines.map { line ->
+        line.trim().split(Regex("\\s+")).joinToString(" ") { token ->
+            when (token) {
+                "input" -> "in0"
+                "output" -> "out0"
+                else -> token
+            }
+        }
+    }
+
+    private fun adaptParam(source: File, dropTrailingSoftmax: Boolean): String {
+        val rawLines = source.readLines().filter { it.isNotBlank() }
+        check(rawLines.size >= 3 && rawLines[0].trim() == "7767517") {
+            "OCR param ${source.name} does not start with the NCNN magic 7767517"
+        }
+        val counts = rawLines[1].trim().split(Regex("\\s+")).map { it.toInt() }
+        check(counts.size == 2) { "OCR param ${source.name} has a malformed layer/blob count line" }
+        var layerCount = counts[0]
+        var blobCount = counts[1]
+        var layers = renameBlobs(rawLines.drop(2))
+        check(layers.size == layerCount) {
+            "OCR param ${source.name}: header says $layerCount layers, found ${layers.size}"
+        }
+        check(layers.any { it.split(" ").contains("in0") } &&
+            layers.any { it.split(" ").contains("out0") }) {
+            "OCR param ${source.name}: input/output blobs not found for in0/out0 rename"
+        }
+        if (dropTrailingSoftmax) {
+            val softmax = layers.filter { line ->
+                val tokens = line.split(" ")
+                tokens[0] == "Softmax" && tokens.contains("out0")
+            }
+            check(softmax.size == 1) {
+                "OCR rec param: expected exactly one trailing Softmax producing " +
+                    "out0, found ${softmax.size}"
+            }
+            // Softmax <name> 1 1 <bottom> out0 [params...]
+            val tokens = softmax[0].split(" ")
+            check(tokens.size >= 6 && tokens[2] == "1" && tokens[3] == "1" && tokens[5] == "out0") {
+                "OCR rec param: unexpected trailing Softmax line: ${softmax[0]}"
+            }
+            val logitsBlob = tokens[4]
+            layers = layers.filter { it !== softmax[0] }.map { line ->
+                line.split(" ").joinToString(" ") { if (it == logitsBlob) "out0" else it }
+            }
+            layerCount -= 1
+            blobCount -= 1
+        }
+        return (listOf("7767517", "$layerCount $blobCount") + layers)
+            .joinToString("\n", postfix = "\n")
+    }
+
+    private fun adaptKeys(source: File): String {
+        val lines = source.readLines()
+        check(lines.size > 2 && lines.first().isEmpty() && lines.last() == " ") {
+            "OCR keys ${source.name}: expected a leading blank line and a " +
+                "trailing space-class line, got ${lines.size} lines"
+        }
+        val dictionary = lines.drop(1).dropLast(1)
+        check(dictionary.none { it.isEmpty() }) {
+            "OCR keys ${source.name}: blank line inside the dictionary"
+        }
+        return dictionary.joinToString("\n", postfix = "\n")
+    }
+
+    @TaskAction
+    fun packageModels() {
+        val targetDir = outputDirectory.get().asFile.resolve("models/ocr/small")
+        targetDir.deleteRecursively()
+        targetDir.mkdirs()
+        val manifestEntries = mutableListOf<String>()
+        modelFiles.forEach { (sourceName, expectedSha256, packagedName) ->
+            val cached = verifiedCacheFile(sourceName, expectedSha256)
+            val target = File(targetDir, packagedName)
+            when (packagedName) {
+                "det.ncnn.param" -> target.writeText(adaptParam(cached, dropTrailingSoftmax = false))
+                "rec.ncnn.param" -> target.writeText(adaptParam(cached, dropTrailingSoftmax = true))
+                "keys.txt" -> target.writeText(adaptKeys(cached))
+                else -> cached.copyTo(target, overwrite = true)
+            }
+            manifestEntries +=
+                "    \"$packagedName\": {\"source\": \"$sourceName\", " +
+                    "\"sourceSha256\": \"$expectedSha256\", " +
+                    "\"packagedSha256\": \"${sha256(target)}\", \"bytes\": ${target.length()}}"
+            logger.lifecycle(
+                "Packaged OCR model $packagedName (${target.length()} bytes) " +
+                    "into assets/models/ocr/small/",
+            )
+        }
+        File(targetDir, "model.json").writeText(
+            "{\n" +
+                "  \"model\": \"PP-OCRv6 small (NCNN FP16)\",\n" +
+                "  \"source\": \"qefro/pp-OCRv5-6-ncnn (community NCNN conversion; " +
+                "PP-OCRv6 small has no official NCNN release)\",\n" +
+                "  \"revision\": \"${modelRevision.get()}\",\n" +
+                "  \"baseUrl\": \"${modelBaseUrl.get()}\",\n" +
+                "  \"license\": \"apache-2.0\",\n" +
+                "  \"adaptations\": [\n" +
+                "    \"blob names input/output renamed to in0/out0\",\n" +
+                "    \"rec trailing Softmax dropped (output is logits)\",\n" +
+                "    \"keys leading blank and trailing space-class lines dropped\"\n" +
+                "  ],\n" +
+                "  \"files\": {\n" +
+                manifestEntries.joinToString(",\n") + "\n" +
+                "  }\n" +
+                "}\n",
+        )
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        val includeOcrModel = when (variant.flavorName) {
+            flavorNameApp -> true
+            flavorNameInrt -> featureOcrInTemplate
+            else -> false
+        }
+        if (includeOcrModel) {
+            val packageOcrModels = tasks.register<PackageOcrModelsTask>(
+                "package${variant.name.asGradleTaskNamePart()}OcrModelAssets",
+            ) {
+                modelRevision.set(ocrModelRevision)
+                modelBaseUrl.set(ocrModelBaseUrl)
+                fetchEnabled.set(ocrModelFetchEnabled)
+                cacheDirectory.set(ocrModelCacheDir)
+                description =
+                    "Fetch (SHA256-verified) and package PP-OCRv6 small into assets/models/ocr/small/"
+            }
+            variant.sources.assets?.addGeneratedSourceDirectory(
+                packageOcrModels,
+                PackageOcrModelsTask::outputDirectory,
+            )
+        }
+    }
+}
+
 
 // The unit test compilation sees the main script module registry (generated.ScriptModules) on its classpath, so its
 // own registry of test fixtures gets another name (docs/augment/ROADMAP.md P1.2).
