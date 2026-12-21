@@ -1,5 +1,6 @@
 package org.autojs.autojs.runtime.api.modules.feature
 
+import androidx.annotation.Keep
 import org.autojs.feature.yolo.YoloConfig
 import org.autojs.feature.yolo.YoloDetection
 import org.autojs.feature.yolo.YoloEngine
@@ -37,6 +38,7 @@ import java.io.Closeable
  * failure (null when the last call succeeded; the engine's empty
  * string is normalised to null per spec section 1.2).
  */
+@Keep
 class YoloScriptInstance(
     private val engine: YoloEngine,
 ) : Closeable {
@@ -157,6 +159,7 @@ class YoloScriptInstance(
      * first detection. Log it after a dets=0 result to tell
      * preprocessing / channel-order / output-layout causes apart.
      */
+    @Keep
     fun getLastRawStats(): String = engine.getLastRawStats()
 
     fun isInitialized(): Boolean = engine.isInitialized

@@ -114,6 +114,17 @@ interface Yolov8Instance {
 
 declare const yolov8Api: {
   newYolov8(): Yolov8Instance;
+  getDefaultConfig(
+    modelName: string,
+    inputSize: number,
+    confThreshold: number,
+    iouThreshold: number,
+    bindCpu: BindCpu,
+    useVulkanCompute: number,
+    labels: string[]
+  ): YoloConfig;
+  /** 最近创建实例的原始输出诊断（实例方法不可用时的 KSP 绑定兜底路线） */
+  getLastRawStats(): string;
 };
 
 /* ---------------- HID ---------------- */

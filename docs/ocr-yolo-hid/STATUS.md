@@ -184,3 +184,16 @@
   数、置信度、token 数、文本）与 assets 模型 manifest 变化时
   重新解包（防升级后旧 keys/模型残留）。待 CI 绿后与 YOLO
   诊断矩阵一起真机复测 OCR。
+
+- **YOLO 诊断方法真机未找到**（2026-12-21 20:29，`b8dd4b3` 包）：
+  init/detect 正常（约 2.6s/帧、dets=0），但脚本
+  `yolov8s.getLastRawStats()` 抛 TypeError 找不到函数，四档矩阵
+  未跑。源码核查：该方法自 `b8dd4b3` 已在 `YoloScriptInstance`
+  上、release `isMinifyEnabled=false`，同轮旧反射方法
+  （init/detect/getErrorMsg）可用——最像真机装的是旧包/错
+  artifact。修复：`yolov8Api` 全局新增 KSP 绑定的
+  `getLastRawStats()`（委托最近创建的实例）作为第二条可达
+  路线，实例类/方法加 `@Keep`，反射单测守两条路线，示例脚本
+  先 log 两个 `typeof` 再取值。复测时须同时核对 APK
+  版本/提交与两个 typeof；OCR 乱码修复 `1bad548` 与本修复
+  一起 CI 绿后真机复测（抖音 4 类矩阵 + OCR）。

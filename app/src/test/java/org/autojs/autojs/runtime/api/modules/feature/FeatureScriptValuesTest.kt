@@ -154,6 +154,20 @@ class FeatureScriptValuesTest {
     }
 
     @Test
+    fun yoloRawStatsExposedOnInstanceAndGlobal() {
+        // Real-device 2026-12-21: script getLastRawStats() was not
+        // found on the instance although it exists in source; guard
+        // both the reflected instance method and the KSP-bound
+        // yolov8Api global so neither route can silently vanish.
+        val instanceMethod = YoloScriptInstance::class.java
+            .getMethod("getLastRawStats")
+        assertEquals(String::class.java, instanceMethod.returnType)
+        val globalMethod = Yolov8ApiModule::class.java
+            .getMethod("getLastRawStats")
+        assertEquals(String::class.java, globalMethod.returnType)
+    }
+
+    @Test
     fun registryReleasesInReverseOrderOnce() {
         val closed = mutableListOf<Int>()
         val registry = FeatureScriptInstanceRegistry()

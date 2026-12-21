@@ -26,7 +26,11 @@ function main() {
     // 若模型是按拉伸整屏或 BGR 导出，改 config 后重新 init 再测：
     //   config["preprocess"] = "stretch";  // 或保持 "letterbox"
     //   config["channelOrder"] = "bgr";    // 或保持 "rgb"
-    log(yolov8s.getLastRawStats());
+    log("typeof instance getLastRawStats=" + typeof yolov8s.getLastRawStats +
+        " global=" + typeof yolov8Api.getLastRawStats);
+    log(typeof yolov8s.getLastRawStats === "function"
+        ? yolov8s.getLastRawStats()
+        : yolov8Api.getLastRawStats());
     result.forEach(function (item) {
         log(item.name + " confidence=" + item.confidence +
             " left=" + item.left + " top=" + item.top +
