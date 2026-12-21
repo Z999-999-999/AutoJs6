@@ -4,12 +4,12 @@ package org.autojs.feature.hid
  * HID transport abstraction. The script API (hidEvent / bleEvent) stays
  * the same regardless of how input reaches the phone:
  *
- * - BLE: ESP32-S3 BLE HID + custom GATT command channel.
- * - USB: ESP32-S3 USB HID Digitizer connected directly to the phone.
- * - NETWORK: an open-source HID host program running on a server/PC,
- *   driving a USB HID device plugged into the phone. The phone script
- *   sends commands to the host over the LAN; the host forwards them
- *   to the USB HID hardware.
+ * - USB: Ubuntu host USB-direct. The host switches the phone into AOA
+ *   accessory mode and injects HID reports; the phone script sends the
+ *   same JSON commands back over the accessory data channel (NDJSON).
+ * - NETWORK: same Ubuntu host, reached over WebSocket (LAN/remote)
+ *   instead of the USB cable; identical command protocol.
+ * - BLE: not implemented by decision (stub with a readable error).
  */
 enum class HidTransportType { BLE, USB, NETWORK }
 

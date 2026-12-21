@@ -2,19 +2,28 @@
 
 Ubuntu 主机 USB 直连安卓手机，通过 **AOA 2.0 HID**（Android Open Accessory）
 把主机模拟成键盘 / 绝对鼠标 / 多点触摸 Digitizer 操作手机。手机端脚本
-（AutoJs6 二开）通过 **WebSocket 外连**本主控发 JSON 命令，主控经 USB AOA
-执行；手机与主机可以不在同一局域网（只要脚本能连到主控的 WS 端口）。
+（AutoJs6 二开）发 JSON 命令有两条路，协议完全相同（id/ACK、同一执行器）：
+**USB 直连**（`transport:"usb"`，命令经同一根 USB 线的 AOA accessory
+数据通道 NDJSON 传输，`cli.py serve-usb`）或 **WebSocket 外连**
+（`transport:"network"`，手机与主机可以不在同一局域网）。蓝牙不做。
+
+> **安全红线**：`serve-usb --usb-vid/--usb-pid` 会把手机切进 accessory
+> 模式，可能丢 ADB；手机/服务器不在身边时禁止运行，真机验证须人在场。
 
 > 状态：代码已完成并通过纯逻辑单元测试，**尚未真机验证**（见文末清单）。
 
 ## 架构
 
 ```
-手机脚本 ──WebSocket(JSON命令/ACK)──▶ server.py ──队列──▶ commands.py
-                                                            │ 坐标换算/轨迹
-                                                            ▼
-                                              aoa_hid.py ──USB AOA──▶ 手机
-cli.py：本地命令行入口（serve / click / swipe / key / stop-all / raw）
+手机脚本 ──WebSocket(JSON/ACK)──▶ server.py ──队列──┐
+手机脚本 ──USB accessory(NDJSON)─▶ usb_channel.py ──┤
+                                                    ▼
+                                              commands.py（共用执行器）
+                                                    │ 坐标换算/轨迹
+                                                    ▼
+                                              aoa_hid.py ──USB AOA HID──▶ 手机
+cli.py：本地命令行入口（serve / serve-usb / serve-backend / click / swipe / key / stop-all / raw）
+backend.py：主控后台最小版（扫描/激活/重置/测试注入，无鉴权）
 ```
 
 | 文件 | 职责 |
@@ -22,7 +31,9 @@ cli.py：本地命令行入口（serve / click / swipe / key / stop-all / raw）
 | `aoa_hid.py` | AOA 常量（51/53/54/55/56/57）、键盘/鼠标/多点触摸报告描述符、报告打包、`AoaDevice`（可选 pyusb）、`RecordingDevice`（dry-run） |
 | `commands.py` | JSON 命令解析校验、像素→0..32767 坐标换算、滑动插值、stopAll 状态机、执行器 |
 | `server.py` | 标准库实现的最小 WebSocket 服务端（握手/帧/心跳）、token 认证、命令队列、ACK、断线 stopAll |
-| `cli.py` | 本地 CLI：启动服务或经 WS 发单条命令；`--dry-run` 无设备打印报告 |
+| `usb_channel.py` | USB 直连通道：NDJSON 分帧、与 WS 共用 `CommandExecutor`、EOF/出错自动 stopAll |
+| `backend.py` | 主控后台最小版：`serve-backend` 网页/API（扫描 USB 设备、激活切 accessory+注册 HID、重置 stopAll+注销、测试注入 click/swipe/key）；暂不做鉴权，默认只绑 127.0.0.1:8770，`--host 0.0.0.0` 仅限可信局域网；激活须勾选「手机在手边」确认（切 accessory 可能断 adb） |
+| `cli.py` | 本地 CLI：启动 WS/USB 服务或经 WS 发单条命令；`--dry-run` 无设备打印报告（serve-usb 时 NDJSON 走 stdin/stdout） |
 | `tests/test_hid_host.py` | unittest 纯逻辑测试（解析/坐标/打包/插值/帧编解码/回环 WS） |
 
 核心逻辑只用 Python 3 标准库。`pyusb` 仅真机 USB 时需要（可选导入，缺失时
@@ -121,9 +132,21 @@ WantedBy=multi-user.target
 
 ```bash
 cd hid-host
-python3 -m py_compile aoa_hid.py commands.py server.py cli.py tests/test_hid_host.py
+python3 -m py_compile aoa_hid.py commands.py server.py cli.py usb_channel.py tests/test_hid_host.py
 python3 -m unittest discover -s tests -v
 ```
+
+## 主控后台（最小版）
+
+```bash
+python3 cli.py serve-backend --dry-run --screen-width 1080 --screen-height 2400
+# 浏览器打开 http://127.0.0.1:8770/ ：扫描 → 勾选确认 → 激活 → 测试注入 → 重置
+python3 cli.py serve-backend --host 0.0.0.0 --screen-width 1080 --screen-height 2400
+# 局域网访问（无鉴权，仅可信网络；后续可能搬 SaaS 云控后台）
+```
+
+API：`GET /api/status`、`POST /api/scan|activate|reset|inject`。
+注入走与 WS/USB 相同的 `CommandExecutor`，未激活时拒绝注入。
 
 ## 真机验证清单（尚未执行）
 
@@ -143,4 +166,6 @@ python3 -m unittest discover -s tests -v
 - [ ] stopAll 中断长滑动后手指确实抬起；WS 断线后无粘连触摸
 - [ ] token 错误被拒（401）；跨网（非同一局域网）WS 连接与心跳保活
 - [ ] USB 拔插/手机重启后的恢复流程（当前需手动重启服务）
+- [ ] USB 直连：serve-usb 后脚本 transport:"usb" 授权弹窗、hello ACK、
+      click/swipe/key 落点、拔线后 stopAll 与重连（须人在场，见安全红线）
 - [ ] 长时间运行稳定性、连续命令吞吐与 ACK 延迟

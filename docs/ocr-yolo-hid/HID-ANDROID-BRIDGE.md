@@ -1,8 +1,16 @@
 # HID 安卓端 + 脚本桥接（staging 说明）
 
-> 状态：代码已写，未编译、未真机验证。形态：Ubuntu 主机 USB 直连手机做
-> AOA HID，手机脚本 `hidEvent.init({transport:"network", centerUrl:"ws(s)://..."})`
-> 外连主机 WebSocket，JSON 命令带 id/ACK。`bleEvent` 为别名层，当前未实现。
+> 状态：network(WS) 与 usb(AOA accessory 数据通道) 两条 transport 代码
+> 已写并有单测，**均未真机验证**；蓝牙按决策不做（stub 明确报错）。
+> 形态：Ubuntu 主机 USB 直连手机做 AOA HID。手机脚本二选一发同一套
+> JSON 命令（id/ACK）：`hidEvent.init({transport:"network", centerUrl:"ws(s)://..."})`
+> 外连主机 WebSocket，或 `hidEvent.init({transport:"usb"})` 经同一根
+> USB 线的 accessory 数据通道直连（NDJSON 分帧）。`bleEvent` 为别名层，
+> 未实现。
+>
+> **安全红线**：切 accessory 模式只能由主机 `serve-usb --usb-vid/--usb-pid`
+> 触发，可能丢 ADB；手机/服务器不在身边时禁止激活，真机验证须 biao
+> 在场或明确指令。安卓端只打开已有 accessory 流，绝不主动切换。
 
 ## 文件与职责
 
@@ -10,7 +18,10 @@
 |---|---|
 | `modules/feature-hid/.../HidJson.kt` | 纯逻辑：命令构建（hello/screen/click/doubleClick/press/swipe/multiTouch/touchDown/Move/Up/key/stopAll/ping）+ 响应解析（id/ok/error/type），无第三方 JSON |
 | `modules/feature-hid/.../NetworkHidTransport.kt` | 无第三方依赖的最小 RFC6455 WS 客户端：`Socket`/`SSLSocket`、手写握手（含 Sec-WebSocket-Accept 校验）、掩码帧、分片重组、ping/pong 心跳、token header、id/ACK 超时、断线重连（退避 1/2/5/10/30s，重连后重发 hello + stopAll）、全 `HidTransport` 方法映射、屏幕宽高/方向上报（hello + `updateScreenSize`） |
-| `modules/feature-hid/.../BleHidTransportStub.kt` | BLE 占位：全部返回 false + `HID_BLE_NOT_IMPLEMENTED`（stopAll 例外，恒成功，保证脚本停止清理不失败） |
+| `modules/feature-hid/.../UsbHidTransport.kt` | USB 直连 transport 纯逻辑：NDJSON 分帧（拆包/粘包/CRLF/64KiB 上限）、与 WS 完全相同的 HidJson 命令/id/ACK、hello 强要求、断线失败全部 pending ACK、close 先 stopAll；字节通道注入，JVM 单测覆盖 |
+| `modules/feature-hid/.../UsbAccessoryChannel.kt` | 安卓胶水：按 manufacturer=`hid-host`/model=`aoa-hid` 找 accessory、权限弹窗等待（超时/拒绝有错误码）、openAccessory 流；不切 accessory 模式、不做 attach 自启 |
+| `hid-host/usb_channel.py` + `cli.py serve-usb` | 主机侧 USB 直连：bulk 端点 NDJSON 收命令、与 WS 共用同一 `CommandExecutor`、EOF/出错自动 stopAll；`--dry-run` 走 stdin/stdout |
+| `modules/feature-hid/.../BleHidTransportStub.kt` | BLE 占位（按决策不做）：全部返回 false + `HID_BLE_NOT_IMPLEMENTED`（stopAll 例外，恒成功，保证脚本停止清理不失败） |
 | `modules/feature-hid/src/main/AndroidManifest.xml` | INTERNET / ACCESS_NETWORK_STATE，仅勾选 HID 时合并 |
 | `modules/feature-bridge/.../FeatureBridge.kt` | 与脚本引擎解耦的桥接：`ocr`/`yolov8Api`/`hidEvent`/`bleEvent`/`features` 对象、未勾选抛 `FEATURE_NOT_INCLUDED`、provider 接口注入 |
 | `modules/feature-bridge/build.gradle.kts` | 只依赖 feature-api（见下） |
@@ -23,7 +34,10 @@
 （命令可能已在主机执行，不确定时脚本应 `stopAll()`）、`HID_SERVER_ERROR`
 （主机 `ok:false` 的 error 原样带出）、`HID_CONNECTION_LOST`、
 `HID_HEARTBEAT_TIMEOUT`、`HID_RECONNECTING/RECONNECT_FAILED`、
-`HID_BLE_NOT_IMPLEMENTED`、`HID_USB_NOT_IMPLEMENTED`、`HID_INVALID_ARGUMENT`。
+`HID_BLE_NOT_IMPLEMENTED`、`HID_INVALID_ARGUMENT`；USB 专属：
+`HID_USB_NOT_FOUND`（无 accessory/身份不符）、`HID_USB_UNSUPPORTED`、
+`HID_USB_PERMISSION_DENIED/TIMEOUT`、`HID_USB_OPEN_FAILED`、
+`HID_USB_HELLO_FAILED`（流开了但主机没 ACK hello）、`HID_USB_SEND_FAILED`。
 
 安全约束：断线期间命令直接失败、绝不排队重放；`close()` 先尽力
 `stopAll` 再关 socket；主机侧必须在 WS 断开时自己 stopAll（双保险）。
@@ -116,7 +130,8 @@ val hidFactory = HidTransportFactory { transport ->
     when (transport) {
         "network" -> NetworkHandle() // 内部持有 NetworkHidTransport(options)
         "ble" -> BleHandle()         // 内部持有 BleHidTransportStub()
-        else -> null                 // usb -> bridge 报 HID_USB_NOT_IMPLEMENTED
+        "usb" -> UsbHandle()         // UsbHidTransport(UsbAccessoryChannelOpener)
+        else -> null
     }
 }
 ```
@@ -138,5 +153,7 @@ val hidFactory = HidTransportFactory { transport ->
   Digitizer 坐标换算需真机落点校准；旋转时调用 `updateScreenSize`。
 - ACK 超时与长手势（press/swipe/multiTouch 已按 duration 延长等待）的
   实际耗时、重连期间脚本调用的失败语义，需联调确认。
-- BLE/USB transport 未实现，仅有明确报错；`keyPress` 的 keyCode 约定
+- BLE 按决策不做（stub 明确报错）；USB transport 代码+单测已完成但
+  **未真机激活验证**（accessory 授权弹窗、bulk 端点、hello/落点、
+  拔线恢复、2d01 下 ADB 共存均待 biao 在场实测）；`keyPress` 的 keyCode 约定
   （HID usage id）与 modifier 字符串格式需与主机端定版。

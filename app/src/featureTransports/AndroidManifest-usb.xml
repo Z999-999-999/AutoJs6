@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Injected only for variants packaging the HID usb transport. USB
-     accessory/host access itself goes through the system authorization
-     dialog, so there is no runtime permission to declare; the
-     uses-feature is required=false so devices without USB host can
-     still install and fail with a readable runtime error instead. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-feature
-        android:name="android.hardware.usb.host"
-        android:required="false" />
-</manifest>
+<!-- Injected only for variants packaging the HID usb transport.
+     USB direct runs over the AOA accessory data channel: the Ubuntu host
+     is the USB host and switches the phone into accessory mode, the app
+     only opens the accessory stream via UsbManager (system authorization
+     dialog, no runtime permission to declare). The phone is NOT a USB
+     host in this topology, so android.hardware.usb.host must not be
+     declared here. Attach auto-launch (USB_ACCESSORY_ATTACHED +
+     accessory_filter.xml) is intentionally not wired yet; scripts
+     connect explicitly with hidEvent.init({transport:"usb"}). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" />

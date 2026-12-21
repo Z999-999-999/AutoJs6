@@ -19,6 +19,9 @@ import org.autojs.feature.hid.HidTransport
 import org.autojs.feature.hid.HidTransportType
 import org.autojs.feature.hid.NetworkHidOptions
 import org.autojs.feature.hid.NetworkHidTransport
+import org.autojs.feature.hid.UsbAccessoryChannelOpener
+import org.autojs.feature.hid.UsbHidOptions
+import org.autojs.feature.hid.UsbHidTransport
 import org.autojs.feature.ocr.OcrEngine
 import org.autojs.feature.yolo.YoloEngine
 
@@ -88,7 +91,12 @@ object FeatureAppWiring {
     }
 }
 
-/** "network" -> NetworkHidTransport, "ble" -> stub, anything else -> null. */
+/**
+ * "network" -> NetworkHidTransport (WS to the Ubuntu host),
+ * "usb" -> UsbHidTransport (NDJSON on the AOA accessory stream, same
+ * protocol; only opens the stream, never switches accessory mode),
+ * "ble" -> stub (not implemented by decision), anything else -> null.
+ */
 private object AppHidTransportFactory : HidTransportFactory {
     override fun create(transport: String): HidTransportHandle? = when (transport) {
         "network" -> HidTransportHandleAdapter { config ->
@@ -103,8 +111,19 @@ private object AppHidTransportFactory : HidTransportFactory {
                 ),
             )
         }
+        "usb" -> HidTransportHandleAdapter { config ->
+            UsbHidTransport(
+                opener = UsbAccessoryChannelOpener(ScriptRuntime.applicationContext),
+                options = UsbHidOptions(
+                    screenWidth = config.screenWidth,
+                    screenHeight = config.screenHeight,
+                    orientation = config.orientation,
+                    deviceId = config.deviceId,
+                ),
+            )
+        }
         "ble" -> HidTransportHandleAdapter { config -> BleHidTransportStub(config.autoReconnect) }
-        else -> null // "usb": bridge reports HID_USB_NOT_IMPLEMENTED
+        else -> null
     }
 }
 

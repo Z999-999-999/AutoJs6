@@ -2,7 +2,8 @@ package org.autojs.feature.hid
 
 /**
  * Wire protocol shared by the phone script side and the Ubuntu HID host
- * (AOA HID over USB). One JSON object per WebSocket text frame.
+ * (AOA HID over USB). One JSON object per WebSocket text frame on
+ * the network transport, per NDJSON line on the USB direct transport.
  *
  * Command:  {"id":1,"cmd":"click","x":500,"y":800}
  * Response: {"id":1,"ok":true}

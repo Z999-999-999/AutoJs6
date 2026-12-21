@@ -18,6 +18,17 @@ Real-device serving (needs pyusb + udev rules, see README.md)::
         --screen-width 1080 --screen-height 2400
     # phone not yet in accessory mode:
     python3 cli.py serve --usb-vid 0x2717 --usb-pid 0xff40 ...   # switch first
+
+USB direct serving (no WebSocket; phone script uses transport:"usb",
+commands arrive as NDJSON on the AOA accessory bulk stream)::
+
+    python3 cli.py serve-usb --screen-width 1080 --screen-height 2400
+    python3 cli.py serve-usb --dry-run   # NDJSON on stdin/stdout, no phone
+
+Host backend panel (scan / activate / reset / test-inject, no auth):
+
+    python3 cli.py serve-backend --dry-run --screen-width 1080 --screen-height 2400
+    # open http://127.0.0.1:8770/ ; --host 0.0.0.0 = trusted LAN only
 """
 
 from __future__ import annotations
@@ -33,7 +44,9 @@ import time
 import uuid
 
 from aoa_hid import AoaDevice, AoaError, RecordingDevice
+from backend import serve_backend
 from commands import CommandExecutor
+from usb_channel import serve_usb_channel
 from server import (decode_frame_header, encode_frame,
                     is_loopback_host, make_server_ssl_context, serve,
                     unmask_payload)
@@ -196,6 +209,92 @@ def cmd_serve(args) -> int:
     return 0
 
 
+
+class _StdioChannel:
+    """NDJSON channel over stdin/stdout for serve-usb --dry-run."""
+
+    def read(self, size: int) -> bytes:
+        return os.read(0, size)
+
+    def write(self, data: bytes) -> None:
+        os.write(1, data)
+
+    def close(self) -> None:
+        pass
+
+
+def cmd_serve_usb(args) -> int:
+    """Serve the USB direct transport (same executor as WebSocket serve).
+
+    WARNING: with a real phone this switches it into AOA accessory mode
+    when --usb-vid/--usb-pid are given, which can drop ADB.  Only run it
+    with the phone in hand; never unattended against a remote device.
+    """
+    try:
+        device = _open_device(args)
+    except AoaError as exc:
+        print("error: %s" % exc, file=sys.stderr)
+        return 1
+    executor = CommandExecutor(device, default_screen_w=args.screen_width,
+                               default_screen_h=args.screen_height)
+    if args.dry_run:
+        channel = _StdioChannel()
+        print("[dry-run] NDJSON commands on stdin, ACKs on stdout",
+              file=sys.stderr)
+    else:
+        try:
+            channel = device.open_bulk_channel()
+        except AoaError as exc:
+            print("error: %s" % exc, file=sys.stderr)
+            device.close()
+            return 1
+        print("hid-host USB direct channel open "
+              "(phone script: hidEvent.init({transport:\"usb\"}))",
+              file=sys.stderr)
+    try:
+        handled = serve_usb_channel(
+            channel, executor,
+            log=lambda msg: print(msg, file=sys.stderr))
+        print("usb channel closed after %d commands" % handled,
+              file=sys.stderr)
+    except KeyboardInterrupt:
+        print("\nstopping...", file=sys.stderr)
+    except AoaError as exc:
+        print("usb channel lost: %s" % exc, file=sys.stderr)
+        return 1
+    finally:
+        executor.stop_all()
+        channel.close()
+        device.close()
+    return 0
+
+
+def cmd_serve_backend(args) -> int:
+    """Minimal control panel: scan / activate / reset / test-inject.
+
+    No authentication (test-stage decision); default bind is loopback.
+    Activation still needs the panel confirm checkbox because switching
+    to accessory mode can drop ADB.
+    """
+    server, manager = serve_backend(
+        args.host, args.port, dry_run=args.dry_run,
+        screen_w=args.screen_width, screen_h=args.screen_height)
+    print("hid-host backend on http://%s:%d/ (dry-run=%s, no auth; "
+          "Ctrl-C to stop)" % (args.host, args.port, args.dry_run))
+    if args.host not in ("127.0.0.1", "localhost", "::1"):
+        print("warning: non-loopback bind without authentication; "
+              "trusted LAN only", file=sys.stderr)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nstopping...")
+    finally:
+        manager.reset()
+        server.shutdown()
+        server.server_close()
+    return 0
+
+
 def _send_command(args, command: dict) -> int:
     command.setdefault("id", uuid.uuid4().hex[:8])
     if args.screen_width:
@@ -272,6 +371,22 @@ def build_parser() -> argparse.ArgumentParser:
                    help="allow non-loopback plaintext ws:// and/or no "
                         "token (trusted LAN only; default refuses)")
     p.set_defaults(func=cmd_serve)
+
+    p = sub.add_parser(
+        "serve-usb",
+        help="serve USB direct transport (NDJSON on AOA accessory stream)")
+    common(p, serve_only=True)
+    p.add_argument("--usb-vid", default=None,
+                   help="phone VID before accessory switch, e.g. 0x2717")
+    p.add_argument("--usb-pid", default=None,
+                   help="phone PID before accessory switch, e.g. 0xff40")
+    p.set_defaults(func=cmd_serve_usb)
+
+    p = sub.add_parser(
+        "serve-backend",
+        help="minimal host panel: scan/activate/reset/test-inject (no auth)")
+    common(p)
+    p.set_defaults(func=cmd_serve_backend, port=8770)
 
     p = sub.add_parser("click")
     common(p)

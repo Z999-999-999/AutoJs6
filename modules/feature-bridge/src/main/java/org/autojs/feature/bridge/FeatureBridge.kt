@@ -281,8 +281,9 @@ class HidBridge(private val config: FeatureBridgeConfig) {
         val created = config.hidTransportFactory!!.create(parsed.transport)
         if (created == null) {
             bridgeError = when (parsed.transport) {
-                "usb" -> "HID_USB_NOT_IMPLEMENTED: direct USB transport is not available; " +
-                    "use transport:\"network\" to reach the Ubuntu AOA HID host"
+                "usb" -> "HID_USB_NOT_IMPLEMENTED: no USB transport was wired " +
+                    "in this build; use transport:\"network\" to reach the " +
+                    "Ubuntu AOA HID host"
                 "ble" -> "HID_BLE_NOT_IMPLEMENTED: BLE transport is not available in this build; " +
                     "use transport:\"network\""
                 else -> "HID_INVALID_TRANSPORT: unknown transport \"${parsed.transport}\", use ble|usb|network"
@@ -392,25 +393,58 @@ class HidBridge(private val config: FeatureBridgeConfig) {
 
     fun closeUsbDevice(): Boolean = close()
 
-    fun initUsbDeviceByUsb(): Boolean = usbNotImplemented("initUsbDeviceByUsb")
-    fun clickPointByUsb(x: Int, y: Int): Boolean = usbNotImplemented("clickPointByUsb")
-    fun doubleClickPointByUsb(x: Int, y: Int): Boolean = usbNotImplemented("doubleClickPointByUsb")
-    fun pressByUsb(x: Int, y: Int, delayMs: Long): Boolean = usbNotImplemented("pressByUsb")
+    /**
+     * Direct-USB aliases: same connection slot, transport forced to "usb"
+     * (NDJSON on the AOA accessory stream to the Ubuntu host). The host
+     * must already have switched the phone into accessory mode and be
+     * running `hid-host serve-usb`; this never triggers the switch.
+     */
+    fun initUsbDeviceByUsb(): Boolean {
+        requireProvider(Feature.HID, config.hidTransportFactory)
+        return connectWith(HidInitConfig(transport = "usb"))
+    }
+
+    fun clickPointByUsb(x: Int, y: Int): Boolean = usbAction("clickPointByUsb") { it.clickPoint(x, y) }
+    fun doubleClickPointByUsb(x: Int, y: Int): Boolean =
+        usbAction("doubleClickPointByUsb") { it.doubleClickPoint(x, y) }
+    fun pressByUsb(x: Int, y: Int, delayMs: Long): Boolean =
+        usbAction("pressByUsb") { it.press(x, y, delayMs) }
     fun swipeByUsb(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean =
-        usbNotImplemented("swipeByUsb")
+        usbAction("swipeByUsb") { it.swipe(x1, y1, x2, y2, durationMs) }
 
-    fun multiTouchByUsb(points: List<Map<String, Any?>>, timeoutMs: Long): Boolean =
-        usbNotImplemented("multiTouchByUsb")
+    fun multiTouchByUsb(points: List<Map<String, Any?>>, timeoutMs: Long): Boolean {
+        val parsed = points.map { point ->
+            HidTouchPointInput(
+                action = point.int("action", 0),
+                x = point.int("x", 0),
+                y = point.int("y", 0),
+                pointer = point.int("pointer", 1),
+                delayMs = point.long("delay", 0),
+            )
+        }
+        return usbAction("multiTouchByUsb") { it.multiTouch(parsed, timeoutMs) }
+    }
 
-    fun homeByUsb(): Boolean = usbNotImplemented("homeByUsb")
-    fun backByUsb(): Boolean = usbNotImplemented("backByUsb")
-    fun recentAppsByUsb(): Boolean = usbNotImplemented("recentAppsByUsb")
-    fun openNotificationByUsb(): Boolean = usbNotImplemented("openNotificationByUsb")
+    fun homeByUsb(): Boolean = usbAction("homeByUsb") { it.home() }
+    fun backByUsb(): Boolean = usbAction("backByUsb") { it.back() }
+    fun recentAppsByUsb(): Boolean = usbAction("recentAppsByUsb") { it.recents() }
+    fun openNotificationByUsb(): Boolean =
+        usbAction("openNotificationByUsb") { it.openNotification() }
 
-    private fun usbNotImplemented(method: String): Boolean {
-        bridgeError = "HID_USB_NOT_IMPLEMENTED: hidEvent.$method (direct USB) is not available; " +
-            "the Ubuntu host is reached with transport:\"network\""
-        return false
+    private inline fun usbAction(
+        method: String,
+        block: (HidTransportHandle) -> Boolean,
+    ): Boolean {
+        val current = transport
+        if (current == null || !current.isConnected || transportName != "usb") {
+            bridgeError = "HID_NOT_CONNECTED: hidEvent.$method needs a USB " +
+                "connection; call hidEvent.initUsbDeviceByUsb() or " +
+                "hidEvent.init({transport:\"usb\"}) first"
+            return false
+        }
+        val ok = block(current)
+        bridgeError = if (ok) null else current.lastError
+        return ok
     }
 
     private fun parseInitConfig(map: Map<String, Any?>): HidInitConfig = HidInitConfig(

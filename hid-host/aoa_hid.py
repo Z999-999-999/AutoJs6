@@ -51,6 +51,14 @@ STRING_VERSION = 3
 STRING_URI = 4
 STRING_SERIAL = 5
 
+# Accessory identity sent in ACCESSORY_SEND_STRING.  The Android side
+# (UsbHidTransport.ACCESSORY_MANUFACTURER / ACCESSORY_MODEL) only opens
+# the accessory stream for exactly this manufacturer/model pair.
+ACCESSORY_MANUFACTURER = "hid-host"
+ACCESSORY_MODEL = "aoa-hid"
+ACCESSORY_DESCRIPTION = "AOA HID host"
+ACCESSORY_VERSION = "1.0"
+
 # HID device ids registered with the phone (arbitrary, host-chosen).
 HID_ID_KEYBOARD = 1
 HID_ID_MOUSE = 2
@@ -343,6 +351,35 @@ def _import_pyusb():
     return usb.core, usb.util
 
 
+def scan_usb_devices() -> list:
+    """List USB devices for the host backend panel (scan step).
+
+    Returns [{vid, pid, accessory, manufacturer, product, serial}] with
+    hex-string ids; string descriptors are best-effort (permission or
+    no-string devices yield None).  Raises AoaError if pyusb is missing.
+    """
+    usb_core, usb_util = _import_pyusb()
+    devices = []
+    for dev in usb_core.find(find_all=True):
+        def _string(index):
+            if not index:
+                return None
+            try:
+                return usb_util.get_string(dev, index)
+            except Exception:
+                return None
+        devices.append({
+            "vid": "%04x" % dev.idVendor,
+            "pid": "%04x" % dev.idProduct,
+            "accessory": dev.idVendor == ACCESSORY_VID
+            and dev.idProduct in ACCESSORY_PIDS,
+            "manufacturer": _string(getattr(dev, "iManufacturer", 0)),
+            "product": _string(getattr(dev, "iProduct", 0)),
+            "serial": _string(getattr(dev, "iSerialNumber", 0)),
+        })
+    return devices
+
+
 class AoaDevice:
     """A phone in (or being switched into) AOA accessory mode.
 
@@ -415,10 +452,10 @@ class AoaDevice:
         self._ctrl_out(AOA_SEND_STRING, 0, index,
                        text.encode("utf-8") + b"\x00")
 
-    def start_accessory(self, manufacturer: str = "hid-host",
-                        model: str = "aoa-hid",
-                        description: str = "AOA HID host",
-                        version: str = "1.0",
+    def start_accessory(self, manufacturer: str = ACCESSORY_MANUFACTURER,
+                        model: str = ACCESSORY_MODEL,
+                        description: str = ACCESSORY_DESCRIPTION,
+                        version: str = ACCESSORY_VERSION,
                         uri: str = "",
                         serial: str = "0001") -> None:
         """Identify as an accessory and ask the phone to switch modes.
@@ -482,6 +519,48 @@ class AoaDevice:
     def send_touch(self, contacts: Sequence[TouchContact]) -> None:
         self.send_hid_event(HID_ID_TOUCH, pack_touch_report(contacts))
 
+
+    # -- accessory data channel (USB direct command transport) ----------
+    def open_bulk_channel(self, timeout_ms: int = 0) -> "BulkChannel":
+        """Claim the accessory interface and return its bulk stream.
+
+        The phone in accessory mode exposes one interface with a bulk IN
+        and a bulk OUT endpoint (plus an ADB interface on PID 0x2D01,
+        which is left alone).  Commands from the phone script arrive on
+        bulk IN as NDJSON and ACKs go back on bulk OUT; see
+        usb_channel.py.  ``timeout_ms=0`` blocks indefinitely, which is
+        what the serve loop wants (EOF/error ends it).
+        """
+        _, usb_util = _import_pyusb()
+        cfg = self._dev.get_active_configuration()
+        for interface in cfg:
+            endpoints = list(interface)
+            bulk_in = [e for e in endpoints
+                       if usb_util.endpoint_direction(e.bEndpointAddress)
+                       == usb_util.ENDPOINT_IN
+                       and usb_util.endpoint_type(e.bmAttributes)
+                       == usb_util.ENDPOINT_TYPE_BULK]
+            bulk_out = [e for e in endpoints
+                        if usb_util.endpoint_direction(e.bEndpointAddress)
+                        == usb_util.ENDPOINT_OUT
+                        and usb_util.endpoint_type(e.bmAttributes)
+                        == usb_util.ENDPOINT_TYPE_BULK]
+            if not bulk_in or not bulk_out:
+                continue
+            try:
+                if self._dev.is_kernel_driver_active(interface.bInterfaceNumber):
+                    self._dev.detach_kernel_driver(interface.bInterfaceNumber)
+            except Exception:
+                pass  # not all backends support this; claim may still work
+            usb_util.claim_interface(self._dev, interface.bInterfaceNumber)
+            return BulkChannel(self._dev, bulk_in[0].bEndpointAddress,
+                               bulk_out[0].bEndpointAddress,
+                               interface.bInterfaceNumber,
+                               timeout_ms=timeout_ms)
+        raise AoaError(
+            "no bulk IN/OUT endpoint pair found; is the phone in AOA "
+            "accessory mode (18d1:2d00/2d01)?")
+
     def release_all(self) -> None:
         """Lift every finger, mouse button and key (stopAll / disconnect)."""
         errors = []
@@ -501,6 +580,46 @@ class AoaDevice:
         _, usb_util = _import_pyusb()
         try:
             usb_util.dispose_resources(self._dev)
+        except Exception:
+            pass
+
+
+
+class BulkChannel:
+    """NDJSON byte stream over the accessory bulk endpoints.
+
+    ``read`` returns b"" on timeout-as-EOF only when a timeout was set;
+    with the default blocking timeout it raises AoaError on USB errors
+    (cable pulled), which the serve loop treats as disconnect.
+    """
+
+    def __init__(self, dev, endpoint_in: int, endpoint_out: int,
+                 interface_number: int, timeout_ms: int = 0):
+        self._dev = dev
+        self._ep_in = endpoint_in
+        self._ep_out = endpoint_out
+        self._interface = interface_number
+        self.timeout_ms = timeout_ms
+
+    def read(self, size: int) -> bytes:
+        try:
+            data = self._dev.read(self._ep_in, size,
+                                  timeout=self.timeout_ms or None)
+        except Exception as exc:
+            raise AoaError("accessory bulk read failed: %s" % exc) from exc
+        return bytes(data)
+
+    def write(self, data: bytes) -> None:
+        try:
+            self._dev.write(self._ep_out, data,
+                            timeout=self.timeout_ms or None)
+        except Exception as exc:
+            raise AoaError("accessory bulk write failed: %s" % exc) from exc
+
+    def close(self) -> None:
+        _, usb_util = _import_pyusb()
+        try:
+            usb_util.release_interface(self._dev, self._interface)
         except Exception:
             pass
 

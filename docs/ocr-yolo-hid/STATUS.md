@@ -29,8 +29,8 @@
 | 代码 | `feature-ncnn` 共用运行时封装 | ⬜ | OCR/YOLO 共用加载/线程/Vulkan |
 | 代码 | `feature-ocr` PP-OCRv6 NCNN 实现 | ⬜ | det/rec/keys、档位切换 |
 | 代码 | YOLO NCNN JNI 推理接入 | ⬜ | 现有权重直接导入验证在前 |
-| 代码 | HID 安卓端 transport 实现（usb/AOA、network/WS、ble） | ⬜ | 顺序：先 usb，再 network，ble 视需求 |
-| 代码 | Ubuntu 主控程序（AOA 模拟键鼠 + WS 服务端） | ⬜ | 与安卓端协议一并定版 |
+| 代码 | HID 安卓端 transport 实现（usb/AOA、network/WS） | 🟡 | usb+network 代码与单测已写、未真机验证；ble 按决策不做（stub 报错） |
+| 代码 | Ubuntu 主控程序（AOA 模拟键鼠 + WS/USB 直连服务端） | 🟡 | WS 与 USB(NDJSON) 共用同一执行器/协议 + 主控后台最小版（扫描/激活/重置/测试注入，无鉴权），单测 42/42；真机落点待测 |
 | 代码 | 脚本 API 桥接（ocr/yolov8Api/hidEvent/bleEvent/features 注册） | ⬜ | 本体与 inrt 共用注册代码 |
 | 打包 | inrt 8 模板 flavor/条件依赖裁剪 | 🟡 | `-Pfeature.*` 条件依赖已落地；CI 门禁校验 none 模板无 NCNN 库、全勾模板含 `libautojs_ncnn.so`，其余 6 组合待矩阵构建 |
 | 打包 | 打包 UI 勾选 + 扫描预勾选 + 模型内嵌/外置 | 🟡 | 打包页已接预检（`FeaturePackagingPrecheck`：project.json 勾选 vs 脚本扫描，缺勾选/配置问题打包前提示、「补勾并继续」一键写回 project.json、单测入 CI）；勾选控件与模型注入待接 |
@@ -209,3 +209,20 @@
   share 本帧未检出），letterbox+RGB（默认）最佳，detect 约
   2.85s/帧（CPU，FP32 权重）。脚本传 labels 必须与模型类数
   一致；后续推进勾选打包收尾与文档，HID 真机落点待测。
+
+- **HID USB 直连 transport 代码完成（未真机激活）**（2026-12-21 晚）：
+  按 biao 决策只做 USB 直连 + WS 远程、不做蓝牙。安卓端新增
+  `UsbHidTransport`（NDJSON 分帧、与 WS 相同的 HidJson 命令/id/ACK、
+  hello 强要求、断线失败 pending）+ `UsbAccessoryChannelOpener`
+  （按 manufacturer=`hid-host`/model=`aoa-hid` 找 accessory、权限
+  弹窗等待；只开已有 accessory 流，绝不主动切 accessory 模式）；
+  主机端新增 `usb_channel.py` + `cli.py serve-usb`（bulk 端点收
+  NDJSON、与 WS 共用同一 `CommandExecutor`、EOF 自动 stopAll，
+  `--dry-run` 走 stdin/stdout 已冒烟）；bridge 的 `*ByUsb` 别名
+  路由到 usb transport；usb manifest 片段去掉误导的 usb.host
+  feature（手机在 accessory 模式不是 USB host）。主机单测
+  42/42（含主控后台 `backend.py`/`serve-backend`：扫描/激活确认
+  门禁/重置/测试注入 + HTTP API 回环，biao 2026-12-21 决定暂不做
+  鉴权、后续可能搬 SaaS 云控），安卓单测随 CI。**真机 AOA 激活未做**：手机/服务器不在
+  biao 身边，切 accessory 可能丢 ADB，须 biao 在场或明确指令后
+  按 §2.1 清单实测（授权弹窗、hello、落点、拔线恢复、ADB 共存）。

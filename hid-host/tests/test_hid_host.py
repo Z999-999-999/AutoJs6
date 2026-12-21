@@ -15,8 +15,10 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import aoa_hid
+import backend
 import commands
 import server
+import usb_channel
 from aoa_hid import RecordingDevice, TouchContact
 from commands import CommandError, CommandExecutor
 
@@ -377,6 +379,152 @@ class TestBindSecurity(unittest.TestCase):
             "GET / HTTP/1.1", {"x-auth-token": "s3cret"}))
         self.assertFalse(handler._authorized(
             "GET / HTTP/1.1", {"x-hid-token": "wrong"}))
+
+
+class _FakeBulkChannel:
+    """In-memory NDJSON channel; serves preset chunks then EOF."""
+
+    def __init__(self, chunks):
+        self._chunks = list(chunks)
+        self.written = bytearray()
+        self.closed = False
+
+    def read(self, size):
+        return self._chunks.pop(0) if self._chunks else b""
+
+    def write(self, data):
+        self.written += data
+
+    def close(self):
+        self.closed = True
+
+
+class TestUsbChannel(unittest.TestCase):
+    def _executor(self):
+        device = RecordingDevice()
+        return device, CommandExecutor(device, sleep_fn=lambda s: None)
+
+    def test_accessory_identity_matches_android(self):
+        # UsbHidTransport.ACCESSORY_MANUFACTURER / ACCESSORY_MODEL
+        self.assertEqual(aoa_hid.ACCESSORY_MANUFACTURER, "hid-host")
+        self.assertEqual(aoa_hid.ACCESSORY_MODEL, "aoa-hid")
+
+    def test_ndjson_decoder_split_and_coalesced(self):
+        decoder = usb_channel.NdjsonDecoder()
+        self.assertEqual(decoder.feed(b'{"id":1'), [])
+        self.assertEqual(
+            decoder.feed(b',"ok":true}\r\n{"id":2}\n\n'),
+            ['{"id":1,"ok":true}', '{"id":2}'])
+
+    def test_ndjson_decoder_rejects_unbounded_line(self):
+        decoder = usb_channel.NdjsonDecoder(max_line_bytes=8)
+        with self.assertRaises(ValueError):
+            decoder.feed(b"123456789")
+
+    def test_serve_usb_channel_round_trip_and_stop_all_on_eof(self):
+        device, executor = self._executor()
+        payload = b"".join(usb_channel.encode_message(cmd) for cmd in (
+            {"id": 1, "cmd": "hello", "screenWidth": 1080,
+             "screenHeight": 2400},
+            {"id": 2, "cmd": "click", "x": 500, "y": 800},
+            {"id": 3, "cmd": "key", "modifier": "", "key": "home"},
+        ))
+        # Split mid-line: bulk chunking must not matter.
+        channel = _FakeBulkChannel([payload[:17], payload[17:]])
+        handled = usb_channel.serve_usb_channel(channel, executor)
+        self.assertEqual(handled, 3)
+        acks = [json.loads(line) for line in
+                channel.written.decode().splitlines()]
+        self.assertEqual([ack["id"] for ack in acks], [1, 2, 3])
+        self.assertTrue(all(ack["ok"] for ack in acks))
+        kinds = [kind for kind, _ in device.events]
+        self.assertIn("touch", kinds)
+        self.assertIn("keyboard", kinds)
+        # EOF must release everything (cable-pulled safety).
+        self.assertEqual(kinds[-1], "release_all")
+
+    def test_bad_line_gets_error_ack_and_channel_continues(self):
+        device, executor = self._executor()
+        channel = _FakeBulkChannel([
+            b"not json\n",
+            usb_channel.encode_message({"id": 9, "cmd": "ping"}),
+            usb_channel.encode_message({"id": 10, "cmd": "nope"}),
+        ])
+        handled = usb_channel.serve_usb_channel(channel, executor)
+        self.assertEqual(handled, 3)
+        acks = [json.loads(line) for line in
+                channel.written.decode().splitlines()]
+        self.assertFalse(acks[0]["ok"])
+        self.assertEqual(acks[1], {"id": 9, "ok": True,
+                                   "result": {"pong": True}})
+        self.assertFalse(acks[2]["ok"])
+        self.assertIn("unknown command", acks[2]["error"])
+
+
+class TestBackendPanel(unittest.TestCase):
+    def _manager(self):
+        return backend.DeviceManager(dry_run=True, screen_w=1080,
+                                     screen_h=2400)
+
+    def test_scan_activate_inject_reset_flow(self):
+        manager = self._manager()
+        self.assertEqual(manager.status()["state"], "idle")
+        with self.assertRaises(backend.BackendError):
+            manager.inject({"type": "click", "x": 1, "y": 2})
+        scanned = manager.scan()
+        self.assertTrue(scanned["devices"][0]["accessory"])
+        # Activation without explicit confirm is refused (ADB-drop guard).
+        with self.assertRaises(backend.BackendError):
+            manager.activate()
+        self.assertEqual(manager.activate(confirm=True)["state"], "active")
+        ack = manager.inject({"type": "click", "x": 540, "y": 1200})
+        self.assertTrue(ack["ok"])
+        ack = manager.inject({"type": "key", "key": "home"})
+        self.assertTrue(ack["ok"])
+        with self.assertRaises(backend.BackendError):
+            manager.inject({"type": "nope"})
+        reset = manager.reset()
+        self.assertEqual(reset["state"], "scanned")
+        with self.assertRaises(backend.BackendError):
+            manager.inject({"type": "stopAll"})
+
+    def test_http_panel_and_api_round_trip(self):
+        import urllib.request
+        server, _manager = backend.serve_backend(
+            "127.0.0.1", 0, dry_run=True, screen_w=1080, screen_h=2400)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            def call(path, payload=None):
+                data = None if payload is None else json.dumps(
+                    payload).encode()
+                req = urllib.request.Request(
+                    "http://127.0.0.1:%d%s" % (port, path), data=data,
+                    headers={"Content-Type": "application/json"})
+                try:
+                    with urllib.request.urlopen(req, timeout=5) as resp:
+                        return resp.status, resp.read().decode()
+                except urllib.error.HTTPError as exc:
+                    return exc.code, exc.read().decode()
+            status, page = call("/")
+            self.assertEqual(status, 200)
+            self.assertIn("主控后台", page)
+            self.assertEqual(json.loads(call("/api/scan", {})[1])["ok"], True)
+            code, body = call("/api/activate", {})
+            self.assertEqual(code, 409)  # confirm required
+            code, body = call("/api/activate", {"confirm": True})
+            self.assertEqual(json.loads(body)["state"], "active")
+            code, body = call("/api/inject", {"command": {
+                "type": "swipe", "x1": 540, "y1": 1800,
+                "x2": 540, "y2": 600, "durationMs": 50}})
+            self.assertTrue(json.loads(body)["ok"])
+            code, body = call("/api/reset", {})
+            self.assertEqual(json.loads(body)["state"], "scanned")
+        finally:
+            server.shutdown()
+            server.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()
