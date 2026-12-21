@@ -103,6 +103,20 @@ if(NCNN_ROOT)
         endif()
         set(AUTOJS_HAS_NCNN ON)
         target_link_libraries(autojs_ncnn PRIVATE ncnn)
+        # The upstream ncnn target exports INTERFACE_INCLUDE_DIRECTORIES
+        # as <prefix>/include/ncnn (its own examples include "net.h"),
+        # but ncnn_jni.cpp includes <ncnn/net.h>, so the parent
+        # <prefix>/include must also be on the search path. Without it
+        # configure succeeds and buildCMake fails with
+        # "fatal error: 'ncnn/platform.h' file not found" (76fc165 CI).
+        foreach(_ncnn_include_parent
+                "${NCNN_ROOT}/${ANDROID_ABI}/include"
+                "${NCNN_ROOT}/include")
+            if(EXISTS "${_ncnn_include_parent}/ncnn/net.h")
+                target_include_directories(autojs_ncnn PRIVATE
+                    "${_ncnn_include_parent}")
+            endif()
+        endforeach()
         message(STATUS "autojs_ncnn: linking NCNN via find_package from ${NCNN_ROOT}")
     else()
         # Fallback: manual include/lib layout. Note that a Vulkan-enabled

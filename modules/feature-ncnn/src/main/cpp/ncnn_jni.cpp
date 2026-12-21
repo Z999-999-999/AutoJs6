@@ -279,8 +279,9 @@ Java_org_autojs_feature_ncnn_NcnnNative_nativeForward(
     }
     env->ReleaseFloatArrayElements(input, input_data, JNI_ABORT);
 
+    // NCNN 20261020 Extractor has no set_num_threads(); the thread count
+    // comes from net.opt.num_threads, set in nativeLoad.
     ncnn::Extractor extractor = ctx->net.create_extractor();
-    extractor.set_num_threads(ctx->num_threads);
     if (extractor.input(in_name.c_str(), in) != 0) {
         ctx->last_error = "NCNN input blob not found: " + in_name +
                           " (check the .param file)";

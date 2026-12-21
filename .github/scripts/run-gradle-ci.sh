@@ -70,12 +70,17 @@ print_failure_tail() {
             text="${text//$'\n'/%0A}"
             echo "::error title=Gradle CI diag::${text}"
         }
-        emit_diag "git-status: $(git status --porcelain 2>/dev/null | head -n 25 | tr '\n' ';')"
-        emit_diag "plugin-dir: $(find app/src/main/java/org/autojs/autojs/plugin -type f 2>/dev/null | head -n 25 | tr '\n' ';')"
-        emit_diag "bridge-head: $(head -n 25 app/src/main/java/org/autojs/autojs/plugin/yolo/YoloNcnnBridge.kt 2>/dev/null | tr '\n' ';')"
         emit_diag "tasks-before-fail: $(grep -aE '^> Task ' "$log_file" 2>/dev/null | tail -n 15 | tr '\n' ';')"
-        grep -aE '^(e: |FAILURE: Build failed|A problem occurred|Execution failed for task|CMake Error|ninja: error)|FAILED$|undefined reference|AssertionError|tests? failed|Stub libautojs_ncnn|NCNN is required but no|Verified real NCNN link|NCNN not found:|autojs_ncnn:|NCNN .* ready at|Downloading NCNN' "$log_file" 2>/dev/null \
-            | head -n 6 \
+        # Compiler/linker lines first: they are the root cause, and the
+        # old head-of-log grep filled all slots with early Gradle/NCNN
+        # progress lines, hiding e.g. the clang fatal error behind a
+        # buildCMake failure (76fc165 CI). One diag + up to eight error
+        # lines + the runner's own exit-code annotation stays within
+        # GitHub's 10-annotation display limit.
+        {
+            grep -aE 'fatal error:|error:|ld\.lld|undefined (reference|symbol)|ninja: (error|build stopped)|FAILED:' "$log_file" 2>/dev/null | head -n 5
+            grep -aE '^(e: |FAILURE: Build failed|A problem occurred|Execution failed for task|CMake Error)|FAILED$|AssertionError|tests? failed|Stub libautojs_ncnn|NCNN is required but no|Verified real NCNN link|NCNN not found:|autojs_ncnn:' "$log_file" 2>/dev/null | head -n 3
+        } | head -n 8 \
             | while IFS= read -r line; do
                 line="${line//%/%25}"
                 line="${line//$'\r'/%0D}"
