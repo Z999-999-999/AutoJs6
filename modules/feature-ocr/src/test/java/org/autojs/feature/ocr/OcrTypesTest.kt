@@ -14,8 +14,13 @@ class OcrTypesTest {
         assertEquals(OcrModelTier.SMALL, config.modelTier)
         assertEquals(2, config.numThread)
         assertEquals(32, config.padding)
-        assertEquals(640, config.maxSideLen)
-        assertEquals(OcrBackend.AUTO, config.backend)
+        assertEquals(768, config.maxSideLen)
+        assertEquals(OcrBackend.CPU, config.backend)
+        assertEquals(0.2f, config.detThreshold)
+        assertEquals(0.45f, config.boxThreshold)
+        assertEquals(1.4f, config.unclipRatio)
+        assertEquals(1600, config.recMaxWidth)
+        assertEquals(false, config.useFp16)
         assertNull(config.validate())
     }
 
@@ -28,7 +33,8 @@ class OcrTypesTest {
                 "numThread" to 4.0, // JS numbers arrive as Double
                 "padding" to 16,
                 "maxSideLen" to 0,
-                "backend" to "cpu",
+                "backend" to "vulkan",
+                "useFp16" to true,
                 "modelsDir" to "/sdcard/models/ocr",
                 "unknownFutureKey" to true,
             )
@@ -37,7 +43,8 @@ class OcrTypesTest {
         assertEquals(4, config.numThread)
         assertEquals(16, config.padding)
         assertEquals(0, config.maxSideLen)
-        assertEquals(OcrBackend.CPU, config.backend)
+        assertEquals(OcrBackend.VULKAN, config.backend)
+        assertEquals(true, config.useFp16)
         assertEquals("/sdcard/models/ocr", config.modelsDir)
         assertNull(config.validate())
     }

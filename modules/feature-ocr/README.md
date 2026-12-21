@@ -35,7 +35,7 @@ function main() {
         "modelTier": "small",       // tiny | small | medium，默认 small
         "numThread": 2,             // CPU 线程数
         "padding": 32,              // 图像外接白框（原图像素），结果坐标已还原
-        "maxSideLen": 640,          // 长边缩放，0 表示不缩放
+        "maxSideLen": 768,          // 长边缩放，0 表示不缩放
         "backend": "auto",          // auto | cpu | vulkan
         "modelsDir": "/sdcard/models/ocr/"  // 外置模型目录；打包内嵌时可省略
         // "detName": "det", "recName": "rec", "keysName": "keys.txt"
@@ -117,13 +117,15 @@ SHA-256 与许可证；打包校验可据此核对，本模块运行时不强制
 ## 前后处理约定（与转换时对齐）
 
 - det 输入：白边 padding → 长边缩放到 `maxSideLen`、边长取整到 32 的倍数 →
-  RGB、CHW、ImageNet mean/std `[0.485,0.456,0.406]/[0.229,0.224,0.225]`。
+  BGR、CHW、ImageNet mean/std `[0.485,0.456,0.406]/[0.229,0.224,0.225]`。
 - det 输出：概率图（`[1,1,H,W]` 或 `[H,W]`）；若输出是 logits（值域超出 0..1）
-  自动做 sigmoid。阈值 `detThreshold=0.3` 二值化、连通域（8 连通）提框、
-  框内平均概率 `< boxThreshold=0.6` 丢弃、unclip `1.5` 扩框、按阅读顺序排序。
+  自动做 sigmoid。阈值 `detThreshold=0.2` 二值化、连通域（8 连通）提框、
+  框内平均概率 `< boxThreshold=0.45` 丢弃、unclip `1.4` 扩框（PP-OCRv6
+  small 官方/参考 NCNN 管线默认值；unclip 距离按框面积×ratio/周长）、按阅读顺序排序。
   框为**轴对齐包围盒**，不是最小面积旋转框（见下方遗留项）。
 - rec 输入：按框裁剪（竖排文本 `高 > 宽×1.5` 时顺时针旋转 90°）→ 高度固定
-  `recHeight=48`、宽度按宽高比动态（16..`recMaxWidth=640`）→ RGB、CHW、
+  `recHeight=48`、宽度按宽高比动态（16..`recMaxWidth=1600`，长行不横向
+  挤压）→ BGR、CHW、
   `(v/255-0.5)/0.5` 归一化。
 - rec 输出：`[T, C]` 或 `[1, T, C]`，贪心 CTC 解码；默认按 logits 处理（内部 softmax
   算置信度），若转换时已带 softmax 层，配置 `recOutputIsProbability: true`。

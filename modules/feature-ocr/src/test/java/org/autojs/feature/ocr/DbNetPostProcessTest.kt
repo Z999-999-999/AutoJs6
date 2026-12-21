@@ -49,7 +49,7 @@ class DbNetPostProcessTest {
     @Test
     fun `low probability and tiny components are filtered`() {
         val faint = mapWith(50, 50, listOf(intArrayOf(5, 5, 20, 10)), value = 0.4f)
-        // Above binarisation threshold 0.3 but below box threshold 0.6.
+        // Above binarisation threshold 0.2 but below box threshold 0.45.
         assertTrue(DbNetPostProcess.extractBoxes(faint, 50, 50, noExpand).isEmpty())
 
         val tiny = mapWith(50, 50, listOf(intArrayOf(5, 5, 20, 2)))

@@ -10,7 +10,7 @@ package org.autojs.feature.ocr
  *     "modelTier": "small",       // tiny | small | medium, default small
  *     "numThread": 2,
  *     "padding": 32,              // white border added around the image
- *     "maxSideLen": 640,          // long-side resize, 0 = no resize
+ *     "maxSideLen": 768,          // long-side resize, 0 = no resize
  *     "backend": "auto"           // auto | cpu | vulkan
  * });
  * let result = paddleOcr.ocrImage(img, 20 * 1000, {});
@@ -19,7 +19,7 @@ package org.autojs.feature.ocr
  * ```
  *
  * Models are user-supplied / external by default (custom training or a
- * converted PP-OCRv6 small FP16 NCNN pair); see README.md in this module
+ * converted PP-OCRv6 small NCNN pair); see README.md in this module
  * for the model directory convention. Nothing in this file depends on
  * Android, so config parsing and result mapping are unit-testable on JVM.
  */
@@ -50,7 +50,8 @@ enum class OcrBackend(val id: String) {
 
 /**
  * OCR configuration. All fields are script-side parameters; defaults are
- * the performance-balanced profile (PP-OCRv6 small FP16, NCNN auto backend).
+ * the performance-balanced profile (PP-OCRv6 small, NCNN CPU backend;
+ * Vulkan and FP16 are opt-in until device-validated, see [useFp16]).
  *
  * @property type engine type, first version only `"paddleOcrNcnnV6"`.
  * @property modelTier built-in model tier when [modelsDir] is not given.
@@ -72,11 +73,15 @@ enum class OcrBackend(val id: String) {
  *   fallback name when the configured file is missing.
  * @property detThreshold DBNet probability threshold for binarisation.
  * @property boxThreshold minimum mean probability inside a box to keep it.
- * @property unclipRatio DBNet box expansion ratio (Paddle default 1.5).
+ * @property unclipRatio DBNet box expansion ratio (PP-OCRv6 small default 1.4).
  * @property dropScore recognition results below this confidence are dropped
  *   unless overridden per call via [OcrExtra.minConfidence].
  * @property recHeight recognition input height (PP-OCRv6 uses 48).
  * @property recMaxWidth cap for the dynamic recognition input width.
+ * @property useFp16 enable NCNN FP16 packed/storage/arithmetic. Default
+ *   false: the reference NCNN pipeline for these models runs FP32
+ *   (fp16=false) and FP16 is documented to produce NaN/garbled results
+ *   on some devices; enable only after validating on the target phone.
  * @property recOutputIsProbability true when the converted rec model
  *   already ends with softmax; false (default) when it emits raw logits
  *   and the decoder must apply softmax itself. Argmax is identical either
@@ -90,18 +95,19 @@ data class OcrConfig(
     val modelTier: OcrModelTier = OcrModelTier.SMALL,
     val numThread: Int = 2,
     val padding: Int = 32,
-    val maxSideLen: Int = 640,
-    val backend: OcrBackend = OcrBackend.AUTO,
+    val maxSideLen: Int = 768,
+    val backend: OcrBackend = OcrBackend.CPU,
     val modelsDir: String? = null,
     val detName: String = "det",
     val recName: String = "rec",
     val keysName: String = "keys.txt",
-    val detThreshold: Float = 0.3f,
-    val boxThreshold: Float = 0.6f,
-    val unclipRatio: Float = 1.5f,
+    val detThreshold: Float = 0.2f,
+    val boxThreshold: Float = 0.45f,
+    val unclipRatio: Float = 1.4f,
     val dropScore: Float = 0.5f,
     val recHeight: Int = 48,
-    val recMaxWidth: Int = 640,
+    val recMaxWidth: Int = 1600,
+    val useFp16: Boolean = false,
     val recOutputIsProbability: Boolean = false,
     val detInputName: String = "in0",
     val detOutputName: String = "out0",
@@ -166,6 +172,7 @@ data class OcrConfig(
                 dropScore = float("dropScore", "drop_score") ?: d.dropScore,
                 recHeight = int("recHeight", "rec_height") ?: d.recHeight,
                 recMaxWidth = int("recMaxWidth", "rec_max_width") ?: d.recMaxWidth,
+                useFp16 = bool("useFp16", "use_fp16", "fp16") ?: d.useFp16,
                 recOutputIsProbability = bool("recOutputIsProbability") ?: d.recOutputIsProbability,
                 detInputName = str("detInputName") ?: d.detInputName,
                 detOutputName = str("detOutputName") ?: d.detOutputName,

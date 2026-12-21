@@ -22,7 +22,7 @@ interface OcrConfig {
   numThread?: number;
   /** 图像外接白框，默认 32 */
   padding?: number;
-  /** 长边缩放，默认 640，0 表示不缩放 */
+  /** 长边缩放，默认 768，0 表示不缩放 */
   maxSideLen?: number;
   /** 推理后端，默认 auto */
   backend?: Backend;
@@ -31,6 +31,8 @@ interface OcrConfig {
   detName?: string;
   recName?: string;
   keysName?: string;
+  /** NCNN FP16，默认 false（参考管线 FP32；部分设备 FP16 会乱码/NaN，真机验证后再开） */
+  useFp16?: boolean;
 }
 
 interface OcrExtra {

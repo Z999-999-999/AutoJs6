@@ -2,6 +2,7 @@ package org.autojs.feature.ocr
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.util.Log
 import org.autojs.feature.api.Feature
 import org.autojs.feature.api.FeatureRegistry
 import org.autojs.feature.ncnn.NcnnBackend
@@ -260,6 +261,17 @@ class OcrEngine internal constructor(
                 val decoded = CtcDecoder.decode(
                     recOutput.data, timeSteps, numClasses, keys, cfg.recOutputIsProbability
                 )
+                // Diagnostic line per box (logcat tag AutoJsOcr): if text
+                // still garbles on device, this separates det-box problems
+                // (crop/recWidth) from rec/dictionary problems (classes,
+                // confidence, token count) without another build.
+                Log.i(
+                    LOG_TAG,
+                    "box=($cropX,$cropY,${cropW}x$cropH) rec=${recWidth}x${cfg.recHeight} " +
+                        "shape=${shape.contentToString()} keys=${keys.size} " +
+                        "conf=${"%.3f".format(decoded.confidence)} " +
+                        "tokens=${decoded.tokenIndices.size} text=${decoded.text}",
+                )
                 if (decoded.text.isBlank() || decoded.confidence < minConfidence) continue
 
                 // 5) Map back: undo scaling, padding; apply region offset.
@@ -309,7 +321,12 @@ class OcrEngine internal constructor(
             OcrBackend.CPU -> NcnnBackend.CPU
             OcrBackend.VULKAN -> NcnnBackend.VULKAN
         },
-        useFp16Storage = true,
+        // FP16 off by default (OcrConfig.useFp16): the reference NCNN
+        // pipeline for the packaged PP-OCRv6 models runs FP32, and FP16
+        // packed/storage/arithmetic is documented to yield NaN/garbled
+        // output on some devices.
+        useFp16Storage = cfg.useFp16,
+        useFp16Arithmetic = cfg.useFp16,
     )
 
     private fun resolveModelDir(cfg: OcrConfig): File? {
@@ -340,14 +357,24 @@ class OcrEngine internal constructor(
         }
         try {
             targetDir.mkdirs()
+            // Re-extract when the packaged model manifest changed (app
+            // upgrade with a new model/adaptation); otherwise an old
+            // extracted keys/model would silently survive the upgrade.
+            val manifest = runCatching {
+                ctx.assets.open("$assetDir/model.json").bufferedReader().readText()
+            }.getOrNull()
+            val marker = File(targetDir, ".extracted-model.json")
+            val stale = manifest != null &&
+                (!marker.isFile || marker.readText() != manifest)
             for (name in assetNames) {
                 val target = File(targetDir, name)
-                if (!target.exists() || target.length() == 0L) {
+                if (stale || !target.exists() || target.length() == 0L) {
                     ctx.assets.open("$assetDir/$name").use { input ->
                         target.outputStream().use { input.copyTo(it) }
                     }
                 }
             }
+            if (manifest != null && stale) marker.writeText(manifest)
         } catch (e: Exception) {
             lastError = "OCR_MODEL_EXTRACT_FAILED: assets/$assetDir: ${e.message}"
             return null
@@ -515,7 +542,13 @@ class OcrEngine internal constructor(
         return (0xFF shl 24) or (channel(16) shl 16) or (channel(8) shl 8) or channel(0)
     }
 
-    /** ARGB -> CHW float, RGB order, `(v/255 - mean) / std` per channel. */
+    /**
+     * ARGB -> CHW float, BGR order, `(v/255 - mean) / std` per channel.
+     * PP-OCR is trained and deployed on BGR images (official
+     * inference.yml `img_mode: BGR`; the reference NCNN pipeline feeds
+     * PIXEL_BGR with the mean/std below in that order), so channel 0 is
+     * blue, not red. Feeding RGB garbles coloured screen text.
+     */
     private fun toChwNormalized(
         pixels: IntArray, width: Int, height: Int, mean: FloatArray, std: FloatArray,
     ): FloatArray {
@@ -523,18 +556,19 @@ class OcrEngine internal constructor(
         val out = FloatArray(plane * 3)
         for (i in 0 until plane) {
             val pixel = pixels[i]
-            out[i] = (((pixel shr 16) and 0xFF) / 255f - mean[0]) / std[0]
+            out[i] = ((pixel and 0xFF) / 255f - mean[0]) / std[0]
             out[plane + i] = (((pixel shr 8) and 0xFF) / 255f - mean[1]) / std[1]
-            out[plane * 2 + i] = ((pixel and 0xFF) / 255f - mean[2]) / std[2]
+            out[plane * 2 + i] = (((pixel shr 16) and 0xFF) / 255f - mean[2]) / std[2]
         }
         return out
     }
 
     companion object {
         const val DEFAULT_TIMEOUT_MS = 20_000L
+        private const val LOG_TAG = "AutoJsOcr"
         private const val NCNN_PARAM_MAGIC = "7767517"
         private const val WHITE = -0x1 // 0xFFFFFFFF
-        // PP-OCR det normalisation (ImageNet), RGB.
+        // PP-OCR det normalisation (ImageNet values, applied in BGR order).
         private val DET_MEAN = floatArrayOf(0.485f, 0.456f, 0.406f)
         private val DET_STD = floatArrayOf(0.229f, 0.224f, 0.225f)
         // PP-OCR rec normalisation: (v/255 - 0.5) / 0.5.

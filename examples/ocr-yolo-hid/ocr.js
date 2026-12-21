@@ -9,7 +9,7 @@ function main() {
         "modelTier": "small",
         "numThread": 2,
         "padding": 32,
-        "maxSideLen": 640,
+        "maxSideLen": 768,
         "backend": "auto"
     });
     if (!ok) {

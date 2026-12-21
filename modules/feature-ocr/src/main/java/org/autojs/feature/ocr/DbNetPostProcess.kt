@@ -36,11 +36,11 @@ object DbNetPostProcess {
 
     data class Params(
         /** Binarisation threshold on the probability map. */
-        val threshold: Float = 0.3f,
+        val threshold: Float = 0.2f,
         /** Minimum mean probability inside a component to keep the box. */
-        val boxThreshold: Float = 0.6f,
+        val boxThreshold: Float = 0.45f,
         /** DB unclip expansion ratio; 1.0 disables expansion. */
-        val unclipRatio: Float = 1.5f,
+        val unclipRatio: Float = 1.4f,
         /** Components whose shorter side is below this are discarded as noise. */
         val minSize: Int = 3,
         /** Hard cap on returned boxes (largest scores win). */
@@ -117,7 +117,6 @@ object DbNetPostProcess {
 
             boxes += unclip(
                 DetBox(minX, minY, boxWidth, boxHeight, score),
-                componentArea = pixelCount,
                 ratio = params.unclipRatio,
                 mapWidth = width,
                 mapHeight = height,
@@ -137,13 +136,14 @@ object DbNetPostProcess {
 
     /**
      * DB unclip: expand the box outward by
-     * `distance = componentArea * ratio / boxPerimeter`
-     * (PaddleOCR's polygon formula, applied to the bounding box),
-     * clamped to the map bounds.
+     * `distance = boxArea * ratio / boxPerimeter`
+     * (PaddleOCR's polygon formula: area/perimeter of the box polygon,
+     * here the axis-aligned bounding box), clamped to the map bounds.
+     * Using the component's foreground pixel count instead under-expands
+     * long thin lines (fill ratio < 1), cropping glyph strokes.
      */
     private fun unclip(
         box: DetBox,
-        componentArea: Int,
         ratio: Float,
         mapWidth: Int,
         mapHeight: Int,
@@ -151,7 +151,8 @@ object DbNetPostProcess {
         if (ratio <= 1f) return box
         val perimeter = 2f * (box.width + box.height)
         if (perimeter <= 0f) return box
-        val distance = (componentArea * ratio / perimeter).roundToInt().coerceAtLeast(1)
+        val boxArea = box.width.toFloat() * box.height
+        val distance = (boxArea * ratio / perimeter).roundToInt().coerceAtLeast(1)
         val x = (box.x - distance).coerceAtLeast(0)
         val y = (box.y - distance).coerceAtLeast(0)
         val right = (box.right + distance).coerceAtMost(mapWidth)

@@ -161,3 +161,26 @@
   自动 sigmoid。复测矩阵：默认 → stretch → bgr → stretch+bgr，
   每档 log `getLastRawStats()`，一轮定因。OCR 打包 `8ae59d3`
   CI 结果确认后与 YOLO 一起复测。
+
+- **YOLO 诊断补丁 CI 已绿**：`b8dd4b3` Android CI run 50793776848
+  build + Packaged app source gates 成功（2026-12-21 20:10 CST；
+  coverage 失败仍为 fork 缺上游文档仓库，忽略）。可真机复测抖音
+  4 类检出（四档预处理矩阵 + `getLastRawStats()`）。
+- **OCR 真机乱码修复**（2026-12-21 20:13，`8ae59d3` 包：init 成功、
+  出多行，单字如「是/我/十」正确、长行大面积乱码）：字典/CTC
+  对齐核查无误（keys 首行 blank + 字典 + 末行空格类 = 18710 类，
+  与官方 blank+18708 字典+space 一致，适配后 +2 校验成立）。
+  与官方 inference.yml / 参考 NCNN 管线（Avafly/PaddleOCR-ncnn-CPP
+  + qefro config）逐项对照后修正：① 通道序 RGB→**BGR**（官方
+  `img_mode: BGR`，det/rec 均然）；② **FP16 默认关**（新增
+  `useFp16` 配置，默认 false；参考管线 fp16=false 且文档警告
+  部分设备 FP16 出 NaN；后端默认 auto→**cpu**，Vulkan 改 opt-in
+  待真机验证）；③ det 默认值对齐参考配置：`maxSideLen`
+  640→768、`detThreshold` 0.3→0.2、`boxThreshold` 0.6→0.45、
+  `unclipRatio` 1.5→1.4，且 unclip 距离改按**框面积**（原按连通域
+  前景像素数，长细行填充率低导致扩框不足、裁掉笔画）；④
+  `recMaxWidth` 640→1600，长行不再横向挤压（参考管线不封顶）。
+  另加 logcat `AutoJsOcr` 每框诊断（crop/rec 尺寸、shape、keys
+  数、置信度、token 数、文本）与 assets 模型 manifest 变化时
+  重新解包（防升级后旧 keys/模型残留）。待 CI 绿后与 YOLO
+  诊断矩阵一起真机复测 OCR。
