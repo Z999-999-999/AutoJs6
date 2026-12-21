@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Injected only for variants packaging the HID usb transport. USB
+     accessory/host access itself goes through the system authorization
+     dialog, so there is no runtime permission to declare; the
+     uses-feature is required=false so devices without USB host can
+     still install and fail with a readable runtime error instead. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-feature
+        android:name="android.hardware.usb.host"
+        android:required="false" />
+</manifest>

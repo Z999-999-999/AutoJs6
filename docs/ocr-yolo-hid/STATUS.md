@@ -1,6 +1,6 @@
 # OCR / YOLO / HID 完成度与真机调试清单
 
-> 更新：2026-12-20。口径：**代码/文档已写 ≠ 已验证**。未标注「已验证」的
+> 更新：2026-12-21。口径：**代码/文档已写 ≠ 已验证**。未标注「已验证」的
 > 一律按未验证处理；真机项在拿到手机与 Ubuntu 主控后逐项勾选并回填结果
 > （设备型号、Android 版本、数据、结论）。
 > 相关：[ARCHITECTURE.md](ARCHITECTURE.md) · [SCRIPT-API-SPEC.md](SCRIPT-API-SPEC.md) ·
@@ -34,7 +34,7 @@
 | 代码 | 脚本 API 桥接（ocr/yolov8Api/hidEvent/bleEvent/features 注册） | ⬜ | 本体与 inrt 共用注册代码 |
 | 打包 | inrt 8 模板 flavor/条件依赖裁剪 | 🟡 | `-Pfeature.*` 条件依赖已落地；CI 门禁校验 none 模板无 NCNN 库、全勾模板含 `libautojs_ncnn.so`，其余 6 组合待矩阵构建 |
 | 打包 | 打包 UI 勾选 + 扫描预勾选 + 模型内嵌/外置 | ⬜ | 逻辑层已备（解析/扫描/合并） |
-| 打包 | Manifest 权限按勾选裁剪与校验 | ⬜ | 期望值已由纯逻辑导出 |
+| 打包 | Manifest 权限按勾选裁剪与校验 | 🟡 | `-Pfeature.hid.transports` 驱动 manifest 片段注入/蓝牙权限 remove + 运行时 `HID_TRANSPORT_NOT_INCLUDED` 门禁与 `features.hidTransports()`；待 CI 与真机模板实测（§2.5） |
 | 测试 | 单元测试（解析/扫描/解码） | 🟡 | 解析/扫描单测已补并接入 CI；解码单测（feature-ocr）同轮接入 CI |
 | 测试 | 真机调试（§2 清单） | ⬜ | 待手机 + Ubuntu 主机 |
 

@@ -14,4 +14,14 @@ class FeaturesModule(private val runtime: ScriptRuntime) {
 
     @ScriptFunction
     fun isAvailable(feature: String): Boolean = runtime.featureGlobals.features.isAvailable(feature)
+
+    /**
+     * HID transports packaged in this build (subset of
+     * ["ble", "usb", "network"], canonical order; empty when HID is not
+     * packaged). Check before hidEvent.init({transport: ...}): an
+     * unpackaged transport fails with HID_TRANSPORT_NOT_INCLUDED.
+     */
+    @ScriptFunction
+    fun hidTransports(): Array<String> =
+        runtime.featureGlobals.features.hidTransports().toTypedArray()
 }

@@ -117,6 +117,15 @@ class FeatureBridgeConfig(
     val ocrProvider: OcrProvider? = null,
     val yoloProvider: YoloProvider? = null,
     val hidTransportFactory: HidTransportFactory? = null,
+    /**
+     * HID transports packaged in this build ("ble" / "usb" / "network"),
+     * from the same selection that trimmed the manifest permissions
+     * (BuildConfig.FEATURE_HID_TRANSPORTS in the app layer). init() with
+     * an unpackaged transport fails with HID_TRANSPORT_NOT_INCLUDED
+     * instead of a misleading unknown-transport error. Defaults to all
+     * three for hosts that do not trim.
+     */
+    val hidTransports: Set<String> = setOf("ble", "usb", "network"),
     /** Current screen size for the HID hello; app layer reads the display. */
     val screenSizeProvider: (() -> Pair<Int, Int>)? = null,
     /**
@@ -138,7 +147,7 @@ object FeatureBridge {
         val yolov8Api = YoloBridge(config)
         val hidEvent = HidBridge(config)
         val bleEvent = BleBridge(hidEvent)
-        val features = FeaturesBridge()
+        val features = FeaturesBridge(config)
 
         /** Script-stop cleanup: never leave a touch/key held on the host. */
         fun onScriptStop() {
@@ -212,8 +221,20 @@ class YoloBridge(private val config: FeatureBridgeConfig) {
 }
 
 /** `features` global: pre-check before calling an optional feature. */
-class FeaturesBridge {
+class FeaturesBridge(private val config: FeatureBridgeConfig = FeatureBridgeConfig()) {
     fun isAvailable(feature: String): Boolean = FeatureRegistry.isAvailable(feature)
+
+    /**
+     * HID transports packaged in this build, canonical ble/usb/network
+     * order; empty when HID is not packaged at all. Scripts can check
+     * this before hidEvent.init() instead of parsing getErrorMsg().
+     */
+    fun hidTransports(): List<String> =
+        if (config.hidTransportFactory == null) {
+            emptyList()
+        } else {
+            listOf("ble", "usb", "network").filter { it in config.hidTransports }
+        }
 }
 
 /**
@@ -239,6 +260,15 @@ class HidBridge(private val config: FeatureBridgeConfig) {
         if (config.hidTransportFactory == null) {
             bridgeError = "FEATURE_PROVIDER_MISSING: HID is registered as included " +
                 "but no transport factory was wired in FeatureBridgeConfig"
+            return false
+        }
+        if (parsed.transport in setOf("ble", "usb", "network") &&
+            parsed.transport !in config.hidTransports
+        ) {
+            bridgeError = "HID_TRANSPORT_NOT_INCLUDED: transport \"${parsed.transport}\" is not " +
+                "packaged in this build (packaged: " +
+                "${config.hidTransports.sorted().joinToString(",").ifEmpty { "none" }}); " +
+                "tick it in the packaging feature selection (hid.transports) and rebuild"
             return false
         }
         val current = transport

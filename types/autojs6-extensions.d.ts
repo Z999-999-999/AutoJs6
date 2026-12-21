@@ -183,4 +183,11 @@ declare const bleEvent: BleEventApi;
 
 declare const features: {
   isAvailable(feature: "ocr" | "yolo" | "hid"): boolean;
+  /**
+   * HID transports packaged in this build (packaging-time
+   * hid.transports selection), canonical order; empty when HID is not
+   * packaged. hidEvent.init with an unpackaged transport fails with
+   * HID_TRANSPORT_NOT_INCLUDED.
+   */
+  hidTransports(): Array<"ble" | "usb" | "network">;
 };

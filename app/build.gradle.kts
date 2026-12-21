@@ -94,6 +94,38 @@ fun featureSelectionProperty(name: String): Boolean =
 val featureOcrInTemplate = featureSelectionProperty("feature.ocr")
 val featureYoloInTemplate = featureSelectionProperty("feature.yolo")
 val featureHidInTemplate = featureSelectionProperty("feature.hid")
+// HID transports packaged into the inrt template, e.g.
+//   -Pfeature.hid=true -Pfeature.hid.transports=usb,network
+// The packaging UI passes the project.json `hid.transports` selection
+// here; the same list drives the manifest fragments injected per variant
+// below (Bluetooth permissions exist only with the ble transport), the
+// inrt BuildConfig.FEATURE_HID_TRANSPORTS field and the runtime gate in
+// FeatureBridge (HID_TRANSPORT_NOT_INCLUDED). Unspecified keeps the
+// pre-trimming behavior (all three); the host app flavor always packages
+// all three regardless of this property.
+val hidTransportIds = listOf("ble", "usb", "network")
+val featureHidTransportsProperty = providers.gradleProperty("feature.hid.transports").orNull
+val featureHidTransportsInTemplate: List<String> = if (featureHidTransportsProperty == null) {
+    hidTransportIds
+} else {
+    val requested = featureHidTransportsProperty.split(",").map { it.trim().lowercase() }
+        .filter { it.isNotEmpty() }.distinct()
+    val unknown = requested - hidTransportIds.toSet()
+    if (unknown.isNotEmpty() || requested.isEmpty()) {
+        throw GradleException(
+            "feature.hid.transports must be a comma-separated subset of " +
+                "${hidTransportIds.joinToString(",")}; was '$featureHidTransportsProperty'",
+        )
+    }
+    if (!featureHidInTemplate) {
+        throw GradleException(
+            "feature.hid.transports=$featureHidTransportsProperty requires " +
+                "-Pfeature.hid=true (the transports of an unpackaged HID feature " +
+                "would silently do nothing)",
+        )
+    }
+    hidTransportIds.filter { it in requested }
+}
 val featureTemplateId = listOfNotNull(
     "ocr".takeIf { featureOcrInTemplate },
     "yolo".takeIf { featureYoloInTemplate },
@@ -640,6 +672,35 @@ if (versions.sdkVersionTarget >= 37) {
             if (variant.flavorName == flavorNameApp) {
                 variant.sources.manifests.addStaticManifestFile(layout.projectDirectory.file("src/target37/AndroidManifest.xml").asFile.path)
             }
+        }
+    }
+}
+
+// HID transport permission trimming (docs/ocr-yolo-hid/PACKAGING.md section
+// 4): the base manifest declares the Bluetooth permissions for every
+// build, so a template without the ble transport must actively remove
+// them; the ble/usb/network fragments add the transport uses-feature
+// entries (and re-declare the transport permissions so they survive if
+// the base manifest ever drops them). INTERNET is a baseline permission
+// of the template (upstream http APIs) and is never trimmed. The host
+// app packages every transport; the inrt template follows
+// -Pfeature.hid / -Pfeature.hid.transports above.
+androidComponents {
+    onVariants { variant ->
+        val transports = when (variant.flavorName) {
+            flavorNameApp -> hidTransportIds
+            flavorNameInrt -> if (featureHidInTemplate) featureHidTransportsInTemplate else emptyList()
+            else -> emptyList()
+        }
+        transports.forEach { transport ->
+            variant.sources.manifests.addStaticManifestFile(
+                layout.projectDirectory.file("src/featureTransports/AndroidManifest-$transport.xml").asFile.path,
+            )
+        }
+        if (variant.flavorName == flavorNameInrt && "ble" !in transports) {
+            variant.sources.manifests.addStaticManifestFile(
+                layout.projectDirectory.file("src/featureTransports/AndroidManifest-no-ble.xml").asFile.path,
+            )
         }
     }
 }
@@ -1282,6 +1343,7 @@ android {
             buildConfigField("boolean", "FEATURE_OCR", "true")
             buildConfigField("boolean", "FEATURE_YOLO", "true")
             buildConfigField("boolean", "FEATURE_HID", "true")
+            buildConfigField("String", "FEATURE_HID_TRANSPORTS", "\"ble,usb,network\"")
             buildConfigField("String", "FEATURE_TEMPLATE_ID", "\"ocr-yolo-hid\"")
             val authorities = "org.autojs.autojs6.fileprovider"
             buildConfigField("String", buildConfigFieldNameFileProviderAuthority, "\"$authorities\"")
@@ -1313,6 +1375,11 @@ android {
             buildConfigField("boolean", "FEATURE_OCR", featureOcrInTemplate.toString())
             buildConfigField("boolean", "FEATURE_YOLO", featureYoloInTemplate.toString())
             buildConfigField("boolean", "FEATURE_HID", featureHidInTemplate.toString())
+            buildConfigField(
+                "String",
+                "FEATURE_HID_TRANSPORTS",
+                "\"${if (featureHidInTemplate) featureHidTransportsInTemplate.joinToString(",") else ""}\"",
+            )
             buildConfigField("String", "FEATURE_TEMPLATE_ID", "\"$featureTemplateId\"")
             val authorities = "org.autojs.autojs6.$flavorNameInrt.fileprovider"
             buildConfigField("String", buildConfigFieldNameFileProviderAuthority, "\"$authorities\"")

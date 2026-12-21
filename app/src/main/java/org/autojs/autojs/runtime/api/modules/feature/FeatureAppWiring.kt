@@ -74,6 +74,10 @@ object FeatureAppWiring {
                 } else {
                     null
                 },
+                // Same -Pfeature.hid.transports selection that trimmed
+                // the manifest permissions; empty when HID is unpackaged.
+                hidTransports = BuildConfig.FEATURE_HID_TRANSPORTS
+                    .split(",").filter { it.isNotEmpty() }.toSet(),
                 screenSizeProvider = {
                     val metrics = ScriptRuntime.applicationContext.resources.displayMetrics
                     metrics.widthPixels to metrics.heightPixels

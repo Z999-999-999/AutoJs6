@@ -134,6 +134,20 @@ transport 是勾选的子选项：只勾 `usb` 的包不含蓝牙权限与 BLE �
 （代码裁剪粒度到 transport 为优化项，首版至少保证权限裁剪）。
 脚本 API（`hidEvent` / `bleEvent`）不随 transport 变化。
 
+构建落地（已实现）：模板构建把勾选传给 Gradle 属性
+`-Pfeature.hid=true -Pfeature.hid.transports=usb,network`（逗号分隔、
+未知值/未勾 HID 时传 transports 均在配置期报错；不传 = 三 transport
+全包，与裁剪前行为一致；本体 app 风味恒全包）。同一份选择驱动三处：
+`app/src/featureTransports/AndroidManifest-{ble,usb,network}.xml` 片段
+按 variant 注入（uses-feature + transport 权限）、未勾 ble 的 inrt
+模板额外注入 `AndroidManifest-no-ble.xml` 用 `tools:node="remove"`
+删掉基线 manifest 的全部蓝牙权限、`BuildConfig.FEATURE_HID_TRANSPORTS`
+供运行时门禁——脚本 `hidEvent.init` 用未打包 transport 时返回
+`HID_TRANSPORT_NOT_INCLUDED`，`features.hidTransports()` 可预检。
+`INTERNET` 是基线权限（上游 http API 在用）不裁剪；`ACCESS_FINE_LOCATION`
+同理保留。注意：未勾 ble 的模板同时失去上游蓝牙脚本 API 的权限，
+需要蓝牙的脚本必须勾 ble。
+
 ## 7. 包体估算（待实测校准）
 
 以下为量级估算，**不是实测值**；CI 模板构建后以 APK 实际大小回填本表
