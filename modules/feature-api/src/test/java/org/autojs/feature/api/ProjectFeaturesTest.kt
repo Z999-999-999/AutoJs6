@@ -1,0 +1,239 @@
+package org.autojs.feature.api
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Covers the project.json `features` selection shared by host development
+ * and single-APK packaging (docs/ocr-yolo-hid/PACKAGING.md §2/§3/§4).
+ * Field names and enum ids must stay in sync with
+ * schemas/project-features.schema.json.
+ */
+class ProjectFeaturesTest {
+
+    @Test
+    fun `legacy project json without features selects nothing`() {
+        val result = ProjectFeaturesParser.parseProjectJson(
+            """{"name":"demo","main":"main.js"}"""
+        )
+        assertTrue(result.isClean)
+        assertEquals(ProjectFeatures.NONE, result.features)
+        assertEquals("none", result.features.templateId())
+        assertFalse(result.features.needsNcnnRuntime)
+    }
+
+    @Test
+    fun `full selection parses every sub option`() {
+        val result = ProjectFeaturesParser.parseProjectJson(
+            """
+            {
+              "name": "demo",
+              "features": {
+                "ocr":  {"enabled": true, "modelTier": "tiny", "embedModel": false},
+                "yolo": {"enabled": true, "family": "yolo11", "variant": "m",
+                         "embedModel": true, "modelDir": "models/yolo"},
+                "hid":  {"enabled": true, "transports": ["usb", "network"]}
+              }
+            }
+            """.trimIndent()
+        )
+        assertTrue(result.isClean)
+        val features = result.features
+        assertEquals(OcrFeature(true, OcrModelTier.TINY, false), features.ocr)
+        assertEquals(
+            YoloFeature(true, YoloFamily.YOLO11, YoloVariant.M, true, "models/yolo"),
+            features.yolo,
+        )
+        assertEquals(
+            HidFeature(true, listOf(HidTransportKind.USB, HidTransportKind.NETWORK)),
+            features.hid,
+        )
+        assertEquals("ocr-yolo-hid", features.templateId())
+        assertTrue(features.needsNcnnRuntime)
+        assertEquals(
+            setOf(Feature.OCR, Feature.YOLO, Feature.HID),
+            features.enabledFeatures(),
+        )
+    }
+
+    @Test
+    fun `defaults are the balanced profile`() {
+        val result = ProjectFeaturesParser.parseFeaturesJson(
+            """{"ocr":{"enabled":true},"yolo":{"enabled":true},"hid":{"enabled":true}}"""
+        )
+        assertTrue(result.isClean)
+        // PP-OCRv6 small FP16, existing YOLOv8s weights, BLE transport.
+        assertEquals(OcrFeature(true, OcrModelTier.SMALL, true), result.features.ocr)
+        assertEquals(
+            YoloFeature(true, YoloFamily.YOLOV8, YoloVariant.S, true, null),
+            result.features.yolo,
+        )
+        assertEquals(
+            HidFeature(true, listOf(HidTransportKind.BLE)),
+            result.features.hid,
+        )
+    }
+
+    @Test
+    fun `malformed json falls back to none with an issue`() {
+        val result = ProjectFeaturesParser.parseProjectJson("{not json")
+        assertEquals(ProjectFeatures.NONE, result.features)
+        assertEquals(1, result.issues.size)
+        assertEquals("$", result.issues[0].path)
+    }
+
+    @Test
+    fun `unknown keys and enum ids are reported and ignored`() {
+        val result = ProjectFeaturesParser.parseFeaturesJson(
+            """
+            {
+              "gps": {"enabled": true},
+              "ocr": {"enabled": true, "modelTier": "huge", "extra": 1},
+              "yolo": {"enabled": "yes", "family": "yolov9", "variant": "z"},
+              "hid": {"enabled": true, "transports": ["usb", "wifi", "usb"]}
+            }
+            """.trimIndent()
+        )
+        val paths = result.issues.map { it.path }
+        assertTrue("features.gps" in paths)
+        assertTrue("features.ocr.modelTier" in paths)
+        assertTrue("features.ocr.extra" in paths)
+        assertTrue("features.yolo.enabled" in paths)
+        assertTrue("features.yolo.family" in paths)
+        assertTrue("features.yolo.variant" in paths)
+        assertTrue("features.hid.transports" in paths)
+        // Fallbacks: defaults for bad enums, wrong-typed enabled stays off,
+        // duplicate transports are de-duplicated.
+        assertEquals(OcrModelTier.SMALL, result.features.ocr.modelTier)
+        assertTrue(result.features.ocr.enabled)
+        assertFalse(result.features.yolo.enabled)
+        assertEquals(YoloFamily.YOLOV8, result.features.yolo.family)
+        assertEquals(YoloVariant.S, result.features.yolo.variant)
+        assertEquals(listOf(HidTransportKind.USB), result.features.hid.transports)
+    }
+
+    @Test
+    fun `hid transports fall back to ble when unusable`() {
+        val empty = ProjectFeaturesParser.parseFeaturesJson(
+            """{"hid":{"enabled":true,"transports":[]}}"""
+        )
+        assertEquals(listOf(HidTransportKind.BLE), empty.features.hid.transports)
+        assertFalse(empty.isClean)
+
+        val notArray = ProjectFeaturesParser.parseFeaturesJson(
+            """{"hid":{"enabled":true,"transports":"usb"}}"""
+        )
+        assertEquals(listOf(HidTransportKind.BLE), notArray.features.hid.transports)
+        assertFalse(notArray.isClean)
+    }
+
+    @Test
+    fun `all eight templates have stable ids in fixed order`() {
+        assertEquals(
+            listOf(
+                "none", "ocr", "yolo", "ocr-yolo",
+                "hid", "ocr-hid", "yolo-hid", "ocr-yolo-hid",
+            ),
+            ProjectFeatures.allTemplates().map { it.templateId() },
+        )
+    }
+
+    @Test
+    fun `ncnn runtime is packaged iff ocr or yolo is enabled`() {
+        for (template in ProjectFeatures.allTemplates()) {
+            assertEquals(
+                template.templateId(),
+                template.ocr.enabled || template.yolo.enabled,
+                template.needsNcnnRuntime,
+            )
+        }
+    }
+
+    @Test
+    fun `permissions follow the ticked transports only`() {
+        // Nothing ticked / OCR+YOLO only: no added permissions at all.
+        assertEquals(emptyList<String>(), ProjectFeatures.NONE.additionalPermissions())
+        assertEquals(
+            emptyList<String>(),
+            ProjectFeatures(ocr = OcrFeature(true), yolo = YoloFeature(true))
+                .additionalPermissions(),
+        )
+        // HID disabled: transports on paper must not leak permissions.
+        assertEquals(
+            emptyList<String>(),
+            ProjectFeatures(hid = HidFeature(false, listOf(HidTransportKind.BLE)))
+                .additionalPermissions(),
+        )
+        // BLE is the only transport that brings Bluetooth permissions.
+        assertEquals(
+            listOf(
+                "android.permission.BLUETOOTH_SCAN",
+                "android.permission.BLUETOOTH_CONNECT",
+            ),
+            ProjectFeatures(hid = HidFeature(true, listOf(HidTransportKind.BLE)))
+                .additionalPermissions(),
+        )
+        // USB-only HID (Ubuntu host over OTG/AOA): no Bluetooth, no network.
+        val usbOnly = ProjectFeatures(
+            hid = HidFeature(true, listOf(HidTransportKind.USB))
+        )
+        assertEquals(emptyList<String>(), usbOnly.additionalPermissions())
+        assertEquals(listOf("android.hardware.usb.host"), usbOnly.additionalUsesFeatures())
+        // Network HID: WebSocket to the remote host.
+        assertEquals(
+            listOf(
+                "android.permission.INTERNET",
+                "android.permission.ACCESS_NETWORK_STATE",
+            ),
+            ProjectFeatures(hid = HidFeature(true, listOf(HidTransportKind.NETWORK)))
+                .additionalPermissions(),
+        )
+        assertEquals(
+            listOf("android.hardware.bluetooth_le"),
+            ProjectFeatures(hid = HidFeature(true, listOf(HidTransportKind.BLE)))
+                .additionalUsesFeatures(),
+        )
+    }
+
+    @Test
+    fun `scanner suggestion only turns features on`() {
+        val user = ProjectFeatures(
+            ocr = OcrFeature(enabled = true, modelTier = OcrModelTier.MEDIUM),
+            hid = HidFeature(enabled = true, transports = listOf(HidTransportKind.USB)),
+        )
+        val suggested = ProjectFeatures(
+            yolo = YoloFeature(enabled = true, variant = YoloVariant.N),
+            hid = HidFeature(enabled = true, transports = listOf(HidTransportKind.NETWORK)),
+        )
+        val merged = user.mergedWithSuggestion(suggested)
+        // User sub-options win for already-enabled features.
+        assertEquals(OcrModelTier.MEDIUM, merged.ocr.modelTier)
+        // Newly suggested feature keeps the suggested sub-options.
+        assertEquals(YoloFeature(true, variant = YoloVariant.N), merged.yolo)
+        // HID transports union instead of replacing the user's choice.
+        assertEquals(
+            listOf(HidTransportKind.USB, HidTransportKind.NETWORK),
+            merged.hid.transports,
+        )
+        // An empty suggestion never unchecks anything.
+        assertEquals(user, user.mergedWithSuggestion(ProjectFeatures.NONE))
+    }
+
+    @Test
+    fun `toJson round trips through the parser`() {
+        val original = ProjectFeatures(
+            ocr = OcrFeature(true, OcrModelTier.TINY, false),
+            yolo = YoloFeature(true, YoloFamily.YOLO26, YoloVariant.X, false, "models\\y\"olo"),
+            hid = HidFeature(true, listOf(HidTransportKind.USB, HidTransportKind.BLE)),
+        )
+        val reparsed = ProjectFeaturesParser.parseFeaturesJson(original.toJson())
+        assertTrue(reparsed.isClean)
+        assertEquals(original, reparsed.features)
+        // And NONE round-trips too (packaging UI writes back untouched projects).
+        val none = ProjectFeaturesParser.parseFeaturesJson(ProjectFeatures.NONE.toJson())
+        assertTrue(none.isClean)
+        assertEquals(ProjectFeatures.NONE, none.features)
+    }
+}

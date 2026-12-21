@@ -20,10 +20,10 @@
 | 仓库 | fork 同步上游 6.8.1、`feature/ocr-yolo-hid` 分支、首批文档/schema/示例/类型声明 | ✅ | 已提交 |
 | 文档 | 架构蓝图、脚本 API 规范、实施计划、Phase 0 清单、YOLO 核查/草案 | 🟡 | 随实现同步修订 |
 | 文档 | 打包说明 PACKAGING.md（8 模板/权限/模型/包体估算） | 🟡 | 包体为估算，待实测回填 |
-| 配置 | `schemas/project-features.schema.json` | 🟡 | 与解析器字段一致性待单测覆盖 |
+| 配置 | `schemas/project-features.schema.json` | 🟡 | 解析器单测已覆盖字段/枚举/回退（`ProjectFeaturesTest`，CI 门禁） |
 | 代码 | `modules/feature-api`：FeatureRegistry / FEATURE_NOT_INCLUDED 桩 | 🟡 | 未构建验证 |
-| 代码 | `ProjectFeatures.kt`：project.json features 解析、模板 id、权限导出、合并预勾选 | 🟡 | 纯 JVM 逻辑，待单测 |
-| 代码 | `FeatureScanner.kt`：脚本扫描预勾选（忽略注释/字符串、transport 推断） | 🟡 | 纯 JVM 逻辑，待单测 |
+| 代码 | `ProjectFeatures.kt`：project.json features 解析、模板 id、权限导出、合并预勾选 | 🟡 | 纯 JVM 逻辑，单测已补并接入 CI（`:modules:feature-api:testDebugUnitTest`） |
+| 代码 | `FeatureScanner.kt`：脚本扫描预勾选（忽略注释/字符串、transport 推断） | 🟡 | 纯 JVM 逻辑，单测已补并接入 CI（`FeatureScannerTest`） |
 | 代码 | `modules/feature-yolo`：YoloConfig / YoloDecoder（解码+NMS） | 🟡 | 待 golden 图片验证 |
 | 代码 | `modules/feature-hid`：HidTransport 抽象与类型 | 🟡 | 仅接口层 |
 | 代码 | `feature-ncnn` 共用运行时封装 | ⬜ | OCR/YOLO 共用加载/线程/Vulkan |
@@ -32,10 +32,10 @@
 | 代码 | HID 安卓端 transport 实现（usb/AOA、network/WS、ble） | ⬜ | 顺序：先 usb，再 network，ble 视需求 |
 | 代码 | Ubuntu 主控程序（AOA 模拟键鼠 + WS 服务端） | ⬜ | 与安卓端协议一并定版 |
 | 代码 | 脚本 API 桥接（ocr/yolov8Api/hidEvent/bleEvent/features 注册） | ⬜ | 本体与 inrt 共用注册代码 |
-| 打包 | inrt 8 模板 flavor/条件依赖裁剪 | ⬜ | CI 草案已备（`.yml.draft` 不触发） |
+| 打包 | inrt 8 模板 flavor/条件依赖裁剪 | 🟡 | `-Pfeature.*` 条件依赖已落地；CI 门禁校验 none 模板无 NCNN 库、全勾模板含 `libautojs_ncnn.so`，其余 6 组合待矩阵构建 |
 | 打包 | 打包 UI 勾选 + 扫描预勾选 + 模型内嵌/外置 | ⬜ | 逻辑层已备（解析/扫描/合并） |
 | 打包 | Manifest 权限按勾选裁剪与校验 | ⬜ | 期望值已由纯逻辑导出 |
-| 测试 | 单元测试（解析/扫描/解码） | ⬜ | 纯 JVM，先行补齐 |
+| 测试 | 单元测试（解析/扫描/解码） | 🟡 | 解析/扫描单测已补并接入 CI；解码单测（feature-ocr）同轮接入 CI |
 | 测试 | 真机调试（§2 清单） | ⬜ | 待手机 + Ubuntu 主机 |
 
 ## 2. 真机调试清单
