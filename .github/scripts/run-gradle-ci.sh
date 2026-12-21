@@ -74,7 +74,7 @@ print_failure_tail() {
         emit_diag "plugin-dir: $(find app/src/main/java/org/autojs/autojs/plugin -type f 2>/dev/null | head -n 25 | tr '\n' ';')"
         emit_diag "bridge-head: $(head -n 25 app/src/main/java/org/autojs/autojs/plugin/yolo/YoloNcnnBridge.kt 2>/dev/null | tr '\n' ';')"
         emit_diag "tasks-before-fail: $(grep -aE '^> Task ' "$log_file" 2>/dev/null | tail -n 15 | tr '\n' ';')"
-        grep -aE '^(e: |FAILURE: Build failed|A problem occurred|Execution failed for task|CMake Error|ninja: error)|FAILED$|undefined reference|AssertionError|tests? failed|Stub libautojs_ncnn|NCNN is required but no|Verified real NCNN link' "$log_file" 2>/dev/null \
+        grep -aE '^(e: |FAILURE: Build failed|A problem occurred|Execution failed for task|CMake Error|ninja: error)|FAILED$|undefined reference|AssertionError|tests? failed|Stub libautojs_ncnn|NCNN is required but no|Verified real NCNN link|NCNN not found:|autojs_ncnn:|NCNN .* ready at|Downloading NCNN' "$log_file" 2>/dev/null \
             | head -n 6 \
             | while IFS= read -r line; do
                 line="${line//%/%25}"

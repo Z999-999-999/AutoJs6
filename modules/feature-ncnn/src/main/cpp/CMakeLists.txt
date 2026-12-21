@@ -72,11 +72,18 @@ if(NCNN_ROOT)
     # target with all transitive dependencies (glslang, SPIRV, Vulkan,
     # OpenMP, ...). NO_DEFAULT_PATH keeps a host-installed NCNN from being
     # picked up by accident.
+    # NO_CMAKE_FIND_ROOT_PATH is essential on Android: the NDK toolchain
+    # sets CMAKE_FIND_ROOT_PATH_MODE_PACKAGE/INCLUDE/LIBRARY to ONLY, so
+    # without it these absolute PATHS are re-rooted under the sysroot and
+    # the fetched NCNN tree is never found (a1525ac CI: configureCMake
+    # failed with "NCNN not found" even though fetchNcnn had downloaded
+    # and SHA-verified the pinned release).
     find_package(ncnn QUIET
         PATHS
             "${NCNN_ROOT}"
             "${NCNN_ROOT}/${ANDROID_ABI}"
         NO_DEFAULT_PATH
+        NO_CMAKE_FIND_ROOT_PATH
     )
 
     if(TARGET ncnn)
@@ -107,6 +114,7 @@ if(NCNN_ROOT)
                 "${NCNN_ROOT}/include"
                 "${NCNN_ROOT}/${ANDROID_ABI}/include"
             NO_DEFAULT_PATH
+            NO_CMAKE_FIND_ROOT_PATH
         )
         find_library(NCNN_LIBRARY
             NAMES ncnn
@@ -114,15 +122,26 @@ if(NCNN_ROOT)
                 "${NCNN_ROOT}/lib"
                 "${NCNN_ROOT}/${ANDROID_ABI}/lib"
             NO_DEFAULT_PATH
+            NO_CMAKE_FIND_ROOT_PATH
         )
         if(NCNN_INCLUDE_DIR AND NCNN_LIBRARY)
             set(AUTOJS_HAS_NCNN ON)
             target_include_directories(autojs_ncnn PRIVATE "${NCNN_INCLUDE_DIR}")
-            target_link_libraries(autojs_ncnn PRIVATE "${NCNN_LIBRARY}" dl)
+            # A Vulkan-enabled static libncnn.a also needs its glslang /
+            # SPIRV companion archives from the same lib directory; link
+            # them all inside a group so archive order cannot strand
+            # symbols. This keeps the fallback usable if the CMake
+            # package config ever fails to load.
+            get_filename_component(NCNN_LIB_DIR "${NCNN_LIBRARY}" DIRECTORY)
+            file(GLOB NCNN_COMPANION_LIBS "${NCNN_LIB_DIR}/*.a")
+            list(REMOVE_ITEM NCNN_COMPANION_LIBS "${NCNN_LIBRARY}")
+            target_link_libraries(autojs_ncnn PRIVATE
+                "-Wl,--start-group" "${NCNN_LIBRARY}" ${NCNN_COMPANION_LIBS}
+                "-Wl,--end-group" dl)
             if(AUTOJS_NCNN_VULKAN)
                 target_link_libraries(autojs_ncnn PRIVATE vulkan)
             endif()
-            message(STATUS "autojs_ncnn: linking NCNN manually: ${NCNN_LIBRARY}")
+            message(STATUS "autojs_ncnn: linking NCNN manually: ${NCNN_LIBRARY} companions=${NCNN_COMPANION_LIBS}")
         endif()
     endif()
 endif()
@@ -132,11 +151,19 @@ if(AUTOJS_HAS_NCNN)
 else()
     target_compile_definitions(autojs_ncnn PRIVATE AUTOJS_HAS_NCNN=0)
     if(AUTOJS_NCNN_REQUIRED)
-        message(FATAL_ERROR
-            "NCNN not found (NCNN_ROOT='${NCNN_ROOT}'). "
-            "Download the official NCNN Android release and pass "
-            "-Pautojs.ncnn.root=/path/to/ncnn-<version>-android-vulkan. "
-            "See modules/feature-ncnn/README.md.")
+        # Keep this on ONE line: CI annotations surface only the first
+        # line of a CMake error, and the NCNN_ROOT value plus which
+        # expected paths exist is what distinguishes "fetch did not run"
+        # from "find_* could not see the fetched tree".
+        set(_ncnn_lib_exists OFF)
+        set(_ncnn_hdr_exists OFF)
+        if(EXISTS "${NCNN_ROOT}/${ANDROID_ABI}/lib/libncnn.a")
+            set(_ncnn_lib_exists ON)
+        endif()
+        if(EXISTS "${NCNN_ROOT}/${ANDROID_ABI}/include/ncnn/net.h")
+            set(_ncnn_hdr_exists ON)
+        endif()
+        message(FATAL_ERROR "NCNN not found: NCNN_ROOT='${NCNN_ROOT}' ANDROID_ABI='${ANDROID_ABI}' lib_exists=${_ncnn_lib_exists} header_exists=${_ncnn_hdr_exists} ncnn_DIR='${ncnn_DIR}' NCNN_INCLUDE_DIR='${NCNN_INCLUDE_DIR}' NCNN_LIBRARY='${NCNN_LIBRARY}'; see modules/feature-ncnn/README.md")
     else()
         message(WARNING
             "NCNN not found (NCNN_ROOT='${NCNN_ROOT}'): building stub "
