@@ -185,11 +185,14 @@ internal object FeatureScriptValues {
      * crossed into a script, which is exactly the degraded shape this
      * function exists to avoid on the script path.
      */
-    fun jsValue(value: Any?): Any? {
-        val cx = Context.getCurrentContext() ?: return plain(value)
+    // Non-null in, non-null out: every caller passes a result list or a
+    // config map, and plain()/toJs() only yield null for a null input,
+    // so the script-facing wrappers can declare a non-null Any return.
+    fun jsValue(value: Any): Any {
+        val cx = Context.getCurrentContext() ?: return plain(value) ?: value
         val scope = runCatching { ScriptRuntime.getTopCallScope(cx) }.getOrNull()
-            ?: return plain(value)
-        return toJs(cx, scope, value)
+            ?: return plain(value) ?: value
+        return toJs(cx, scope, value) ?: value
     }
 
     // Rhino 2.0 splits VarScope from Scriptable: getTopCallScope returns a
