@@ -27,13 +27,16 @@ import base64
 import json
 import os
 import socket
+import ssl
 import sys
 import time
 import uuid
 
 from aoa_hid import AoaDevice, AoaError, RecordingDevice
 from commands import CommandExecutor
-from server import decode_frame_header, encode_frame, serve, unmask_payload
+from server import (decode_frame_header, encode_frame,
+                    is_loopback_host, make_server_ssl_context, serve,
+                    unmask_payload)
 
 
 # --------------------------------------------------------------------------
@@ -42,8 +45,16 @@ from server import decode_frame_header, encode_frame, serve, unmask_payload
 
 class WsClient:
     def __init__(self, host: str, port: int, token: str = None,
-                 path: str = "/", timeout: float = 15.0):
+                 path: str = "/", timeout: float = 15.0,
+                 use_tls: bool = False, tls_cafile: str = None,
+                 tls_insecure: bool = False):
         self.sock = socket.create_connection((host, port), timeout=timeout)
+        if use_tls:
+            if tls_insecure:
+                context = ssl._create_unverified_context()
+            else:
+                context = ssl.create_default_context(cafile=tls_cafile)
+            self.sock = context.wrap_socket(self.sock, server_hostname=host)
         key = base64.b64encode(os.urandom(16)).decode("ascii")
         if token:
             sep = "&" if "?" in path else "?"
@@ -142,12 +153,37 @@ def cmd_serve(args) -> int:
     executor = CommandExecutor(device, default_screen_w=args.screen_width,
                                default_screen_h=args.screen_height)
     token = args.token or os.environ.get("HID_HOST_TOKEN")
-    if not token:
-        print("warning: no --token/HID_HOST_TOKEN set; anyone who can reach "
-              "this port can control the phone", file=sys.stderr)
-    server = serve(args.host, args.port, executor, token=token)
-    print("hid-host listening on ws://%s:%d (Ctrl-C to stop)"
-          % (args.host, args.port))
+    ssl_context = None
+    if bool(args.tls_cert) != bool(args.tls_key):
+        print("error: --tls-cert and --tls-key must be given together",
+              file=sys.stderr)
+        device.close()
+        return 2
+    if args.tls_cert:
+        try:
+            ssl_context = make_server_ssl_context(args.tls_cert, args.tls_key)
+        except (OSError, ssl.SSLError, ValueError) as exc:
+            print("error: cannot load TLS certificate/key: %s" % exc,
+                  file=sys.stderr)
+            device.close()
+            return 1
+    if args.allow_insecure and not is_loopback_host(args.host):
+        print("warning: --allow-insecure on %s: plaintext ws://%s, anyone "
+              "on the path can sniff the token and control the phone; "
+              "trusted LAN only" % (args.host, " without a token"
+                                     if not token else ""),
+              file=sys.stderr)
+    try:
+        server = serve(args.host, args.port, executor, token=token,
+                       ssl_context=ssl_context,
+                       allow_insecure=args.allow_insecure)
+    except ValueError as exc:
+        print("error: %s" % exc, file=sys.stderr)
+        device.close()
+        return 2
+    scheme = "wss" if ssl_context is not None else "ws"
+    print("hid-host listening on %s://%s:%d (Ctrl-C to stop)"
+          % (scheme, args.host, args.port))
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -182,10 +218,13 @@ def _send_command(args, command: dict) -> int:
             return 1
     token = args.token or os.environ.get("HID_HOST_TOKEN")
     try:
-        client = WsClient(args.host, args.port, token=token)
+        client = WsClient(args.host, args.port, token=token,
+                          use_tls=args.tls, tls_cafile=args.tls_cafile,
+                          tls_insecure=args.tls_insecure)
     except (OSError, ConnectionError) as exc:
-        print("error: cannot connect to ws://%s:%d: %s"
-              % (args.host, args.port, exc), file=sys.stderr)
+        print("error: cannot connect to %s://%s:%d: %s"
+              % ("wss" if args.tls else "ws", args.host, args.port, exc),
+              file=sys.stderr)
         return 1
     try:
         client.send_json(command)
@@ -209,6 +248,13 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--screen-height", type=int, default=None)
         p.add_argument("--dry-run", action="store_true",
                        help="no USB device / no server; print HID reports")
+        p.add_argument("--tls", action="store_true",
+                       help="client commands: connect with wss:// (TLS)")
+        p.add_argument("--tls-cafile", default=None,
+                       help="client commands: CA bundle for --tls")
+        p.add_argument("--tls-insecure", action="store_true",
+                       help="client commands: skip TLS verification "
+                            "(self-signed test certificates only)")
 
     p = sub.add_parser("serve", help="run the WebSocket HID server")
     common(p, serve_only=True)
@@ -216,6 +262,15 @@ def build_parser() -> argparse.ArgumentParser:
                    help="phone VID before accessory switch, e.g. 0x2717")
     p.add_argument("--usb-pid", default=None,
                    help="phone PID before accessory switch, e.g. 0xff40")
+    p.add_argument("--tls-cert", default=None,
+                   help="serve wss:// with this certificate file "
+                        "(needs --tls-key; phone requires a system-"
+                        "trusted certificate)")
+    p.add_argument("--tls-key", default=None,
+                   help="private key file for --tls-cert")
+    p.add_argument("--allow-insecure", action="store_true",
+                   help="allow non-loopback plaintext ws:// and/or no "
+                        "token (trusted LAN only; default refuses)")
     p.set_defaults(func=cmd_serve)
 
     p = sub.add_parser("click")

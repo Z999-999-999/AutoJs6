@@ -55,9 +55,13 @@ cli.py：本地命令行入口（serve / click / swipe / key / stop-all / raw）
 - 心跳：服务端定时发 WS ping，超时断开；客户端也可发文本 `ping`，
   服务端回 `{"type":"pong"}`。
 - 认证：启动时设 `--token`（或环境变量 `HID_HOST_TOKEN`），客户端以
-  `ws://host:8765/?token=...`、`Authorization: Bearer ...` 或
-  `X-Auth-Token` 头任一方式携带。**跨网部署务必设 token**，并建议再套
-  TLS 反代或 VPN——本服务本身是明文 WS，谁连上谁就能控制手机。
+  `Authorization: Bearer <token>`、`X-HID-Token`（安卓端）或
+  `X-Auth-Token` 头携带；`?token=` 只适合本机测试（会进日志）。
+- 传输加密：`serve --tls-cert cert.pem --tls-key key.pem` 即以
+  `wss://` 提供服务（TLS ≥ 1.2）。安卓端按系统信任库校验，自签证书
+  会被手机拒绝——跨网用正规证书、TLS 反代或 VPN。**默认拒绝**非回环
+  地址的明文/无 token 启动（谁连上谁就能控制手机，明文 token 还能被
+  嗅探）；仅在可信局域网才加 `--allow-insecure` 放行明文 `ws://`。
 
 ## 部署（Ubuntu）
 
@@ -78,18 +82,20 @@ sudo udevadm control --reload-rules && sudo udevadm trigger
 # 重新插拔手机；lsusb 应能看到手机，普通用户无需 sudo 即可访问
 
 # 3) 先 dry-run 验证链路（无手机也可）
-python3 cli.py serve --dry-run --port 8765 --token SECRET \
+python3 cli.py serve --dry-run --host 127.0.0.1 --port 8765 --token SECRET \
     --screen-width 1080 --screen-height 2400
 python3 cli.py click --x 540 --y 1200 --token SECRET     # 另一终端
 python3 cli.py stop-all --token SECRET
 
 # 4) 真机运行
 #    手机已在 accessory 模式（lsusb 显示 18d1:2d00/2d01）时：
-python3 cli.py serve --port 8765 --token SECRET \
+# 可信局域网明文（手机 ws:// 连入）；跨网改用 --tls-cert/--tls-key 走 wss://
+python3 cli.py serve --port 8765 --token SECRET --allow-insecure \
     --screen-width 1080 --screen-height 2400
 #    手机还在普通模式时，先给普通模式 VID/PID（lsusb 查看）自动切换：
 python3 cli.py serve --usb-vid 0x2717 --usb-pid 0xff40 \
-    --port 8765 --token SECRET --screen-width 1080 --screen-height 2400
+    --port 8765 --token SECRET --allow-insecure \
+    --screen-width 1080 --screen-height 2400
 ```
 
 可选 systemd 服务（`/etc/systemd/system/hid-host.service`）：

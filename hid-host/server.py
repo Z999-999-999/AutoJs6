@@ -12,7 +12,15 @@ server replies one JSON ACK per command: ``{"id": ..., "ok": true/false}``.
 
 Auth: if a token is configured the client must present it as
 ``?token=...`` in the URL, an ``Authorization: Bearer ...`` header, or an
-``X-Auth-Token`` header.  Commands run one at a time on a single worker
+``X-Auth-Token`` / ``X-HID-Token`` header (the Android client sends
+the latter; never put the token in the URL outside loopback testing).
+Transport security: pass an ``ssl_context`` (see
+``make_server_ssl_context``) for wss://.  ``serve()`` refuses a
+non-loopback bind without both a token and TLS unless the caller
+explicitly passes ``allow_insecure=True`` (trusted LAN only: a
+plaintext ws:// token can be sniffed by anyone on the path, and
+whoever connects can control the phone).  Commands run one at a
+time on a single worker
 thread (HID is a serial resource); ``stopAll`` bypasses the queue, cancels
 queued/running work, and is ACKed immediately.  When a client disconnects,
 stopAll is triggered so no finger/key stays stuck down.
@@ -23,10 +31,12 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import queue
 import socket
 import socketserver
+import ssl
 import struct
 import threading
 import time
@@ -124,6 +134,59 @@ class _Job:
         self.reply = reply  # callable(dict) -> None, sends the ACK
 
 
+# --------------------------------------------------------------------------
+# Transport security
+# --------------------------------------------------------------------------
+
+def is_loopback_host(host: str) -> bool:
+    """True only for hosts reachable solely from this machine."""
+    if not host:
+        return False
+    if host.lower() in ("localhost",):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def make_server_ssl_context(certfile: str, keyfile: str) -> ssl.SSLContext:
+    """TLS server context (TLS >= 1.2) for wss:// serving.
+
+    The Android client verifies against the system trust store, so a
+    self-signed certificate will be rejected on the phone; use a real
+    certificate (or a TLS reverse proxy / VPN) for remote use.
+    """
+    if not certfile or not keyfile:
+        raise ValueError("both a TLS certificate and key file are required")
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.load_cert_chain(certfile=certfile, keyfile=keyfile)
+    return context
+
+
+def validate_bind_security(host: str, token_value, ssl_context,
+                           allow_insecure: bool = False) -> None:
+    """Refuse to expose phone control on a network without token + TLS.
+
+    Loopback binds (local testing) and an explicit ``allow_insecure``
+    opt-in (trusted LAN) are the only exceptions.
+    """
+    if allow_insecure or is_loopback_host(host):
+        return
+    if not token_value:
+        raise ValueError(
+            "refusing to serve HID on non-loopback host %r without an "
+            "auth token; set a token, bind 127.0.0.1, or pass "
+            "allow_insecure=True on a trusted LAN only" % host)
+    if ssl_context is None:
+        raise ValueError(
+            "refusing plaintext ws:// HID on non-loopback host %r: the "
+            "token and commands would be sniffable; provide TLS "
+            "(wss://), use a VPN/reverse proxy, or pass "
+            "allow_insecure=True on a trusted LAN only" % host)
+
+
 class HidWebSocketServer(socketserver.ThreadingTCPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -131,16 +194,34 @@ class HidWebSocketServer(socketserver.ThreadingTCPServer):
     def __init__(self, address, executor: CommandExecutor,
                  token: Optional[str] = None,
                  heartbeat_interval: float = 20.0,
-                 heartbeat_timeout: float = 60.0):
+                 heartbeat_timeout: float = 60.0,
+                 ssl_context: Optional[ssl.SSLContext] = None):
         self.executor = executor
         self.token = token or None
         self.heartbeat_interval = heartbeat_interval
         self.heartbeat_timeout = heartbeat_timeout
+        self.ssl_context = ssl_context
         self._queue = queue.Queue()
         self._worker = threading.Thread(target=self._work, daemon=True,
                                         name="hid-worker")
         super().__init__(address, _Handler)
         self._worker.start()
+
+
+    def finish_request(self, request, client_address):
+        # Wrap in the worker thread: a failed TLS handshake (plain ws
+        # client, scanner, ...) must not kill the accept loop.
+        if self.ssl_context is not None:
+            try:
+                request = self.ssl_context.wrap_socket(
+                    request, server_side=True)
+            except (ssl.SSLError, OSError):
+                try:
+                    request.close()
+                except OSError:
+                    pass
+                return
+        super().finish_request(request, client_address)
 
     # -- command queue ---------------------------------------------------
     def submit(self, command, reply) -> None:
@@ -245,8 +326,9 @@ class _Handler(socketserver.BaseRequestHandler):
         auth = headers.get("authorization", "")
         if auth.lower().startswith("bearer "):
             candidates.append(auth[7:].strip())
-        if "x-auth-token" in headers:
-            candidates.append(headers["x-auth-token"])
+        for name in ("x-auth-token", "x-hid-token"):
+            if name in headers:
+                candidates.append(headers[name])
         return any(hmac.compare_digest(c, token) for c in candidates)
 
     def _handshake(self) -> bool:
@@ -361,10 +443,16 @@ class _Handler(socketserver.BaseRequestHandler):
 
 
 def serve(host: str, port: int, executor: CommandExecutor,
-          token: Optional[str] = None, **kwargs) -> HidWebSocketServer:
-    """Create (but do not block on) a server; call serve_forever() on it."""
-    return HidWebSocketServer((host, port), executor, token=token, **kwargs)
+          token: Optional[str] = None, allow_insecure: bool = False,
+          **kwargs) -> HidWebSocketServer:
+    """Create (but do not block on) a server; call serve_forever() on it.
 
+    Non-loopback binds require a token plus ``ssl_context=...`` in
+    kwargs unless ``allow_insecure=True`` (see validate_bind_security).
+    """
+    validate_bind_security(host, token, kwargs.get("ssl_context"),
+                           allow_insecure=allow_insecure)
+    return HidWebSocketServer((host, port), executor, token=token, **kwargs)
 
 def check_websockets_available() -> bool:
     """True if the optional ``websockets`` package happens to be installed.

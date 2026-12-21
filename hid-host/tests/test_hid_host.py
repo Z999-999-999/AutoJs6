@@ -336,5 +336,47 @@ class TestLoopbackServer(unittest.TestCase):
             srv.server_close()
 
 
+
+class TestBindSecurity(unittest.TestCase):
+    def test_loopback_detection(self):
+        for host in ("127.0.0.1", "127.5.0.9", "::1", "localhost"):
+            self.assertTrue(server.is_loopback_host(host), host)
+        for host in ("0.0.0.0", "::", "192.168.1.10", "", "example.com"):
+            self.assertFalse(server.is_loopback_host(host), host)
+
+    def test_non_loopback_requires_token_and_tls(self):
+        ctx = object()  # any non-None context stands in for TLS here
+        with self.assertRaises(ValueError):
+            server.validate_bind_security("0.0.0.0", None, ctx)
+        with self.assertRaises(ValueError):
+            server.validate_bind_security("0.0.0.0", "s3cret", None)
+        server.validate_bind_security("0.0.0.0", "s3cret", ctx)
+        server.validate_bind_security("127.0.0.1", None, None)
+        server.validate_bind_security("0.0.0.0", None, None,
+                                      allow_insecure=True)
+
+    def test_serve_refuses_insecure_non_loopback(self):
+        executor = CommandExecutor(RecordingDevice(),
+                                   sleep_fn=lambda s: None)
+        with self.assertRaises(ValueError):
+            server.serve("0.0.0.0", 0, executor)
+
+    def test_tls_context_requires_both_files(self):
+        with self.assertRaises(ValueError):
+            server.make_server_ssl_context("cert.pem", "")
+        with self.assertRaises((OSError, Exception)):
+            server.make_server_ssl_context("/nonexistent/cert.pem",
+                                           "/nonexistent/key.pem")
+
+    def test_android_token_header_accepted(self):
+        handler = object.__new__(server._Handler)
+        handler.server = type("S", (), {"token": "s3cret"})()
+        self.assertTrue(handler._authorized(
+            "GET / HTTP/1.1", {"x-hid-token": "s3cret"}))
+        self.assertTrue(handler._authorized(
+            "GET / HTTP/1.1", {"x-auth-token": "s3cret"}))
+        self.assertFalse(handler._authorized(
+            "GET / HTTP/1.1", {"x-hid-token": "wrong"}))
+
 if __name__ == "__main__":
     unittest.main()
