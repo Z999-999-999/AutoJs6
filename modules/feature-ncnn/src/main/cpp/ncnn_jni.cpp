@@ -19,6 +19,7 @@
 #include <jni.h>
 #include <android/log.h>
 
+#include <chrono>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -82,6 +83,22 @@ NcnnContext* FromHandle(jlong handle) {
     return reinterpret_cast<NcnnContext*>(handle);
 }
 
+// Serializes load/destroy across contexts: ncnn::set_cpu_powersave and
+// Vulkan device creation are process-global and documented as not
+// thread-safe. The Kotlin layer already routes every native call
+// through one owner thread (NcnnNativeExecutor); this is the second
+// line of defence for direct JNI misuse.
+std::mutex& GlobalLoadMutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+
+[[maybe_unused]] long long ElapsedMs(std::chrono::steady_clock::time_point start) {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now() - start)
+        .count();
+}
+
 std::string JStringToStd(JNIEnv* env, jstring value) {
     if (value == nullptr) {
         return std::string();
@@ -130,7 +147,10 @@ Java_org_autojs_feature_ncnn_NcnnNative_nativeLoad(
     if (ctx == nullptr) {
         return kErrInvalidArgument;
     }
+    // Lock order is always global -> context (nativeDestroy matches).
+    std::lock_guard<std::mutex> global_lock(GlobalLoadMutex());
     std::lock_guard<std::mutex> lock(ctx->mutex);
+    [[maybe_unused]] const auto load_start = std::chrono::steady_clock::now();
     ctx->loaded = false;
     ctx->out_w = ctx->out_h = ctx->out_c = 0;
 
@@ -165,7 +185,17 @@ Java_org_autojs_feature_ncnn_NcnnNative_nativeLoad(
     } else if (cpu_binding == kCpuBig) {
         powersave = 2;
     }
-    ncnn::set_cpu_powersave(powersave);
+    // Switching powersave re-pins threads and is documented as
+    // expensive and not thread-safe (ncnn/cpu.h). The common ALL
+    // binding is already the process default, so only touch affinity
+    // when the requested mode actually differs; re-applying it on
+    // every load (the old behaviour) churned affinity on each script
+    // run for no benefit.
+    if (ncnn::get_cpu_powersave() != powersave) {
+        LOGI("nativeLoad: set_cpu_powersave %d -> %d",
+             ncnn::get_cpu_powersave(), powersave);
+        ncnn::set_cpu_powersave(powersave);
+    }
 
     // Backend selection: Vulkan only when explicitly requested or in Auto
     // mode with a usable GPU. Explicit Vulkan without a GPU is an error so
@@ -202,12 +232,20 @@ Java_org_autojs_feature_ncnn_NcnnNative_nativeLoad(
     }
 #endif
 
+    // Stage logs: if a load ever hangs again on a real device, logcat
+    // shows exactly which stage (param parse vs model weight load /
+    // fp16 conversion) it stopped in, instead of a silent spin.
+    LOGI("nativeLoad: load_param %s (threads=%d, vulkan=%d, fp16_storage=%d)",
+         param.c_str(), num_threads, want_vulkan ? 1 : 0,
+         use_fp16_storage == JNI_TRUE ? 1 : 0);
     if (ctx->net.load_param(param.c_str()) != 0) {
         ctx->last_error = "Failed to load NCNN param file: " + param;
         ctx->net.clear();
         LOGE("nativeLoad: %s", ctx->last_error.c_str());
         return kErrLoadParam;
     }
+    LOGI("nativeLoad: load_model %s (+%lldms)", bin.c_str(),
+         ElapsedMs(load_start));
     if (ctx->net.load_model(bin.c_str()) != 0) {
         ctx->last_error = "Failed to load NCNN bin file: " + bin;
         ctx->net.clear();
@@ -217,8 +255,9 @@ Java_org_autojs_feature_ncnn_NcnnNative_nativeLoad(
 
     ctx->loaded = true;
     ctx->last_error.clear();
-    LOGI("nativeLoad: loaded %s (threads=%d, vulkan=%d)",
-         param.c_str(), num_threads, want_vulkan ? 1 : 0);
+    LOGI("nativeLoad: loaded %s (threads=%d, vulkan=%d, +%lldms)",
+         param.c_str(), num_threads, want_vulkan ? 1 : 0,
+         ElapsedMs(load_start));
     return kOk;
 #endif  // AUTOJS_HAS_NCNN
 }
@@ -356,9 +395,14 @@ Java_org_autojs_feature_ncnn_NcnnNative_nativeDestroy(JNIEnv* /*env*/,
         return;
     }
     // The Kotlin layer guarantees no concurrent calls during destroy
-    // (synchronized release); deleting the context also destroys the Net
-    // and frees model weights / Vulkan pipelines.
+    // (synchronized release on the native owner thread); deleting the
+    // context also destroys the Net and frees model weights / Vulkan
+    // pipelines. Take the global load mutex so a destroy can never
+    // race another context's load-side global state changes.
+    std::lock_guard<std::mutex> global_lock(GlobalLoadMutex());
+    LOGI("nativeDestroy: destroying context");
     delete ctx;
+    LOGI("nativeDestroy: done");
 }
 
 JNIEXPORT jboolean JNICALL

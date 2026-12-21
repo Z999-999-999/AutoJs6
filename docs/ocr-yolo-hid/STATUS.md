@@ -110,3 +110,20 @@
    纯逻辑补单测）。
 2. 打包链路：inrt 条件依赖 + 8 模板 + 勾选 UI 接入解析/扫描逻辑。
 3. 真机阶段：按 §2 清单逐项验证并回填，CI 草案改名启用。
+
+## 4. 真机记录（2026-12-21）
+
+- NCNN 真链接已确认（`f87bb12`，`libautojs_ncnn.so` 11.3MB 无 stub）。
+  HONOR RMO-AN00 首跑：YOLO init 274ms、detect 约 2.4s/帧（CPU，
+  FP32 权重 640 输入）；OCR init 报 `OCR_MODEL_NOT_INCLUDED`
+  （PP-OCRv6 small 未进 `assets/models/ocr/small/`，待构建时自动
+  下载打包）。
+- **二次 init 卡死**：同进程第二次运行脚本时 `initYoloModel`
+  CPU ~100% 不返回。修复：所有 native 调用收敛到进程级常驻单线程
+  执行器 `NcnnNativeExecutor`（脚本线程每轮销毁、OpenMP 线程池绑
+  首次进入的线程，跨线程重入可自旋；`set_cpu_powersave` 亦为进程
+  全局非线程安全），加超时毒化防重入（超时后后续 NCNN 调用快速
+  失败并提示重启 App，不再堆积自旋线程），`set_cpu_powersave`
+  只在模式变化时调用，native load 分阶段日志（load_param /
+  load_model / loaded + 耗时）便于 logcat 定位。待真机复测：
+  同进程连续 init/release 两次 + 脚本连跑两次 + 抖音 4 类检出。
