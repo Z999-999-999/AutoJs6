@@ -45,6 +45,12 @@ object FeatureAppWiring {
         if (BuildConfig.FEATURE_OCR) FeatureRegistry.register(Feature.OCR)
         if (BuildConfig.FEATURE_YOLO) FeatureRegistry.register(Feature.YOLO)
         if (BuildConfig.FEATURE_HID) FeatureRegistry.register(Feature.HID)
+        // Script-facing instance wrappers (Rhino reflection cannot drive
+        // the raw engines: NativeObject config, images-result Bitmap,
+        // config map vs YoloConfig, List<result> shape, missing instance
+        // getDefaultConfig). Tracked so script stop releases instances
+        // the script forgot (ScriptRuntime exit steps).
+        val instances = FeatureScriptInstances.registryFor(runtime)
         return FeatureBridge.Globals(
             FeatureBridgeConfig(
                 // Unpackaged: provider stays null and the engine class is
@@ -52,12 +58,14 @@ object FeatureAppWiring {
                 // the branch is a BuildConfig constant, so it is never
                 // taken at runtime.
                 ocrProvider = if (BuildConfig.FEATURE_OCR) {
-                    OcrProvider { OcrEngine(ScriptRuntime.applicationContext) }
+                    OcrProvider {
+                        instances.track(OcrScriptInstance(OcrEngine(ScriptRuntime.applicationContext)))
+                    }
                 } else {
                     null
                 },
                 yoloProvider = if (BuildConfig.FEATURE_YOLO) {
-                    YoloProvider { YoloEngine() }
+                    YoloProvider { instances.track(YoloScriptInstance(YoloEngine())) }
                 } else {
                     null
                 },

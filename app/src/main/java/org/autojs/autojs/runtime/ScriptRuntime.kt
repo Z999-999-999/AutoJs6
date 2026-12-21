@@ -845,7 +845,11 @@ class ScriptRuntime private constructor(builder: Builder) {
         // (stopAll + close). WEBSOCKETS stage: the network transport is a
         // WebSocket client, released with the runtime's other sockets,
         // before exit handlers run.
-        scope.own(Stage.WEBSOCKETS, "featureGlobals.onScriptStop") { featureGlobals.onScriptStop() }
+        scope.own(Stage.WEBSOCKETS, "featureGlobals.onScriptStop") {
+            featureGlobals.onScriptStop()
+            // OCR/YOLO instances the script forgot to release.
+            org.autojs.autojs.runtime.api.modules.feature.FeatureScriptInstances.releaseAll(this@ScriptRuntime)
+        }
         scope.own(Stage.CONSOLE, "console.onRuntimeExit") {
             console.onRuntimeExit()
             if (console.configurator.isExitOnClose) {
