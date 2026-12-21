@@ -286,14 +286,15 @@ android {
             cmake {
                 cppFlags += "-std=c++17"
                 // NCNN/glslang static archives are built against libc++
-                // (std::__ndk1 symbols, e.g. __hash_memory in libglslang.a)
-                // and the ncnn CMake package does not declare an STL
-                // dependency. Without this the module links against the
-                // default system STL and buildCMake fails with
-                // "ld.lld: error: undefined symbol:
-                // std::__ndk1::__hash_memory" (cbbbb98 CI). c++_static
-                // keeps the single-APK packaging free of an extra
-                // libc++_shared.so.
+                // (std::__ndk1 symbols) and the ncnn CMake package does
+                // not declare an STL dependency. Without this the module
+                // links against the default system STL. c++_static keeps
+                // the single-APK packaging free of an extra
+                // libc++_shared.so. One symbol still does not resolve
+                // that way: NDK r28 libc++ hides
+                // std::__ndk1::__hash_memory from the ABI while the
+                // prebuilt glslang references it (ad38790 CI), so
+                // ndk_hash_memory_compat.cpp provides a weak fallback.
                 arguments += "-DANDROID_STL=c++_static"
                 arguments += "-DAUTOJS_NCNN_REQUIRED=${if (ncnnRequired) "ON" else "OFF"}"
                 if (!ncnnRoot.isNullOrBlank()) {

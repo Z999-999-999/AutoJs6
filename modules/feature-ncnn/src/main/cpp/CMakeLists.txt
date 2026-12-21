@@ -41,6 +41,9 @@ endif()
 
 add_library(autojs_ncnn SHARED
     ncnn_jni.cpp
+    # Weak std::__ndk1::__hash_memory fallback: the pinned NCNN/glslang
+    # prebuilt references it, NDK r28 libc++ no longer exports it.
+    ndk_hash_memory_compat.cpp
 )
 
 target_compile_options(autojs_ncnn PRIVATE
