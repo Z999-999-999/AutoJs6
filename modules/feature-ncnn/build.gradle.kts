@@ -285,6 +285,16 @@ android {
         externalNativeBuild {
             cmake {
                 cppFlags += "-std=c++17"
+                // NCNN/glslang static archives are built against libc++
+                // (std::__ndk1 symbols, e.g. __hash_memory in libglslang.a)
+                // and the ncnn CMake package does not declare an STL
+                // dependency. Without this the module links against the
+                // default system STL and buildCMake fails with
+                // "ld.lld: error: undefined symbol:
+                // std::__ndk1::__hash_memory" (cbbbb98 CI). c++_static
+                // keeps the single-APK packaging free of an extra
+                // libc++_shared.so.
+                arguments += "-DANDROID_STL=c++_static"
                 arguments += "-DAUTOJS_NCNN_REQUIRED=${if (ncnnRequired) "ON" else "OFF"}"
                 if (!ncnnRoot.isNullOrBlank()) {
                     arguments += "-DNCNN_ROOT=$ncnnRoot"
