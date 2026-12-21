@@ -1,3 +1,7 @@
+import java.net.URI
+import java.security.MessageDigest
+import java.util.zip.ZipInputStream
+
 plugins {
     id("org.autojs.build.versions")
     id("org.autojs.build.jvm-convention")
@@ -96,14 +100,14 @@ val fetchNcnn by tasks.registering {
         if (!zipFile.isFile) {
             val partFile = File(ncnnCacheDir, "$ncnnZipName.part")
             logger.lifecycle("Downloading NCNN $ncnnVersion from $ncnnUrl")
-            java.net.URI(ncnnUrl).toURL().openStream().use { input ->
+            URI(ncnnUrl).toURL().openStream().use { input ->
                 partFile.outputStream().use { output -> input.copyTo(output) }
             }
             check(partFile.renameTo(zipFile)) {
                 "Could not move downloaded NCNN zip into place: $zipFile"
             }
         }
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        val digest = MessageDigest.getInstance("SHA-256")
         zipFile.inputStream().use { input ->
             val buffer = ByteArray(64 * 1024)
             while (true) {
@@ -119,7 +123,7 @@ val fetchNcnn by tasks.registering {
         }
         // Unpack only the arm64-v8a subtree; guard against zip-slip.
         val prefix = "$ncnnPackage/arm64-v8a/"
-        java.util.zip.ZipInputStream(zipFile.inputStream()).use { zip ->
+        ZipInputStream(zipFile.inputStream()).use { zip ->
             var entry = zip.nextEntry
             while (entry != null) {
                 if (entry.name.startsWith(prefix) && !entry.isDirectory) {
