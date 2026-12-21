@@ -22,7 +22,8 @@
 # Expected NCNN provenance (README.md has the full table):
 #   Source : https://github.com/Tencent/ncnn/releases
 #   Package: ncnn-20261020-android-vulkan.zip   (arm64-v8a, static lib)
-#   SHA256 : <TO BE FILLED IN at first download; upstream publishes none>
+#   SHA256 : 6e0c5f9b397faf32b923de2ef6210af9bf375851869dceff06a8005331981086
+#            (recorded 2026-12-20 at first download; upstream publishes none)
 
 cmake_minimum_required(VERSION 3.18.1)
 project(autojs_ncnn LANGUAGES CXX)
@@ -79,6 +80,20 @@ if(NCNN_ROOT)
     )
 
     if(TARGET ncnn)
+        # Guard against the wrong package (cpu-only / shared / other
+        # version) being pointed at by NCNN_ROOT: the pinned release is
+        # 20261020 android-vulkan (see ../../NCNN.lock). The official
+        # ncnnConfig.cmake sets NCNN_VERSION / NCNN_VULKAN.
+        if(NOT NCNN_VERSION STREQUAL "20261020")
+            message(FATAL_ERROR
+                "NCNN version '${NCNN_VERSION}' != pinned 20261020; "
+                "use ncnn-20261020-android-vulkan (scripts/fetch-ncnn.sh)")
+        endif()
+        if(NOT NCNN_VULKAN)
+            message(FATAL_ERROR
+                "NCNN package at '${NCNN_ROOT}' is not Vulkan-enabled; "
+                "use the android-vulkan zip, not a cpu-only/shared one")
+        endif()
         set(AUTOJS_HAS_NCNN ON)
         target_link_libraries(autojs_ncnn PRIVATE ncnn)
         message(STATUS "autojs_ncnn: linking NCNN via find_package from ${NCNN_ROOT}")

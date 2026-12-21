@@ -29,7 +29,7 @@ and checksum stay auditable and the repository stays small.
 | Source | https://github.com/Tencent/ncnn/releases |
 | Package | `ncnn-20261020-android-vulkan.zip` |
 | Version | `20261020` (latest stable release as of 2026-12-20; built with android-ndk-r30, includes arm64-v8a) |
-| SHA256 of zip | `<TO BE FILLED IN at first download — upstream does not publish one; record the locally computed hash here in that commit>` |
+| SHA256 of zip | `6e0c5f9b397faf32b923de2ef6210af9bf375851869dceff06a8005331981086` (recorded 2026-12-20 at first download; upstream does not publish one — see `NCNN.lock`) |
 | License | BSD-3-Clause (keep the upstream `LICENSE.txt` with the unpacked release) |
 
 Use the **android-vulkan** package (not `android-shared`): it contains the
@@ -39,6 +39,14 @@ requires a specific version; record the choice in the table above in the
 same commit that first builds against it.
 
 ### Build-time setup (补齐步骤)
+
+Normally nothing to do: `build.gradle.kts` auto-fetches the pinned zip
+into `<gradle user home>/autojs-ncnn/20261020/` the first time the native
+build runs, verifies the SHA256 above, and unpacks only `arm64-v8a/`.
+Disable with `-Pautojs.ncnn.fetch=false` (offline/stub builds), or fetch
+manually with `scripts/fetch-ncnn.sh` (same pin, same checksum).
+
+Manual setup:
 
 1. Download `ncnn-<VERSION>-android-vulkan.zip` from the official release
    page above. Do not use third-party mirrors.
@@ -123,8 +131,9 @@ CMake resolution order (`src/main/cpp/CMakeLists.txt`):
 
 ## Still to verify on a real device
 
-- Pinned NCNN version builds with the project's AGP/NDK/CMake and links
-  via `find_package(ncnn)` for `arm64-v8a`.
+- Vulkan/model behaviour below; the pinned NCNN linking via
+  `find_package(ncnn)` for `arm64-v8a` is exercised by Android CI
+  (auto-fetch) once this wiring lands.
 - Blob names (`in0`/`out0`) and output shape of the actual YOLOv8s export.
 - Vulkan path on target GPUs; CPU binding effect; thread-count sweet spot.
 - 16 KB page-size alignment of the final `.so` in the packaged APK.

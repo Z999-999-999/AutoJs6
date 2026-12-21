@@ -1,0 +1,7 @@
+# Recorded 2026-12-20 at first download; upstream publishes no SHA256.
+version=20261020
+package=ncnn-20261020-android-vulkan.zip
+url=https://github.com/Tencent/ncnn/releases/download/20261020/ncnn-20261020-android-vulkan.zip
+sha256=6e0c5f9b397faf32b923de2ef6210af9bf375851869dceff06a8005331981086
+size_bytes=40701701
+abi=arm64-v8a
