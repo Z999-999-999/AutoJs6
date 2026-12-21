@@ -174,8 +174,14 @@ val ncnnLibCandidates: List<File> = listOfNotNull(
     ncnnRoot?.let { File(it, "arm64-v8a/lib/libncnn.a") },
     ncnnRoot?.let { File(it, "lib/libncnn.a") },
 )
+// externalNativeBuildClean* must be excluded everywhere below: AGP gives
+// those tasks destroyables, and Gradle rejects a task that defines both
+// inputs and destroyables ("has both inputs and destroyables defined"),
+// which failed the 218a1b2 CI before any native build ran. Depending on
+// the clean tasks from verifyNcnnLinked would also delete the .so.
 tasks.matching {
-    it.name.startsWith("externalNativeBuild") ||
+    (it.name.startsWith("externalNativeBuild") &&
+        !it.name.contains("Clean")) ||
         it.name.startsWith("configureCMake") ||
         it.name.startsWith("buildCMake")
 }.configureEach {
@@ -202,7 +208,10 @@ val verifyNcnnLinked by tasks.registering {
     // native tasks are not otherwise in the graph (e.g. a unit-test
     // invocation that pulls in an assemble* task of this library), so
     // verification ran before any .so existed and failed the build.
-    dependsOn(tasks.matching { it.name.startsWith("externalNativeBuild") })
+    dependsOn(tasks.matching {
+        it.name.startsWith("externalNativeBuild") &&
+            !it.name.contains("Clean")
+    })
     doLast {
         val allSos = layout.buildDirectory.asFile.get()
             .walkTopDown()
