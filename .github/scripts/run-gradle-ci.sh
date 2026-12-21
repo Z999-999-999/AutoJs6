@@ -52,10 +52,13 @@ print_failure_tail() {
     echo "===== End Gradle log tail ====="
     # Surface the decisive error lines as check annotations, so a failure
     # is diagnosable from the checks UI / annotations API without
-    # downloading the full log or the failure-log artifact.
+    # downloading the full log or the failure-log artifact. Keep the
+    # pattern narrow and the count within GitHub's 10-annotation display
+    # limit: a broad pattern (e.g. every "> Task" line) fills the slots
+    # with the log's first configure/task lines and hides the real error.
     if [ -n "${GITHUB_ACTIONS:-}" ]; then
-        grep -aE '^(e: |w: .*error)|error:|FAILED|FAILURE:|What went wrong|A problem occurred|Execution failed|Could not|Unknown configuration|Caused by:|CMake Error|ninja: error|undefined reference|AssertionError|tests? failed|^> ' "$log_file" 2>/dev/null \
-            | head -n 25 \
+        grep -aE '^(e: |FAILURE: Build failed|A problem occurred|Execution failed for task|CMake Error|ninja: error)|FAILED$|undefined reference|AssertionError|tests? failed' "$log_file" 2>/dev/null \
+            | head -n 10 \
             | while IFS= read -r line; do
                 line="${line//%/%25}"
                 line="${line//$'\r'/%0D}"
