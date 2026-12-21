@@ -191,24 +191,42 @@ tasks.matching {
 
 // Fail the build if a stub .so somehow reaches packaging while NCNN is
 // required (e.g. a stale intermediate restored outside the build cache).
-// The real Vulkan NCNN link is several MB; the stub is a few hundred KB
-// and carries the "NCNN not linked in this build" string.
+// The stub carries the "NCNN not linked in this build" string, which a
+// real link does not contain (see ncnn_jni.cpp).
 val verifyNcnnLinked by tasks.registering {
     group = "verification"
     description = "Fail if libautojs_ncnn.so is the stub while NCNN is required"
     onlyIf { ncnnRequired }
+    // Hard dependency, not just ordering: the first version used
+    // mustRunAfter(externalNativeBuild*), which is a no-op when the
+    // native tasks are not otherwise in the graph (e.g. a unit-test
+    // invocation that pulls in an assemble* task of this library), so
+    // verification ran before any .so existed and failed the build.
+    dependsOn(tasks.matching { it.name.startsWith("externalNativeBuild") })
     doLast {
-        val sos = layout.buildDirectory.asFile.get()
+        val allSos = layout.buildDirectory.asFile.get()
             .walkTopDown()
             .filter { it.isFile && it.name == "libautojs_ncnn.so" }
             .toList()
+        // Prefer the CMake outputs of this run; other copies under the
+        // build directory (merged/stripped jni libs) may be restored
+        // from the build cache and lag the native build.
+        val cxxSos = allSos.filter {
+            it.path.replace('\\', '/').contains("/intermediates/cxx/")
+        }
+        val sos = cxxSos.ifEmpty { allSos }
         check(sos.isNotEmpty()) {
-            "NCNN is required but no libautojs_ncnn.so was built"
+            "NCNN is required but no libautojs_ncnn.so was built " +
+                "(searched ${layout.buildDirectory.asFile.get()})"
         }
         sos.forEach { so ->
             val bytes = so.readBytes()
+            // The marker string is compiled only into the stub
+            // (kNotLinkedMessage is #if !AUTOJS_HAS_NCNN), so its
+            // presence is definitive; do not also guess from size,
+            // a real link's size depends on GC/LTO and variant.
             val stubMarker = "NCNN not linked in this build".toByteArray()
-            val isStub = bytes.size < 2 * 1024 * 1024 ||
+            val isStub = bytes.size >= stubMarker.size &&
                 (0..bytes.size - stubMarker.size).any { i ->
                     stubMarker.indices.all { j -> bytes[i + j] == stubMarker[j] }
                 }
@@ -222,14 +240,15 @@ val verifyNcnnLinked by tasks.registering {
         }
     }
 }
+// Packaging entry points only: assemble*UnitTest / assemble*AndroidTest
+// must not drag the native build (and the NCNN download) into unit-test
+// invocations.
 tasks.matching {
-    it.name.startsWith("assemble") || it.name.startsWith("bundle")
+    (it.name.startsWith("assemble") &&
+        !it.name.contains("UnitTest") &&
+        !it.name.contains("AndroidTest")) ||
+        it.name.startsWith("bundle")
 }.configureEach { dependsOn(verifyNcnnLinked) }
-// Ordering only: assemble already pulls the native build into the graph;
-// verification must inspect its output, not run before it exists.
-verifyNcnnLinked.configure {
-    mustRunAfter(tasks.matching { it.name.startsWith("externalNativeBuild") })
-}
 
 android {
     namespace = "org.autojs.feature.ncnn"
