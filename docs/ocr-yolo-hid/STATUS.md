@@ -143,3 +143,21 @@
 - **二次 init 修复 CI 已绿**：`9facb83` Android CI run 50771294232
   build + Packaged app source gates 成功（coverage 失败仍为 fork 缺
   上游文档仓库，忽略）。可真机复测二次 init + 抖音 4 类检出。
+- **二次 init 复测通过、抖音 dets=0**（2026-12-21 18:23-18:28，
+  `9facb83` 包）：re-init 45-50ms、脚本连跑两次无卡死；但已确认截到
+  抖音视频界面（点赞/评论/收藏/关注图标都在）时 4 类检出为 0，
+  conf 降到 0.01 仍为 0、detect 约 2.6s/帧，不是阈值问题。
+  代码核查：letterbox（灰 114、RGB/255、CHW）、输入/输出 blob
+  `in0/out0`、输出方向归一（`[4+nc,anchors]` 与转置两种）、
+  cxcywh 解码、native 拷贝按 cstep 均无表面错误。嫌疑排序：
+  ① 模型按闭源插件的拉伸整屏（640×640 直接 resize）训练/导出，
+  竖屏 letterbox 后图标缩小且位置偏移；② 通道序 BGR；
+  ③ 导出剥离 sigmoid（分数为 logits）；④ 输出布局误读。
+  诊断补丁：每次 detect 记录 raw output 统计（shape、输入平面
+  范围、逐通道 min/max/mean、top-5 原始分数与框、NaN/Inf 计数）
+  到 logcat `AutoJsYolo` 并经脚本 `getLastRawStats()` 暴露；
+  config 新增 `preprocess=letterbox|stretch`、
+  `channelOrder=rgb|bgr`（默认不变）；类分数明显越出 0..1 时
+  自动 sigmoid。复测矩阵：默认 → stretch → bgr → stretch+bgr，
+  每档 log `getLastRawStats()`，一轮定因。OCR 打包 `8ae59d3`
+  CI 结果确认后与 YOLO 一起复测。

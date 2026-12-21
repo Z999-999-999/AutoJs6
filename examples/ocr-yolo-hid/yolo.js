@@ -22,6 +22,11 @@ function main() {
     let bitmap = images.captureScreen();
     // 只取 pinglun 类；传 [] 或不传表示不过滤
     let result = yolov8s.detectBitmap(bitmap, ["pinglun"]);
+    // dets=0 时看原始输出诊断：shape/逐通道范围/top 分数。
+    // 若模型是按拉伸整屏或 BGR 导出，改 config 后重新 init 再测：
+    //   config["preprocess"] = "stretch";  // 或保持 "letterbox"
+    //   config["channelOrder"] = "bgr";    // 或保持 "rgb"
+    log(yolov8s.getLastRawStats());
     result.forEach(function (item) {
         log(item.name + " confidence=" + item.confidence +
             " left=" + item.left + " top=" + item.top +

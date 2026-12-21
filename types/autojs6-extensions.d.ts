@@ -73,6 +73,10 @@ interface YoloConfig {
   useVulkanCompute: 0 | 1 | "auto";
   labels: string[];
   num_thread?: number;
+  /** 预处理：letterbox（默认，保比例+灰边）或 stretch（直接拉伸到方形） */
+  preprocess?: "letterbox" | "stretch";
+  /** 通道序：rgb（默认）或 bgr，部分 NCNN 导出/插件用 bgr */
+  channelOrder?: "rgb" | "bgr";
   [key: string]: unknown;
 }
 
@@ -101,6 +105,8 @@ interface Yolov8Instance {
   detectBitmap(bitmap: unknown, labels?: string[]): YoloResultItem[];
   detectImage(image: unknown, labels?: string[]): YoloResultItem[];
   getErrorMsg(): string | null;
+  /** 最近一次原始输出诊断（shape/逐通道范围/top 分数），dets=0 时打日志定位 */
+  getLastRawStats(): string;
   release(): boolean;
 }
 

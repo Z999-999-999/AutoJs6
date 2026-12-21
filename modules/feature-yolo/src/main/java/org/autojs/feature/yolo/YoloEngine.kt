@@ -1,6 +1,7 @@
 package org.autojs.feature.yolo
 
 import android.graphics.Bitmap
+import android.util.Log
 import org.autojs.feature.ncnn.CpuBinding
 import org.autojs.feature.ncnn.NativeNcnnRuntime
 import org.autojs.feature.ncnn.NcnnBackend
@@ -43,6 +44,7 @@ class YoloEngine(
 ) {
     private var config: YoloConfig? = null
     private var lastError: String = ""
+    private var lastRawStats: String = ""
 
     /** True after a successful [initYoloModel] and before [release]. */
     val isInitialized: Boolean
@@ -120,10 +122,12 @@ class YoloEngine(
     }
 
     /**
-     * Detects objects in [bitmap]. The bitmap is letterboxed to the config
-     * input size (aspect preserved, padded with gray 114), normalized to
-     * RGB / 255 planar CHW, inferred, and boxes are mapped back to bitmap
-     * pixel coordinates by [YoloDecoder] with class-wise NMS.
+     * Detects objects in [bitmap]. The bitmap is fitted to the config
+     * input size per [YoloConfig.preprocessMode] (letterbox with gray
+     * 114 padding by default, or direct stretch), normalized to /255
+     * planar CHW in [YoloConfig.channelOrder] order, inferred, and
+     * boxes are mapped back to bitmap pixel coordinates by
+     * [YoloDecoder] with class-wise NMS.
      *
      * @param classFilter label names to keep; empty keeps every class.
      * @return detections sorted by confidence, or an empty list on failure
@@ -151,10 +155,16 @@ class YoloEngine(
         }
 
         return try {
-            val letterbox = letterbox(bitmap, cfg.inputSize)
+            val prepared = when (cfg.preprocessMode) {
+                YoloConfig.PreprocessMode.LETTERBOX ->
+                    letterbox(bitmap, cfg.inputSize, cfg.channelOrder)
+                YoloConfig.PreprocessMode.STRETCH ->
+                    stretch(bitmap, cfg.inputSize, cfg.channelOrder)
+            }
             runInference(
-                cfg, letterbox.input, imageWidth, imageHeight,
-                letterbox.scale, letterbox.padX, letterbox.padY, classFilter,
+                cfg, prepared.input, imageWidth, imageHeight,
+                prepared.scaleX, prepared.scaleY,
+                prepared.padX, prepared.padY, classFilter,
             )
         } catch (e: Exception) {
             lastError = "YOLO detection failed: ${e.message}"
@@ -191,14 +201,33 @@ class YoloEngine(
             return emptyList()
         }
 
-        val scale = min(
-            cfg.inputSize.toFloat() / imageWidth,
-            cfg.inputSize.toFloat() / imageHeight,
-        )
-        val padX = (cfg.inputSize - (imageWidth * scale).roundToInt()) / 2f
-        val padY = (cfg.inputSize - (imageHeight * scale).roundToInt()) / 2f
+        val scaleX: Float
+        val scaleY: Float
+        val padX: Float
+        val padY: Float
+        when (cfg.preprocessMode) {
+            YoloConfig.PreprocessMode.LETTERBOX -> {
+                val scale = min(
+                    cfg.inputSize.toFloat() / imageWidth,
+                    cfg.inputSize.toFloat() / imageHeight,
+                )
+                scaleX = scale
+                scaleY = scale
+                padX = (cfg.inputSize - (imageWidth * scale).roundToInt()) / 2f
+                padY = (cfg.inputSize - (imageHeight * scale).roundToInt()) / 2f
+            }
+            YoloConfig.PreprocessMode.STRETCH -> {
+                scaleX = cfg.inputSize.toFloat() / imageWidth
+                scaleY = cfg.inputSize.toFloat() / imageHeight
+                padX = 0f
+                padY = 0f
+            }
+        }
         return try {
-            runInference(cfg, input, imageWidth, imageHeight, scale, padX, padY, classFilter)
+            runInference(
+                cfg, input, imageWidth, imageHeight,
+                scaleX, scaleY, padX, padY, classFilter,
+            )
         } catch (e: Exception) {
             lastError = "YOLO detection failed: ${e.message}"
             emptyList()
@@ -214,6 +243,17 @@ class YoloEngine(
     /** Human-readable description of the most recent failure, or "". */
     @Synchronized
     fun getErrorMsg(): String = lastError.ifBlank { runtime.lastError() }
+
+    /**
+     * Diagnostic summary of the most recent raw model output (shape,
+     * input plane ranges, per-channel ranges, top-5 raw class scores;
+     * see [YoloRawStats]), or "" before the first detection. Also
+     * written to logcat under tag `AutoJsYolo` on every detection, so
+     * a dets=0 retest can tell preprocessing, channel order, output
+     * layout and stripped-sigmoid causes apart from one log line.
+     */
+    @Synchronized
+    fun getLastRawStats(): String = lastRawStats
 
     // ------------------------------------------------------------------
     // Internals
@@ -306,19 +346,24 @@ class YoloEngine(
         null
     }
 
-    private class Letterbox(
+    private class Prepared(
         val input: FloatArray,
-        val scale: Float,
+        val scaleX: Float,
+        val scaleY: Float,
         val padX: Float,
         val padY: Float,
     )
 
     /**
-     * Letterboxes [bitmap] into a planar CHW RGB tensor of
+     * Letterboxes [bitmap] into a planar CHW tensor of
      * `inputSize x inputSize`, values normalized to 0..1, padding filled
      * with gray 114/255 (the YOLO training convention).
      */
-    private fun letterbox(bitmap: Bitmap, inputSize: Int): Letterbox {
+    private fun letterbox(
+        bitmap: Bitmap,
+        inputSize: Int,
+        channelOrder: YoloConfig.ChannelOrder,
+    ): Prepared {
         val scale = min(
             inputSize.toFloat() / bitmap.width,
             inputSize.toFloat() / bitmap.height,
@@ -327,14 +372,54 @@ class YoloEngine(
         val newHeight = (bitmap.height * scale).roundToInt().coerceIn(1, inputSize)
         val padX = (inputSize - newWidth) / 2f
         val padY = (inputSize - newHeight) / 2f
-        val offsetX = padX.roundToInt()
-        val offsetY = padY.roundToInt()
 
         val input = FloatArray(3 * inputSize * inputSize) { PAD_VALUE }
-        val plane = inputSize * inputSize
+        fillPlanes(
+            bitmap, newWidth, newHeight,
+            padX.roundToInt(), padY.roundToInt(),
+            inputSize, channelOrder, input,
+        )
+        return Prepared(input, scale, scale, padX, padY)
+    }
 
-        // Bilinear scale via the platform, then read pixels once. The
-        // scaled bitmap is ours to recycle unless it is the caller's.
+    /**
+     * Stretches [bitmap] directly to `inputSize x inputSize` (aspect
+     * not preserved, no padding). Some closed-source automation
+     * plugins preprocess this way; a model trained on stretched
+     * full-screen screenshots needs the same treatment at inference.
+     */
+    private fun stretch(
+        bitmap: Bitmap,
+        inputSize: Int,
+        channelOrder: YoloConfig.ChannelOrder,
+    ): Prepared {
+        val input = FloatArray(3 * inputSize * inputSize)
+        fillPlanes(bitmap, inputSize, inputSize, 0, 0, inputSize, channelOrder, input)
+        return Prepared(
+            input,
+            inputSize.toFloat() / bitmap.width,
+            inputSize.toFloat() / bitmap.height,
+            0f, 0f,
+        )
+    }
+
+    /**
+     * Bilinear-scales [bitmap] to `newWidth x newHeight` via the
+     * platform and writes it into [input] (planar CHW, /255) at the
+     * given offset, in [channelOrder] plane order.
+     */
+    private fun fillPlanes(
+        bitmap: Bitmap,
+        newWidth: Int,
+        newHeight: Int,
+        offsetX: Int,
+        offsetY: Int,
+        inputSize: Int,
+        channelOrder: YoloConfig.ChannelOrder,
+        input: FloatArray,
+    ) {
+        val plane = inputSize * inputSize
+        // The scaled bitmap is ours to recycle unless it is the caller's.
         val scaled = if (newWidth == bitmap.width && newHeight == bitmap.height) {
             bitmap
         } else {
@@ -343,15 +428,18 @@ class YoloEngine(
         try {
             val pixels = IntArray(newWidth * newHeight)
             scaled.getPixels(pixels, 0, newWidth, 0, 0, newWidth, newHeight)
+            // Plane 0/2 swap for BGR; plane 1 (green) never moves.
+            val shift0 = if (channelOrder == YoloConfig.ChannelOrder.BGR) 0 else 16
+            val shift2 = if (channelOrder == YoloConfig.ChannelOrder.BGR) 16 else 0
             for (y in 0 until newHeight) {
                 val rowBase = (y + offsetY) * inputSize + offsetX
                 val pixelRow = y * newWidth
                 for (x in 0 until newWidth) {
                     val pixel = pixels[pixelRow + x]
                     val index = rowBase + x
-                    input[index] = ((pixel shr 16) and 0xFF) / 255f
+                    input[index] = ((pixel shr shift0) and 0xFF) / 255f
                     input[plane + index] = ((pixel shr 8) and 0xFF) / 255f
-                    input[2 * plane + index] = (pixel and 0xFF) / 255f
+                    input[2 * plane + index] = ((pixel shr shift2) and 0xFF) / 255f
                 }
             }
         } finally {
@@ -359,7 +447,6 @@ class YoloEngine(
                 scaled.recycle()
             }
         }
-        return Letterbox(input, scale, padX, padY)
     }
 
     private fun runInference(
@@ -367,7 +454,8 @@ class YoloEngine(
         input: FloatArray,
         imageWidth: Int,
         imageHeight: Int,
-        scale: Float,
+        scaleX: Float,
+        scaleY: Float,
         padX: Float,
         padY: Float,
         classFilter: List<String>,
@@ -387,16 +475,47 @@ class YoloEngine(
                 "not match 4 + ${cfg.labels.size} labels = ${4 + cfg.labels.size} " +
                 "channels; check that labels ${cfg.labels} match the model " +
                 "class order and count"
+            lastRawStats = "yoloRaw shape=${output.shape.contentToString()} " +
+                "size=${output.data.size} orientFailed=true labels=${cfg.labels}"
+            Log.w(TAG, lastRawStats)
             return emptyList()
         }
 
+        val channels = oriented.second
+        val anchors = oriented.third
+        // Exports that strip the sigmoid emit raw logits; only then
+        // (scores clearly outside 0..1) transform a copy, keeping the
+        // original for the diagnostic summary below.
+        val sigmoidApplied = YoloScores.looksLikeLogits(oriented.first, channels, anchors)
+        val rawForDecode = if (sigmoidApplied) {
+            oriented.first.copyOf().also {
+                YoloScores.applySigmoidIfLogits(it, channels, anchors)
+            }
+        } else {
+            oriented.first
+        }
+        lastRawStats = YoloRawStats.summarize(
+            shape = output.shape,
+            raw = oriented.first,
+            channels = channels,
+            anchors = anchors,
+            labels = cfg.labels,
+            input = input,
+            inputSize = cfg.inputSize,
+            preprocess = "${cfg.preprocessMode.name.lowercase()}/" +
+                cfg.channelOrder.name.lowercase(),
+            sigmoidApplied = sigmoidApplied,
+        )
+        Log.i(TAG, lastRawStats)
+
         lastError = ""
         return YoloDecoder.decode(
-            raw = oriented.first,
-            channels = oriented.second,
-            anchors = oriented.third,
+            raw = rawForDecode,
+            channels = channels,
+            anchors = anchors,
             config = cfg,
-            scale = scale,
+            scaleX = scaleX,
+            scaleY = scaleY,
             padX = padX,
             padY = padY,
             imageWidth = imageWidth,
@@ -452,6 +571,8 @@ class YoloEngine(
     }
 
     companion object {
+        private const val TAG = "AutoJsYolo"
+
         /** Input blob name in typical pnnx YOLO exports; verify in .param. */
         const val INPUT_BLOB = "in0"
 

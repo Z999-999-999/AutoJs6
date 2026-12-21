@@ -151,6 +151,14 @@ class YoloScriptInstance(
     fun getErrorMsg(): String? =
         wrapperError ?: engine.getErrorMsg().takeIf { it.isNotBlank() }
 
+    /**
+     * Diagnostic summary of the most recent raw model output (shape,
+     * per-channel ranges, top-5 raw class scores), "" before the
+     * first detection. Log it after a dets=0 result to tell
+     * preprocessing / channel-order / output-layout causes apart.
+     */
+    fun getLastRawStats(): String = engine.getLastRawStats()
+
     fun isInitialized(): Boolean = engine.isInitialized
 
     /** Releases the native model. Safe to call repeatedly; returns true. */
@@ -228,6 +236,11 @@ internal object YoloScriptConfig {
         },
         "labels" to labels,
         "num_thread" to 4,
+        // Preprocessing defaults; scripts may set config["preprocess"]
+        // = "stretch" and/or config["channelOrder"] = "bgr" for models
+        // exported against stretched / BGR inputs (see YoloConfig).
+        "preprocess" to "letterbox",
+        "channelOrder" to "rgb",
     )
 
     fun parse(map: Map<String, Any?>): YoloConfig {
@@ -265,6 +278,22 @@ internal object YoloScriptConfig {
             numThreads = FeatureScriptValues.intValue(
                 pick("num_thread", "numThreads", "numThread", "threads"), 4,
             ),
+            preprocessMode = when (
+                FeatureScriptValues.stringValue(
+                    pick("preprocess", "preprocessMode", "preprocess_mode"),
+                )?.trim()?.lowercase()
+            ) {
+                "stretch", "resize", "direct" -> YoloConfig.PreprocessMode.STRETCH
+                else -> YoloConfig.PreprocessMode.LETTERBOX
+            },
+            channelOrder = when (
+                FeatureScriptValues.stringValue(
+                    pick("channelOrder", "channel_order", "colorOrder", "color_order"),
+                )?.trim()?.uppercase()
+            ) {
+                "BGR" -> YoloConfig.ChannelOrder.BGR
+                else -> YoloConfig.ChannelOrder.RGB
+            },
         )
     }
 
