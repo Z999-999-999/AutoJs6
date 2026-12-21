@@ -129,7 +129,7 @@ object FeatureScanner {
         if (hidEnabled && !hidTransportKnown) {
             warnings += "HID is used but no transport literal " +
                 "(transport: \"ble\"|\"usb\"|\"network\") was found; " +
-                "defaulting to ble — confirm the transport before packaging."
+                "defaulting to usb+network — confirm the transport before packaging."
         }
 
         val suggested = ProjectFeatures(
@@ -138,7 +138,7 @@ object FeatureScanner {
             hid = HidFeature(
                 enabled = hidEnabled,
                 transports = if (transports.isEmpty()) {
-                    listOf(HidTransportKind.BLE)
+                    listOf(HidTransportKind.USB, HidTransportKind.NETWORK)
                 } else {
                     transports.toList()
                 },

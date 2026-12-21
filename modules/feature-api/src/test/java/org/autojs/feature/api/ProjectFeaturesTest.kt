@@ -64,14 +64,15 @@ class ProjectFeaturesTest {
             """{"ocr":{"enabled":true},"yolo":{"enabled":true},"hid":{"enabled":true}}"""
         )
         assertTrue(result.isClean)
-        // PP-OCRv6 small FP16, existing YOLOv8s weights, BLE transport.
+        // PP-OCRv6 small FP16, existing YOLOv8s weights, USB+WS transports
+        // (2026-12-21 decision: BLE is a reserved slot, never the default).
         assertEquals(OcrFeature(true, OcrModelTier.SMALL, true), result.features.ocr)
         assertEquals(
             YoloFeature(true, YoloFamily.YOLOV8, YoloVariant.S, true, null),
             result.features.yolo,
         )
         assertEquals(
-            HidFeature(true, listOf(HidTransportKind.BLE)),
+            HidFeature(true, listOf(HidTransportKind.USB, HidTransportKind.NETWORK)),
             result.features.hid,
         )
     }
@@ -115,17 +116,17 @@ class ProjectFeaturesTest {
     }
 
     @Test
-    fun `hid transports fall back to ble when unusable`() {
+    fun `hid transports fall back to usb and network when unusable`() {
         val empty = ProjectFeaturesParser.parseFeaturesJson(
             """{"hid":{"enabled":true,"transports":[]}}"""
         )
-        assertEquals(listOf(HidTransportKind.BLE), empty.features.hid.transports)
+        assertEquals(listOf(HidTransportKind.USB, HidTransportKind.NETWORK), empty.features.hid.transports)
         assertFalse(empty.isClean)
 
         val notArray = ProjectFeaturesParser.parseFeaturesJson(
             """{"hid":{"enabled":true,"transports":"usb"}}"""
         )
-        assertEquals(listOf(HidTransportKind.BLE), notArray.features.hid.transports)
+        assertEquals(listOf(HidTransportKind.USB, HidTransportKind.NETWORK), notArray.features.hid.transports)
         assertFalse(notArray.isClean)
     }
 
@@ -180,7 +181,8 @@ class ProjectFeaturesTest {
             hid = HidFeature(true, listOf(HidTransportKind.USB))
         )
         assertEquals(emptyList<String>(), usbOnly.additionalPermissions())
-        assertEquals(listOf("android.hardware.usb.host"), usbOnly.additionalUsesFeatures())
+        // Accessory mode: phone is not the USB host, no usb.host feature.
+        assertEquals(emptyList<String>(), usbOnly.additionalUsesFeatures())
         // Network HID: WebSocket to the remote host.
         assertEquals(
             listOf(

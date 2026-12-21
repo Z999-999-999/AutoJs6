@@ -12,7 +12,7 @@ package org.autojs.feature.api
  *     "ocr":  { "enabled": true,  "modelTier": "small", "embedModel": true },
  *     "yolo": { "enabled": true,  "family": "yolov8", "variant": "s",
  *               "embedModel": true, "modelDir": "models/yolo" },
- *     "hid":  { "enabled": false, "transports": ["ble"] }
+ *     "hid":  { "enabled": false, "transports": ["usb", "network"] }
  *   }
  * }
  * ```
@@ -65,11 +65,15 @@ enum class YoloVariant(val id: String) {
  * `org.autojs.feature.hid.HidTransportType` without depending on that module
  * (feature-api must stay dependency-free so it is always packaged).
  *
- * - [BLE]: BLE HID peripheral (e.g. ESP32-S3) + GATT command channel.
+ * Decision (2026-12-21): only [USB] direct + [NETWORK] (WebSocket) are
+ * implemented; [BLE] keeps its interface slot for a possible later
+ * implementation and is never a default. All transports share the same
+ * `hidEvent` script API; only the transport value changes.
  * - [USB]: USB-attached host (Ubuntu box over USB OTG / AOA) emulating
  *   keyboard/mouse/digitizer for the phone.
  * - [NETWORK]: WebSocket to a remote HID host; for when phone and host are
  *   not on the same LAN / not USB-attached.
+ * - [BLE]: reserved slot only (not implemented).
  */
 enum class HidTransportKind(val id: String) {
     BLE("ble"), USB("usb"), NETWORK("network");
@@ -98,7 +102,7 @@ data class YoloFeature(
 
 data class HidFeature(
     val enabled: Boolean = false,
-    val transports: List<HidTransportKind> = listOf(HidTransportKind.BLE),
+    val transports: List<HidTransportKind> = listOf(HidTransportKind.USB, HidTransportKind.NETWORK),
 )
 
 data class ProjectFeatures(
@@ -158,9 +162,9 @@ data class ProjectFeatures(
         if (hid.enabled && HidTransportKind.BLE in hid.transports) {
             add("android.hardware.bluetooth_le")
         }
-        if (hid.enabled && HidTransportKind.USB in hid.transports) {
-            add("android.hardware.usb.host")
-        }
+        // USB accessory mode: the phone is not the USB host, so no
+        // android.hardware.usb.host feature is declared (matches the
+        // usb manifest fragment).
     }
 
     /**
@@ -376,7 +380,7 @@ object ProjectFeaturesParser {
         val enabled = optBoolean(obj, "enabled", path, issues) ?: false
         val rawTransports = obj["transports"]
         val transports: List<HidTransportKind> = when {
-            rawTransports == null -> listOf(HidTransportKind.BLE)
+            rawTransports == null -> listOf(HidTransportKind.USB, HidTransportKind.NETWORK)
             rawTransports is List<*> -> {
                 val parsed = rawTransports.mapNotNull { item ->
                     val id = item as? String
@@ -392,9 +396,9 @@ object ProjectFeaturesParser {
                 if (parsed.isEmpty()) {
                     issues += FeatureConfigIssue(
                         "$path.transports",
-                        "no valid transport, using [ble]",
+                        "no valid transport, using [usb, network]",
                     )
-                    listOf(HidTransportKind.BLE)
+                    listOf(HidTransportKind.USB, HidTransportKind.NETWORK)
                 } else {
                     parsed
                 }
@@ -402,9 +406,9 @@ object ProjectFeaturesParser {
             else -> {
                 issues += FeatureConfigIssue(
                     "$path.transports",
-                    "transports is not an array, using [ble]",
+                    "transports is not an array, using [usb, network]",
                 )
-                listOf(HidTransportKind.BLE)
+                listOf(HidTransportKind.USB, HidTransportKind.NETWORK)
             }
         }
         return HidFeature(enabled = enabled, transports = transports)
