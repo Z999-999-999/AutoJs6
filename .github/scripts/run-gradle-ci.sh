@@ -57,8 +57,25 @@ print_failure_tail() {
     # limit: a broad pattern (e.g. every "> Task" line) fills the slots
     # with the log's first configure/task lines and hides the real error.
     if [ -n "${GITHUB_ACTIONS:-}" ]; then
+        # Diagnostics for generated-source compile failures whose files are
+        # not in git (e.g. app/src/main/java/org/autojs/autojs/plugin/**):
+        # name the untracked files, show the generated file head, and list
+        # the tasks that ran right before the failing compile. Four
+        # annotations here plus six error lines stay within the limit.
+        emit_diag() {
+            local text="$1"
+            text="${text:0:950}"
+            text="${text//%/%25}"
+            text="${text//$'\r'/%0D}"
+            text="${text//$'\n'/%0A}"
+            echo "::error title=Gradle CI diag::${text}"
+        }
+        emit_diag "git-status: $(git status --porcelain 2>/dev/null | head -n 25 | tr '\n' ';')"
+        emit_diag "plugin-dir: $(find app/src/main/java/org/autojs/autojs/plugin -type f 2>/dev/null | head -n 25 | tr '\n' ';')"
+        emit_diag "bridge-head: $(head -n 25 app/src/main/java/org/autojs/autojs/plugin/yolo/YoloNcnnBridge.kt 2>/dev/null | tr '\n' ';')"
+        emit_diag "tasks-before-fail: $(grep -aE '^> Task ' "$log_file" 2>/dev/null | tail -n 15 | tr '\n' ';')"
         grep -aE '^(e: |FAILURE: Build failed|A problem occurred|Execution failed for task|CMake Error|ninja: error)|FAILED$|undefined reference|AssertionError|tests? failed' "$log_file" 2>/dev/null \
-            | head -n 10 \
+            | head -n 6 \
             | while IFS= read -r line; do
                 line="${line//%/%25}"
                 line="${line//$'\r'/%0D}"
