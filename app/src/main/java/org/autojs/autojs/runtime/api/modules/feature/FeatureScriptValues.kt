@@ -1,11 +1,13 @@
 package org.autojs.autojs.runtime.api.modules.feature
 
 import android.graphics.Bitmap
+import org.autojs.autojs.util.RhinoUtils
 import org.mozilla.javascript.Context
 import org.mozilla.javascript.Function
 import org.mozilla.javascript.ScriptRuntime
 import org.mozilla.javascript.Scriptable
 import org.mozilla.javascript.Undefined
+import org.mozilla.javascript.VarScope
 import org.mozilla.javascript.Wrapper
 
 /**
@@ -190,13 +192,17 @@ internal object FeatureScriptValues {
         return toJs(cx, scope, value)
     }
 
-    private fun toJs(cx: Context, scope: Scriptable, value: Any?): Any? = when (value) {
+    // Rhino 2.0 splits VarScope from Scriptable: getTopCallScope returns a
+    // TopLevel (a VarScope, not a Scriptable) and ScriptRuntime has no
+    // newObject(cx, scope)/newArray. Build objects the way upstream does
+    // (RhinoUtils.newNativeObject / Context.newArray, cf. MapExtensions /
+    // IterableExtensions) so prototypes come from the script's own scope.
+    private fun toJs(cx: Context, scope: VarScope, value: Any?): Any? = when (value) {
         null -> null
-        is Map<*, *> -> ScriptRuntime.newObject(cx, scope).also { obj ->
+        is Map<*, *> -> RhinoUtils.newNativeObject(scope).also { obj ->
             value.forEach { (key, item) -> obj.put(key.toString(), obj, toJs(cx, scope, item)) }
         }
-        is List<*> -> ScriptRuntime.newArray(
-            cx,
+        is List<*> -> cx.newArray(
             scope,
             value.map { toJs(cx, scope, it) }.toTypedArray(),
         )
