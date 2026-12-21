@@ -90,6 +90,9 @@ import org.autojs.autojs.util.StringUtils;
 import org.autojs.autojs.util.ViewUtils;
 import org.autojs.autojs.util.WorkingDirectoryUtils;
 import org.autojs.autojs6.R;
+import org.autojs.feature.api.Feature;
+import org.autojs.feature.api.FeatureConfigIssue;
+import org.autojs.feature.api.ScanEvidence;
 import org.autojs.autojs6.databinding.ActivityBuildBinding;
 import org.autojs.autojs6.databinding.DialogBuildProgressBinding;
 import org.autojs.autojs6.databinding.FragmentSymbolsToolbarBinding;
@@ -298,6 +301,7 @@ public class BuildActivity extends BaseActivity {
     private BuildPrecheck.RuntimeDexLoad mRuntimeDexLoad;
     /** Sources whose runtime DEX precheck dialog was shown on this page (only once each). zh-CN: 本页已提示过运行时 DEX 预检的源 (每个只提示一次). */
     private final Set<String> mRuntimeDexPrecheckShown = new HashSet<>();
+    private final Set<String> mFeaturePrecheckShown = new HashSet<>();
     private boolean mResolvingBuildOptionCapabilities = false;
 
     private KeyStoreViewModel mKeyStoreViewModel;
@@ -2141,6 +2145,67 @@ public class BuildActivity extends BaseActivity {
                 });
     }
 
+    /**
+     * Before a build: scripts calling `ocr.` / `yolov8Api.` / `hidEvent.` / `bleEvent.` while the matching feature is
+     * not ticked in project.json `features` (or the feature config has problems) get a warning, once per source on this
+     * page; the selection is never changed for the user (docs/ocr-yolo-hid/PACKAGING.md section 8).
+     * zh-CN: 打包前: 脚本调用了 ocr. / yolov8Api. / hidEvent. / bleEvent. 而 project.json 的 features 未勾选对应功能
+     * (或功能配置有问题) 时给出提示, 本页每个源只提示一次; 从不代用户修改勾选 (docs/ocr-yolo-hid/PACKAGING.md 第 8 节).
+     */
+    @SuppressLint("CheckResult")
+    private void runFeaturePackagingPrecheckThen(@NonNull Runnable next) {
+        String sourcePath = mSourcePathView.getText() == null ? "" : mSourcePathView.getText().toString().trim();
+        if (sourcePath.isEmpty() && mSource != null) {
+            sourcePath = mSource;
+        }
+        if (sourcePath.isEmpty() || mFeaturePrecheckShown.contains(sourcePath)) {
+            next.run();
+            return;
+        }
+        String finalSourcePath = sourcePath;
+        List<File> excludedDirs = runtimeDexExcludedDirs();
+        Observable.fromCallable(() -> FeaturePackagingPrecheck.check(new File(finalSourcePath), excludedDirs))
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(result -> {
+                    if (!result.getNeedsAttention()) {
+                        next.run();
+                        return;
+                    }
+                    mFeaturePrecheckShown.add(finalSourcePath);
+                    StringBuilder content = new StringBuilder(
+                            getString(R.string.text_feature_packaging_precheck_content));
+                    for (Feature feature : result.getMissing()) {
+                        ScanEvidence evidence = result.firstEvidenceFor(feature);
+                        content.append("\n\n").append(getString(
+                                R.string.text_feature_packaging_precheck_missing,
+                                feature.getDisplayName(),
+                                evidence == null ? "" : evidence.getFileName() + ":" + evidence.getLine()));
+                    }
+                    for (FeatureConfigIssue issue : result.getIssues()) {
+                        content.append("\n\n").append(getString(
+                                R.string.text_feature_packaging_precheck_issue,
+                                issue.getPath(), issue.getMessage()));
+                    }
+                    content.append("\n\n").append(getString(
+                            R.string.text_feature_packaging_precheck_template,
+                            result.getConfigured().templateId(), result.getMerged().templateId()));
+                    MaterialDialog.Builder builder = new MaterialDialog.Builder(this)
+                            .title(R.string.text_feature_packaging_precheck_title)
+                            .content(content.toString())
+                            .positiveText(R.string.dialog_button_continue)
+                            .positiveColorRes(R.color.dialog_button_attraction)
+                            .negativeText(R.string.dialog_button_cancel)
+                            .negativeColorRes(R.color.dialog_button_default)
+                            .onPositive((dialog, which) -> next.run());
+                    DialogUtils.widgetThemeColor(builder);
+                    builder.show();
+                }, error -> {
+                    Log.w(LOG_TAG, "Feature packaging precheck failed", error);
+                    next.run();
+                });
+    }
+
     private void initSignatureSchemeSpinner() {
         ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, SIGNATURE_SCHEMES.stream().map(pair -> {
             if (pair.second == null || pair.second.isEmpty()) {
@@ -2519,7 +2584,7 @@ public class BuildActivity extends BaseActivity {
         }
         saveCurrentBuildProfileSilently();
         mTemplateApkSource = null;
-        runRuntimeDexPrecheckThen(this::resolveTemplateAndMaybeBuild);
+        runRuntimeDexPrecheckThen(() -> runFeaturePackagingPrecheckThen(this::resolveTemplateAndMaybeBuild));
     }
 
     /**

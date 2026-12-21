@@ -7,4 +7,9 @@
     <string name="text_build_step_stalled_hint">请确认 AutoJs6 已获得 \"%1$s\", 且系统没有限制 APK Builder 插件在后台运行 (省电策略, 自启动, 后台冻结), 或中止后重试. 连续 12 分钟无进度时打包将被取消.</string>
     <string name="text_build_step_heartbeat">已用时 %1$d s</string>
     <string name="text_build_step_heartbeat_written">已用时 %1$d s, 已写入 %2$s</string>
+    <string name="text_feature_packaging_precheck_title">功能勾选检查</string>
+    <string name="text_feature_packaging_precheck_content">项目脚本用到了 project.json 的 features 未勾选的功能. 打出的应用不会包含这些功能, 调用会抛 FEATURE_NOT_INCLUDED:</string>
+    <string name="text_feature_packaging_precheck_missing">%1$s 已被脚本使用但未勾选 (首次出现在 %2$s)</string>
+    <string name="text_feature_packaging_precheck_issue">配置问题 %1$s: %2$s</string>
+    <string name="text_feature_packaging_precheck_template">当前勾选模板: %1$s. 按脚本扫描建议: %2$s. 请在 project.json 里勾选功能, 或继续按现状打包.</string>
 </resources>
