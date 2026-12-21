@@ -1,7 +1,8 @@
 # 功能勾选与单 APK 打包
 
-> 状态：设计 + 纯逻辑实现（`ProjectFeatures.kt` / `FeatureScanner.kt`），
-> 模板构建与打包 UI 待接入；包体数字为**估算**，须以真机/CI 实测校准
+> 状态：纯逻辑（`ProjectFeatures.kt` / `FeatureScanner.kt`）+ 模板条件依赖
+> + 打包页预检/勾选控件已落地；模型注入与 8 模板矩阵实测待收尾，
+> 包体数字为**估算**，须以真机/CI 实测校准
 > （见 [STATUS.md](STATUS.md) 真机调试清单）。
 > 配置 schema：`schemas/project-features.schema.json`；
 > 脚本 API：[SCRIPT-API-SPEC.md](SCRIPT-API-SPEC.md)。
@@ -36,7 +37,7 @@
 | 字段 | 取值 | 默认 | 说明 |
 |---|---|---|---|
 | `ocr.enabled` | bool | `false` | PP-OCRv6 NCNN |
-| `ocr.modelTier` | `tiny`/`small`/`medium` | `small` | FP16，精度/体积均衡档 |
+| `ocr.modelTier` | `tiny`/`small`/`medium` | `small` | 精度/体积均衡档；运行时 FP16 默认关（真机定版） |
 | `ocr.embedModel` | bool | `true` | 模型内嵌 assets / 外置目录 |
 | `yolo.enabled` | bool | `false` | 首版兼容现有 YOLOv8s NCNN 权重 |
 | `yolo.family` | `yolov8`/`yolo11`/`yolo26` | `yolov8` | `yolo11` 为预留 profile，`yolo26` 为后续可选升级 |
@@ -145,8 +146,8 @@ transport 是勾选的子选项：只勾 `usb` 的包不含蓝牙权限与 BLE �
 
 构建落地（已实现）：模板构建把勾选传给 Gradle 属性
 `-Pfeature.hid=true -Pfeature.hid.transports=usb,network`（逗号分隔、
-未知值/未勾 HID 时传 transports 均在配置期报错；不传 = 三 transport
-全包，与裁剪前行为一致；本体 app 风味恒全包）。同一份选择驱动三处：
+未知值/未勾 HID 时传 transports 均在配置期报错；不传 = usb+network
+两档（ble 仅接口位、未实现，不进默认包）；本体 app 风味恒含两档）。同一份选择驱动三处：
 `app/src/featureTransports/AndroidManifest-{ble,usb,network}.xml` 片段
 按 variant 注入（uses-feature + transport 权限）、未勾 ble 的 inrt
 模板额外注入 `AndroidManifest-no-ble.xml` 用 `tools:node="remove"`
@@ -186,7 +187,7 @@ transport 是勾选的子选项：只勾 `usb` 的包不含蓝牙权限与 BLE �
 
 减小包体的杠杆（按收益排序）：模型外置 > OCR 降档（small→tiny）>
 YOLO 降档/量化 > NCNN 算子裁剪与关 Vulkan > 代码裁剪。
-默认配置（OCR small FP16 + YOLOv8s + Auto CPU/Vulkan）即按
+默认配置（OCR small、FP16 默认关、后端默认 cpu + YOLOv8s）即按
 「性能较强、包体可控」取的均衡点。
 
 ## 8. 打包流程（目标形态）
@@ -197,9 +198,10 @@ YOLO 降档/量化 > NCNN 算子裁剪与关 Vulkan > 代码裁剪。
    若脚本用到未勾选功能，打包前强提示（可一键补勾或确认继续）。
    已落地：打包页 `FeaturePackagingPrecheck` 在打包前做此对照，缺勾选
    （含证据文件:行号）与配置问题弹提示、显示勾选模板与建议模板，
-   用户可取消去改 `project.json`、确认继续，或点「补勾并继续」一键
-   把合并勾选手术式写回 `project.json`（只替换 `features` 值域、其余
-   字节不变，非法 JSON 不写；写失败不阻塞打包）。勾选控件待接。
+   弹窗内带 OCR/YOLO/HID 勾选控件（按合并建议预勾、可手动调整，
+   含取消勾选）；点「应用勾选并继续」把明确勾选手术式写回
+   `project.json`（只替换 `features` 值域、其余字节不变，非法 JSON
+   不写；写失败不阻塞打包），也可取消或按现状继续。
 3. 按 `templateId()` 选 CI 预构建 inrt 模板（离线模板随本体分发或按需下载）。
 4. 注入脚本；`embedModel` 时注入模型并写校验清单；改包名/应用名/图标；
    按 §4 校验最终 Manifest 权限与勾选一致（多权限即失败）。
@@ -212,5 +214,5 @@ YOLO 降档/量化 > NCNN 算子裁剪与关 Vulkan > 代码裁剪。
   独立安装可检出示例类别。
 - 全勾：OCR/YOLO/HID 示例离线可运行。
 - 都不勾：调用三接口抛 `FEATURE_NOT_INCLUDED`，包体最小，无蓝牙权限。
-- 只勾 HID+usb：无蓝牙权限；勾 HID+ble：有蓝牙权限且 ≤11 兼容声明齐全。
+- 只勾 HID（usb/network）：无蓝牙权限；ble 仅保留接口位未实现，不作验收项。
 - 8 模板 CI 构建全绿，包体增量与权限清单自动校验并回填 §7。

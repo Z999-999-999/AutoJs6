@@ -15,4 +15,10 @@
     <string name="text_feature_packaging_precheck_apply">补勾并继续</string>
     <string name="text_feature_packaging_precheck_applied">已在 project.json 补勾缺失功能</string>
     <string name="text_feature_packaging_precheck_apply_failed">无法更新 project.json, 按现状打包</string>
+    <string name="text_feature_packaging_precheck_tick_hint">功能勾选 (已按脚本扫描预勾, 可调整后应用):</string>
+    <string name="text_feature_packaging_precheck_tick_ocr">OCR (PP-OCRv6)</string>
+    <string name="text_feature_packaging_precheck_tick_yolo">YOLO 目标检测</string>
+    <string name="text_feature_packaging_precheck_tick_hid">HID 输入 (USB 直连 + WS 远程)</string>
+    <string name="text_feature_packaging_precheck_apply_ticks">应用勾选并继续</string>
+    <string name="text_feature_packaging_precheck_applied_ticks">功能勾选已写入 project.json</string>
 </resources>

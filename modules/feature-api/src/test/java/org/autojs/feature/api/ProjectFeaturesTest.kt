@@ -224,6 +224,21 @@ class ProjectFeaturesTest {
     }
 
     @Test
+    fun `withEnabled sets ticks and preserves sub-options`() {
+        val base = ProjectFeatures(
+            ocr = OcrFeature(enabled = true, modelTier = OcrModelTier.MEDIUM, embedModel = false),
+            yolo = YoloFeature(enabled = false, variant = YoloVariant.N, modelDir = "models/yolo"),
+            hid = HidFeature(enabled = true, transports = listOf(HidTransportKind.USB)),
+        )
+        val ticked = base.withEnabled(ocrEnabled = false, yoloEnabled = true, hidEnabled = true)
+        assertEquals(OcrFeature(false, OcrModelTier.MEDIUM, false), ticked.ocr)
+        assertEquals(YoloFeature(true, variant = YoloVariant.N, modelDir = "models/yolo"), ticked.yolo)
+        assertEquals(base.hid, ticked.hid)
+        assertEquals("yolo-hid", ticked.templateId())
+        assertEquals(base, base.withEnabled(true, false, true))
+    }
+
+    @Test
     fun `toJson round trips through the parser`() {
         val original = ProjectFeatures(
             ocr = OcrFeature(true, OcrModelTier.TINY, false),

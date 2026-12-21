@@ -15,4 +15,10 @@
     <string name="text_feature_packaging_precheck_apply">Tick missing and continue</string>
     <string name="text_feature_packaging_precheck_applied">Missing features ticked in project.json</string>
     <string name="text_feature_packaging_precheck_apply_failed">Could not update project.json; building as-is</string>
+    <string name="text_feature_packaging_precheck_tick_hint">Feature ticks (pre-ticked from the script scan; adjust, then apply):</string>
+    <string name="text_feature_packaging_precheck_tick_ocr">OCR (PP-OCRv6)</string>
+    <string name="text_feature_packaging_precheck_tick_yolo">YOLO object detection</string>
+    <string name="text_feature_packaging_precheck_tick_hid">HID input (USB direct + WebSocket remote)</string>
+    <string name="text_feature_packaging_precheck_apply_ticks">Apply ticks and continue</string>
+    <string name="text_feature_packaging_precheck_applied_ticks">Feature ticks saved to project.json</string>
 </resources>

@@ -92,6 +92,7 @@ import org.autojs.autojs.util.WorkingDirectoryUtils;
 import org.autojs.autojs6.R;
 import org.autojs.feature.api.Feature;
 import org.autojs.feature.api.FeatureConfigIssue;
+import org.autojs.feature.api.ProjectFeatures;
 import org.autojs.feature.api.ScanEvidence;
 import org.autojs.autojs6.databinding.ActivityBuildBinding;
 import org.autojs.autojs6.databinding.DialogBuildProgressBinding;
@@ -2190,38 +2191,70 @@ public class BuildActivity extends BaseActivity {
                     content.append("\n\n").append(getString(
                             R.string.text_feature_packaging_precheck_template,
                             result.getConfigured().templateId(), result.getMerged().templateId()));
+                    // Tick controls (PACKAGING.md section 8): OCR / YOLO /
+                    // HID checkboxes pre-ticked with the merged selection
+                    // (configured union script-scan suggestion); the user
+                    // may adjust any tick before applying. Applying writes
+                    // the explicit selection back to project.json
+                    // surgically, then builds; a failed write never blocks
+                    // the confirmed build.
+                    LinearLayout tickContainer = new LinearLayout(this);
+                    tickContainer.setOrientation(LinearLayout.VERTICAL);
+                    int tickHorizontal = (int) (8 * getResources().getDisplayMetrics().density);
+                    int tickVertical = (int) (4 * getResources().getDisplayMetrics().density);
+                    tickContainer.setPadding(tickHorizontal, tickVertical, tickHorizontal, tickVertical);
+                    TextView tickContent = new TextView(this);
+                    tickContent.setText(content.toString());
+                    tickContent.setTextSize(14f);
+                    tickContent.setTextColor(getColor(R.color.text_color_primary_alpha_70));
+                    tickContainer.addView(tickContent);
+                    TextView tickHint = new TextView(this);
+                    tickHint.setText(R.string.text_feature_packaging_precheck_tick_hint);
+                    tickHint.setTextSize(13f);
+                    tickHint.setPadding(0, tickVertical * 2, 0, tickVertical);
+                    tickHint.setTextColor(getColor(R.color.text_color_primary_alpha_70));
+                    tickContainer.addView(tickHint);
+                    ProjectFeatures mergedSelection = result.getMerged();
+                    CheckBox ocrTick = createFieldPolicyCheckBox(tickContainer,
+                            R.string.text_feature_packaging_precheck_tick_ocr,
+                            mergedSelection.isEnabled(Feature.OCR), true);
+                    CheckBox yoloTick = createFieldPolicyCheckBox(tickContainer,
+                            R.string.text_feature_packaging_precheck_tick_yolo,
+                            mergedSelection.isEnabled(Feature.YOLO), true);
+                    CheckBox hidTick = createFieldPolicyCheckBox(tickContainer,
+                            R.string.text_feature_packaging_precheck_tick_hid,
+                            mergedSelection.isEnabled(Feature.HID), true);
                     MaterialDialog.Builder builder = new MaterialDialog.Builder(this)
                             .title(R.string.text_feature_packaging_precheck_title)
-                            .content(content.toString())
+                            .customView(tickContainer, true)
                             .positiveText(R.string.dialog_button_continue)
                             .positiveColorRes(R.color.dialog_button_attraction)
                             .negativeText(R.string.dialog_button_cancel)
                             .negativeColorRes(R.color.dialog_button_default)
                             .onPositive((dialog, which) -> next.run());
-                    if (!result.getMissing().isEmpty()) {
-                        // One-click tick (PACKAGING.md section 8): write the
-                        // merged selection back to project.json, then build.
-                        // A failed write never blocks the confirmed build.
-                        builder.neutralText(R.string.text_feature_packaging_precheck_apply)
-                                .neutralColorRes(R.color.dialog_button_attraction)
-                                .onNeutral((dialog, which) -> Observable
-                                        .fromCallable(() -> FeaturePackagingPrecheck.writeMerged(
-                                                new File(finalSourcePath), result.getMerged()))
-                                        .subscribeOn(Schedulers.io())
-                                        .observeOn(AndroidSchedulers.mainThread())
-                                        .subscribe(applied -> {
-                                            ViewUtils.showToast(this, applied
-                                                    ? R.string.text_feature_packaging_precheck_applied
-                                                    : R.string.text_feature_packaging_precheck_apply_failed,
-                                                    !applied);
-                                            next.run();
-                                        }, error -> {
-                                            Log.w(LOG_TAG, "Feature one-click tick failed", error);
-                                            ViewUtils.showToast(this,
-                                                    R.string.text_feature_packaging_precheck_apply_failed, true);
-                                            next.run();
-                                        }));
-                    }
+                    builder.neutralText(R.string.text_feature_packaging_precheck_apply_ticks)
+                            .neutralColorRes(R.color.dialog_button_attraction)
+                            .onNeutral((dialog, which) -> Observable
+                                    .fromCallable(() -> FeaturePackagingPrecheck.writeSelection(
+                                            new File(finalSourcePath),
+                                            mergedSelection.withEnabled(
+                                                    ocrTick.isChecked(),
+                                                    yoloTick.isChecked(),
+                                                    hidTick.isChecked())))
+                                    .subscribeOn(Schedulers.io())
+                                    .observeOn(AndroidSchedulers.mainThread())
+                                    .subscribe(applied -> {
+                                        ViewUtils.showToast(this, applied
+                                                ? R.string.text_feature_packaging_precheck_applied_ticks
+                                                : R.string.text_feature_packaging_precheck_apply_failed,
+                                                !applied);
+                                        next.run();
+                                    }, error -> {
+                                        Log.w(LOG_TAG, "Feature tick apply failed", error);
+                                        ViewUtils.showToast(this,
+                                                R.string.text_feature_packaging_precheck_apply_failed, true);
+                                        next.run();
+                                    }));
                     DialogUtils.widgetThemeColor(builder);
                     builder.show();
                 }, error -> {

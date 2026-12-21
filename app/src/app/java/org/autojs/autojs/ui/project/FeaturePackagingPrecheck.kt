@@ -110,6 +110,15 @@ object FeaturePackagingPrecheck {
      * 新建), 经 ProjectFeaturesJsonWriter 保留其余字节. 现有文档非法或
      * 不可写时返回 false; 打包仍可按现状继续.
      */
+    /**
+     * Tick controls: writes the user's explicit [selection] (built from
+     * the dialog checkboxes via [ProjectFeatures.withEnabled]) back the
+     * same surgical way as [writeMerged].
+     */
+    @JvmStatic
+    fun writeSelection(source: File, selection: ProjectFeatures): Boolean =
+        writeMerged(source, selection)
+
     @JvmStatic
     fun writeMerged(source: File, merged: ProjectFeatures): Boolean {
         val root = if (source.isDirectory) source else source.parentFile ?: return false

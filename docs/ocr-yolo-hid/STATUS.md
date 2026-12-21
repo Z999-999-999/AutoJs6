@@ -33,7 +33,7 @@
 | 代码 | Ubuntu 主控程序（AOA 模拟键鼠 + WS/USB 直连服务端） | 🟡 | WS 与 USB(NDJSON) 共用同一执行器/协议 + 主控后台最小版（扫描/状态分类/激活/重置/测试注入/日志，无鉴权），单测见 hid-host/tests；真机落点待测 |
 | 代码 | 脚本 API 桥接（ocr/yolov8Api/hidEvent/features 注册） | 🟡 | 本体真机已用（OCR/YOLO/HID-WS）；inrt 打包内同代码路径待模板实测 |
 | 打包 | inrt 8 模板 flavor/条件依赖裁剪 | 🟡 | `-Pfeature.*` 条件依赖已落地；CI 门禁校验 none 模板无 NCNN 库、全勾模板含 `libautojs_ncnn.so`，其余 6 组合待矩阵构建 |
-| 打包 | 打包 UI 勾选 + 扫描预勾选 + 模型内嵌/外置 | 🟡 | 打包页已接预检（`FeaturePackagingPrecheck`：project.json 勾选 vs 脚本扫描，缺勾选/配置问题打包前提示、「补勾并继续」一键写回 project.json、单测入 CI）；勾选控件与模型注入待接 |
+| 打包 | 打包 UI 勾选 + 扫描预勾选 + 模型内嵌/外置 | 🟡 | 打包页已接预检（`FeaturePackagingPrecheck`：project.json 勾选 vs 脚本扫描，缺勾选/配置问题打包前提示、弹窗内 OCR/YOLO/HID 勾选控件预勾合并建议可手动调整、「应用勾选并继续」手术式写回 project.json、单测入 CI）；模型注入待接 |
 | 打包 | Manifest 权限按勾选裁剪与校验 | 🟡 | `-Pfeature.hid.transports` 驱动 manifest 片段注入/蓝牙权限 remove + 运行时 `HID_TRANSPORT_NOT_INCLUDED` 门禁与 `features.hidTransports()`；待 CI 与真机模板实测（§2.5） |
 | 测试 | 单元测试（解析/扫描/解码） | 🟡 | 解析/扫描单测已补并接入 CI；解码单测（feature-ocr）同轮接入 CI |
 | 测试 | 真机调试（§2 清单） | 🟡 | OCR/YOLO/HID-WS dry-run 已真机验证；HID-USB 真机 AOA 激活待 biao 在场（手机/服务器不在身边，防丢 ADB） |
@@ -113,7 +113,7 @@
 
 1. ~~代码先行：YOLO → OCR → HID~~ 已完成：YOLO 6 类 + OCR 真机双通，
    HID-WS dry-run 联调通，HID-USB 代码+单测完成。
-2. 打包链路收尾：勾选控件与模型注入待接（预检 + 一键补勾已落地）；
+2. 打包链路收尾：模型注入待接（预检 + 勾选控件已落地）；
    8 模板矩阵构建与包体实测回填。
 3. 真机 AOA 激活与落点验证：等 biao 在场或明确指令后按 §2.1/§2.4
    逐项实测（远程激活可能丢 ADB 且无人恢复，禁止无人值守激活）。

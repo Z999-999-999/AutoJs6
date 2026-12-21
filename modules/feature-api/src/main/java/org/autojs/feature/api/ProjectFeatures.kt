@@ -194,6 +194,19 @@ data class ProjectFeatures(
             },
         )
 
+    /**
+     * Copy with the three tick switches set explicitly (build-page tick
+     * controls), preserving every sub-option (model tier, embed flags,
+     * HID transports). Unlike [mergedWithSuggestion] this may also turn
+     * a feature OFF, because it carries the user's own tick choice.
+     */
+    fun withEnabled(ocrEnabled: Boolean, yoloEnabled: Boolean, hidEnabled: Boolean): ProjectFeatures =
+        copy(
+            ocr = ocr.copy(enabled = ocrEnabled),
+            yolo = yolo.copy(enabled = yoloEnabled),
+            hid = hid.copy(enabled = hidEnabled),
+        )
+
     /** Serializes the `features` object (not the whole project.json). */
     fun toJson(): String = buildString {
         append("{\n")
