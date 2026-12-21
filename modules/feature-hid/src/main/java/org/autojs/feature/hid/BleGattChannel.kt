@@ -43,7 +43,7 @@ import java.util.concurrent.atomic.AtomicReference
  * All blocking waits are bounded by the caller's timeout; every failure
  * is a [HidChannelException] with a stable HID_BLE_* code.
  */
-class BleGattChannelOpener(
+class AndroidBleGattChannelOpener(
     context: Context,
     private val autoReconnect: Boolean = false,
 ) : BleGattChannelOpener {

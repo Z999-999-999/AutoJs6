@@ -12,7 +12,7 @@ import org.autojs.feature.bridge.HidTransportFactory
 import org.autojs.feature.bridge.HidTransportHandle
 import org.autojs.feature.bridge.OcrProvider
 import org.autojs.feature.bridge.YoloProvider
-import org.autojs.feature.hid.BleGattChannelOpener
+import org.autojs.feature.hid.AndroidBleGattChannelOpener
 import org.autojs.feature.hid.BleHidOptions
 import org.autojs.feature.hid.BleHidTransport
 import org.autojs.feature.hid.HidConfig
@@ -127,7 +127,7 @@ private object AppHidTransportFactory : HidTransportFactory {
         }
         "ble" -> HidTransportHandleAdapter { config ->
             BleHidTransport(
-                opener = BleGattChannelOpener(
+                opener = AndroidBleGattChannelOpener(
                     ScriptRuntime.applicationContext,
                     autoReconnect = config.autoReconnect,
                 ),
