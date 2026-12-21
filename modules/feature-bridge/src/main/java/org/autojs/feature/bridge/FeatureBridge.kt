@@ -284,8 +284,8 @@ class HidBridge(private val config: FeatureBridgeConfig) {
                 "usb" -> "HID_USB_NOT_IMPLEMENTED: no USB transport was wired " +
                     "in this build; use transport:\"network\" to reach the " +
                     "Ubuntu AOA HID host"
-                "ble" -> "HID_BLE_NOT_IMPLEMENTED: BLE transport is not available in this build; " +
-                    "use transport:\"network\""
+                "ble" -> "HID_BLE_NOT_IMPLEMENTED: no BLE transport was wired " +
+                    "in this build; use transport:\"usb\" or \"network\""
                 else -> "HID_INVALID_TRANSPORT: unknown transport \"${parsed.transport}\", use ble|usb|network"
             }
             return false

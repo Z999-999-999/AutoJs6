@@ -25,6 +25,12 @@ commands arrive as NDJSON on the AOA accessory bulk stream)::
     python3 cli.py serve-usb --screen-width 1080 --screen-height 2400
     python3 cli.py serve-usb --dry-run   # NDJSON on stdin/stdout, no phone
 
+Bluetooth serving (phone script uses transport:"ble", commands arrive
+as NDJSON chunked over the NUS GATT service; needs pip install bless):
+
+    python3 cli.py serve-ble --screen-width 1080 --screen-height 2400
+    python3 cli.py serve-ble --dry-run   # chunked NDJSON on stdin/stdout
+
 Host backend panel (scan / activate / reset / test-inject, no auth):
 
     python3 cli.py serve-backend --dry-run --screen-width 1080 --screen-height 2400
@@ -46,6 +52,7 @@ import uuid
 from aoa_hid import AoaDevice, AoaError, RecordingDevice
 from backend import serve_backend
 from commands import CommandExecutor
+from ble_channel import DEFAULT_DEVICE_NAME, BleSession, serve_ble
 from usb_channel import serve_usb_channel
 from server import (decode_frame_header, encode_frame,
                     is_loopback_host, make_server_ssl_context, serve,
@@ -269,6 +276,55 @@ def cmd_serve_usb(args) -> int:
     return 0
 
 
+def cmd_serve_ble(args) -> int:
+    """Serve the BLE transport (same executor as WebSocket/USB serve).
+
+    The phone is the GATT client; this host advertises the NUS service
+    as --ble-name (default autojs-hid-ble).  Pairing, if the phone asks,
+    needs the user present to confirm the system dialog.
+    """
+    try:
+        device = _open_device(args)
+    except AoaError as exc:
+        print("error: %s" % exc, file=sys.stderr)
+        return 1
+    executor = CommandExecutor(device, default_screen_w=args.screen_width,
+                               default_screen_h=args.screen_height)
+    try:
+        if args.dry_run:
+            # Chunked NDJSON on stdin, chunked ACKs on stdout: exactly
+            # the byte stream a GATT link would carry, no hardware.
+            session = BleSession(
+                executor, lambda packet: os.write(1, packet),
+                log=lambda msg: print(msg, file=sys.stderr))
+            print("[dry-run] BLE NDJSON chunks on stdin, ACK chunks on "
+                  "stdout", file=sys.stderr)
+            try:
+                while True:
+                    packet = os.read(0, 20)
+                    if not packet:
+                        break
+                    session.feed_write(packet)
+            finally:
+                session.close()
+            handled = session.handled
+        else:
+            handled = serve_ble(
+                executor, device_name=args.ble_name,
+                log=lambda msg: print(msg, file=sys.stderr))
+        print("ble channel closed after %d commands" % handled,
+              file=sys.stderr)
+    except RuntimeError as exc:
+        print("error: %s" % exc, file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("\nstopping...", file=sys.stderr)
+    finally:
+        executor.stop_all()
+        device.close()
+    return 0
+
+
 def cmd_serve_backend(args) -> int:
     """Minimal control panel: scan / activate / reset / test-inject.
 
@@ -381,6 +437,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--usb-pid", default=None,
                    help="phone PID before accessory switch, e.g. 0xff40")
     p.set_defaults(func=cmd_serve_usb)
+
+    p = sub.add_parser(
+        "serve-ble",
+        help="serve BLE transport (NDJSON chunked over NUS GATT service)")
+    common(p, serve_only=True)
+    p.add_argument("--ble-name", default=DEFAULT_DEVICE_NAME,
+                   help="advertised BLE name the phone scans for")
+    p.add_argument("--usb-vid", default=None,
+                   help="phone VID before accessory switch, e.g. 0x2717")
+    p.add_argument("--usb-pid", default=None,
+                   help="phone PID before accessory switch, e.g. 0xff40")
+    p.set_defaults(func=cmd_serve_ble)
 
     p = sub.add_parser(
         "serve-backend",

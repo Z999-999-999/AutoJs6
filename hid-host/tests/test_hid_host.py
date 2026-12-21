@@ -18,6 +18,7 @@ import aoa_hid
 import backend
 import commands
 import server
+import ble_channel
 import usb_channel
 from aoa_hid import RecordingDevice, TouchContact
 from commands import CommandError, CommandExecutor
@@ -551,6 +552,91 @@ class TestBackendPanel(unittest.TestCase):
         self.assertEqual(len(logs), 2)
         self.assertEqual(logs[-1]["event"], "inject")
         self.assertEqual(manager.logs(limit=0)["logs"], [])
+
+
+class TestBleChannel(unittest.TestCase):
+    def _session(self):
+        device = RecordingDevice()
+        executor = CommandExecutor(device, sleep_fn=lambda s: None)
+        packets = []
+        session = ble_channel.BleSession(executor, packets.append)
+        return device, session, packets
+
+    def test_nus_uuids_match_android(self):
+        # BleHidProtocol in modules/feature-hid/.../BleHidTransport.kt
+        self.assertEqual(ble_channel.SERVICE_UUID,
+                         "6e400001-b5a3-f393-e0a9-e50e24dcca9e")
+        self.assertEqual(ble_channel.RX_UUID,
+                         "6e400002-b5a3-f393-e0a9-e50e24dcca9e")
+        self.assertEqual(ble_channel.TX_UUID,
+                         "6e400003-b5a3-f393-e0a9-e50e24dcca9e")
+        self.assertEqual(ble_channel.DEFAULT_DEVICE_NAME, "autojs-hid-ble")
+
+    def test_chunk_bytes_floor_and_reassembly(self):
+        data = bytes(range(45))
+        packets = ble_channel.chunk_bytes(data, 20)
+        self.assertEqual([len(p) for p in packets], [20, 20, 5])
+        self.assertEqual([len(p) for p in ble_channel.chunk_bytes(data, 1)],
+                         [20, 20, 5])
+        self.assertEqual(b"".join(packets), data)
+
+    def test_session_round_trip_chunked_and_stop_all_on_close(self):
+        device, session, packets = self._session()
+        payload = b"".join(usb_channel.encode_message(cmd) for cmd in (
+            {"id": 1, "cmd": "hello", "screenWidth": 1080,
+             "screenHeight": 2400},
+            {"id": 2, "cmd": "click", "x": 500, "y": 800},
+            {"id": 3, "cmd": "key", "modifier": "", "key": "home"},
+        ))
+        # GATT writes arrive in 20-byte packets, split mid-line.
+        for packet in ble_channel.chunk_bytes(payload, 20):
+            session.feed_write(packet)
+        self.assertEqual(session.handled, 3)
+        self.assertTrue(all(len(p) <= 20 for p in packets))
+        acks = [json.loads(line) for line in
+                b"".join(packets).decode().splitlines()]
+        self.assertEqual([ack["id"] for ack in acks], [1, 2, 3])
+        self.assertTrue(all(ack["ok"] for ack in acks))
+        kinds = [kind for kind, _ in device.events]
+        self.assertIn("touch", kinds)
+        self.assertIn("keyboard", kinds)
+        # Link drop must release everything, exactly once.
+        session.close()
+        session.close()
+        kinds = [kind for kind, _ in device.events]
+        self.assertEqual(kinds[-1], "release_all")
+        self.assertEqual(kinds.count("release_all"), 1)
+        # Writes after close are ignored, never queued.
+        self.assertEqual(session.feed_write(
+            usb_channel.encode_message({"id": 4, "cmd": "ping"})), 0)
+
+    def test_bad_line_gets_error_ack_and_session_continues(self):
+        device, session, packets = self._session()
+        session.feed_write(b"not json\n")
+        for packet in ble_channel.chunk_bytes(
+                usb_channel.encode_message({"id": 9, "cmd": "ping"}), 20):
+            session.feed_write(packet)
+        acks = [json.loads(line) for line in
+                b"".join(packets).decode().splitlines()]
+        self.assertFalse(acks[0]["ok"])
+        self.assertEqual(acks[1], {"id": 9, "ok": True,
+                                   "result": {"pong": True}})
+
+    def test_serve_ble_without_bless_is_readable_error(self):
+        # bless is optional; when absent the error must say how to fix
+        # it instead of raising an import traceback.  When present we
+        # cannot start a real GATT server in a unit test, so skip.
+        try:
+            import bless  # noqa: F401
+        except ImportError:
+            pass
+        else:
+            self.skipTest("bless installed; real GATT server not started")
+        executor = CommandExecutor(RecordingDevice(),
+                                   sleep_fn=lambda s: None)
+        with self.assertRaises(RuntimeError) as ctx:
+            ble_channel.serve_ble(executor)
+        self.assertIn("pip install bless", str(ctx.exception))
 
 
 if __name__ == "__main__":

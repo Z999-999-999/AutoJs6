@@ -29,7 +29,7 @@
     "ocr":  { "enabled": true,  "modelTier": "small", "embedModel": true },
     "yolo": { "enabled": true,  "family": "yolov8", "variant": "s",
               "embedModel": true, "modelDir": "models/yolo" },
-    "hid":  { "enabled": true,  "transports": ["usb", "network"] }
+    "hid":  { "enabled": true,  "transports": ["ble", "usb", "network"] }
   }
 }
 ```
@@ -45,7 +45,7 @@
 | `yolo.embedModel` | bool | `true` | 同 OCR |
 | `yolo.modelDir` | string | — | 项目内模型目录（`model.ncnn.param` + `model.ncnn.bin`） |
 | `hid.enabled` | bool | `false` | HID 输入 |
-| `hid.transports` | `usb`/`network` 数组（`ble` 仅保留接口位、未实现） | `["usb", "network"]` | 见 §6，可多选；2026-12-21 决策只实际实现 USB 直连 + WS 远程 |
+| `hid.transports` | `ble`/`usb`/`network` 数组 | `["ble", "usb", "network"]` | 见 §6，可多选；2026-12-21 三档均已实现代码、默认全含 |
 
 解析由 `ProjectFeaturesParser` 完成（纯 JVM、手写最小 JSON 解析，
 不依赖 org.json，可单测）；未知键/非法枚举不抛异常，收集为
@@ -138,16 +138,16 @@ CI 草案见 `.github/workflows/feature-templates.yml.draft`
 |---|---|---|
 | `usb` | Ubuntu 主机 USB 直连手机，OTG/AOA 模拟键鼠/Digitizer，主控程序在主机侧 | 当前主形态，落点精度优先 |
 | `network` | 手机脚本经 WebSocket 连主控（主控再驱动 USB HID） | 手机与服务器不在同一局域网、远程控制 |
-| `ble` | 仅保留接口位，未实现（2026-12-21 决策） | 后续可选无线形态 |
+| `ble` | 手机作 GATT 客户端连 BLE HID 盒 / 主控 `serve-ble`（NUS 服务，NDJSON 按 MTU 分片） | 无线近场、无 USB 线；配对真机验证待 biao 在场 |
 
 transport 是勾选的子选项：只勾 `usb` 的包不含蓝牙权限与 BLE 代码路径
 （代码裁剪粒度到 transport 为优化项，首版至少保证权限裁剪）。
 脚本 API（`hidEvent` / `bleEvent`）不随 transport 变化。
 
 构建落地（已实现）：模板构建把勾选传给 Gradle 属性
-`-Pfeature.hid=true -Pfeature.hid.transports=usb,network`（逗号分隔、
-未知值/未勾 HID 时传 transports 均在配置期报错；不传 = usb+network
-两档（ble 仅接口位、未实现，不进默认包）；本体 app 风味恒含两档）。同一份选择驱动三处：
+`-Pfeature.hid=true -Pfeature.hid.transports=ble,usb,network`（逗号分隔、
+未知值/未勾 HID 时传 transports 均在配置期报错；不传 = ble+usb+network
+三档默认全含；本体 app 风味恒含三档）。同一份选择驱动三处：
 `app/src/featureTransports/AndroidManifest-{ble,usb,network}.xml` 片段
 按 variant 注入（uses-feature + transport 权限）、未勾 ble 的 inrt
 模板额外注入 `AndroidManifest-no-ble.xml` 用 `tools:node="remove"`
@@ -214,5 +214,5 @@ YOLO 降档/量化 > NCNN 算子裁剪与关 Vulkan > 代码裁剪。
   独立安装可检出示例类别。
 - 全勾：OCR/YOLO/HID 示例离线可运行。
 - 都不勾：调用三接口抛 `FEATURE_NOT_INCLUDED`，包体最小，无蓝牙权限。
-- 只勾 HID（usb/network）：无蓝牙权限；ble 仅保留接口位未实现，不作验收项。
+- 只勾 HID（usb/network）：无蓝牙权限；含 ble 时有蓝牙权限，蓝牙配对/注入真机验收待 biao 在场。
 - 8 模板 CI 构建全绿，包体增量与权限清单自动校验并回填 §7。

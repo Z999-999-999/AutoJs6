@@ -5,7 +5,9 @@ Ubuntu 主机 USB 直连安卓手机，通过 **AOA 2.0 HID**（Android Open Acc
 （AutoJs6 二开）发 JSON 命令有两条路，协议完全相同（id/ACK、同一执行器）：
 **USB 直连**（`transport:"usb"`，命令经同一根 USB 线的 AOA accessory
 数据通道 NDJSON 传输，`cli.py serve-usb`）或 **WebSocket 外连**
-（`transport:"network"`，手机与主机可以不在同一局域网）。蓝牙不做。
+（`transport:"network"`，手机与主机可以不在同一局域网）或 **蓝牙**
+（`transport:"ble"`，主机作 GATT 服务端广播 NUS 服务 `autojs-hid-ble`，
+`cli.py serve-ble`，需 `pip install bless`；手机作 GATT 客户端）。
 
 > **安全红线**：`serve-usb --usb-vid/--usb-pid` 会把手机切进 accessory
 > 模式，可能丢 ADB；手机/服务器不在身边时禁止运行，真机验证须人在场。
@@ -17,12 +19,13 @@ Ubuntu 主机 USB 直连安卓手机，通过 **AOA 2.0 HID**（Android Open Acc
 ```
 手机脚本 ──WebSocket(JSON/ACK)──▶ server.py ──队列──┐
 手机脚本 ──USB accessory(NDJSON)─▶ usb_channel.py ──┤
+手机脚本 ──BLE GATT(NDJSON 分片)──▶ ble_channel.py ──┤
                                                     ▼
                                               commands.py（共用执行器）
                                                     │ 坐标换算/轨迹
                                                     ▼
                                               aoa_hid.py ──USB AOA HID──▶ 手机
-cli.py：本地命令行入口（serve / serve-usb / serve-backend / click / swipe / key / stop-all / raw）
+cli.py：本地命令行入口（serve / serve-usb / serve-ble / serve-backend / click / swipe / key / stop-all / raw）
 backend.py：主控后台最小版（扫描/状态/激活/重置/测试注入/日志，无鉴权）
 ```
 
@@ -32,12 +35,14 @@ backend.py：主控后台最小版（扫描/状态/激活/重置/测试注入/�
 | `commands.py` | JSON 命令解析校验、像素→0..32767 坐标换算、滑动插值、stopAll 状态机、执行器 |
 | `server.py` | 标准库实现的最小 WebSocket 服务端（握手/帧/心跳）、token 认证、命令队列、ACK、断线 stopAll |
 | `usb_channel.py` | USB 直连通道：NDJSON 分帧、与 WS 共用 `CommandExecutor`、EOF/出错自动 stopAll |
+| `ble_channel.py` | 蓝牙通道：NUS GATT 服务（可选 `bless`/BlueZ）、NDJSON 按 MTU 分片、与 WS/USB 共用 `CommandExecutor`、断线自动 stopAll；`serve-ble --dry-run` 无硬件走 stdin/stdout |
 | `backend.py` | 主控后台最小版：`serve-backend` 网页/API（扫描 USB 设备、设备状态分类 普通/配件/HID/adb 接口、激活切 accessory+注册 HID、重置 stopAll+注销、测试注入 click/swipe/key、`GET /api/logs` 环形日志；WS 由独立 `serve` 进程提供，后台状态中如实标注）；暂不做鉴权，默认只绑 127.0.0.1:8770，`--host 0.0.0.0` 仅限可信局域网；激活须勾选「手机在手边」确认（切 accessory 可能断 adb） |
 | `cli.py` | 本地 CLI：启动 WS/USB 服务或经 WS 发单条命令；`--dry-run` 无设备打印报告（serve-usb 时 NDJSON 走 stdin/stdout） |
 | `tests/test_hid_host.py` | unittest 纯逻辑测试（解析/坐标/打包/插值/帧编解码/回环 WS） |
 
-核心逻辑只用 Python 3 标准库。`pyusb` 仅真机 USB 时需要（可选导入，缺失时
-给出清晰报错）；`websockets` 不需要（服务端为标准库实现）。
+核心逻辑只用 Python 3 标准库。`pyusb` 仅真机 USB 时需要、`bless` 仅真机
+蓝牙 GATT 服务端时需要（均可选导入，缺失时给出清晰报错）；`websockets`
+不需要（服务端为标准库实现）。
 
 ## 协议
 

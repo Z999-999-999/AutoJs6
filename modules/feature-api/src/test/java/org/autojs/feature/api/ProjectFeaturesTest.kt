@@ -64,15 +64,16 @@ class ProjectFeaturesTest {
             """{"ocr":{"enabled":true},"yolo":{"enabled":true},"hid":{"enabled":true}}"""
         )
         assertTrue(result.isClean)
-        // PP-OCRv6 small FP16, existing YOLOv8s weights, USB+WS transports
-        // (2026-12-21 decision: BLE is a reserved slot, never the default).
+        // PP-OCRv6 small FP16, existing YOLOv8s weights, all three HID
+        // transports default (2026-12-21: BLE implemented, defaults
+        // include ble).
         assertEquals(OcrFeature(true, OcrModelTier.SMALL, true), result.features.ocr)
         assertEquals(
             YoloFeature(true, YoloFamily.YOLOV8, YoloVariant.S, true, null),
             result.features.yolo,
         )
         assertEquals(
-            HidFeature(true, listOf(HidTransportKind.USB, HidTransportKind.NETWORK)),
+            HidFeature(true, listOf(HidTransportKind.BLE, HidTransportKind.USB, HidTransportKind.NETWORK)),
             result.features.hid,
         )
     }
@@ -116,17 +117,17 @@ class ProjectFeaturesTest {
     }
 
     @Test
-    fun `hid transports fall back to usb and network when unusable`() {
+    fun `hid transports fall back to ble usb and network when unusable`() {
         val empty = ProjectFeaturesParser.parseFeaturesJson(
             """{"hid":{"enabled":true,"transports":[]}}"""
         )
-        assertEquals(listOf(HidTransportKind.USB, HidTransportKind.NETWORK), empty.features.hid.transports)
+        assertEquals(listOf(HidTransportKind.BLE, HidTransportKind.USB, HidTransportKind.NETWORK), empty.features.hid.transports)
         assertFalse(empty.isClean)
 
         val notArray = ProjectFeaturesParser.parseFeaturesJson(
             """{"hid":{"enabled":true,"transports":"usb"}}"""
         )
-        assertEquals(listOf(HidTransportKind.USB, HidTransportKind.NETWORK), notArray.features.hid.transports)
+        assertEquals(listOf(HidTransportKind.BLE, HidTransportKind.USB, HidTransportKind.NETWORK), notArray.features.hid.transports)
         assertFalse(notArray.isClean)
     }
 

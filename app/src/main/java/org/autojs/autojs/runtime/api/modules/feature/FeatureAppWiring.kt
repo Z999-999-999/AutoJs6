@@ -12,7 +12,9 @@ import org.autojs.feature.bridge.HidTransportFactory
 import org.autojs.feature.bridge.HidTransportHandle
 import org.autojs.feature.bridge.OcrProvider
 import org.autojs.feature.bridge.YoloProvider
-import org.autojs.feature.hid.BleHidTransportStub
+import org.autojs.feature.hid.BleGattChannelOpener
+import org.autojs.feature.hid.BleHidOptions
+import org.autojs.feature.hid.BleHidTransport
 import org.autojs.feature.hid.HidConfig
 import org.autojs.feature.hid.HidTouchPoint
 import org.autojs.feature.hid.HidTransport
@@ -95,7 +97,8 @@ object FeatureAppWiring {
  * "network" -> NetworkHidTransport (WS to the Ubuntu host),
  * "usb" -> UsbHidTransport (NDJSON on the AOA accessory stream, same
  * protocol; only opens the stream, never switches accessory mode),
- * "ble" -> stub (not implemented by decision), anything else -> null.
+ * "ble" -> BleHidTransport (GATT client to a BLE HID box / hid-host
+ * serve-ble, same NDJSON protocol chunked to the MTU), else -> null.
  */
 private object AppHidTransportFactory : HidTransportFactory {
     override fun create(transport: String): HidTransportHandle? = when (transport) {
@@ -122,7 +125,21 @@ private object AppHidTransportFactory : HidTransportFactory {
                 ),
             )
         }
-        "ble" -> HidTransportHandleAdapter { config -> BleHidTransportStub(config.autoReconnect) }
+        "ble" -> HidTransportHandleAdapter { config ->
+            BleHidTransport(
+                opener = BleGattChannelOpener(
+                    ScriptRuntime.applicationContext,
+                    autoReconnect = config.autoReconnect,
+                ),
+                options = BleHidOptions(
+                    screenWidth = config.screenWidth,
+                    screenHeight = config.screenHeight,
+                    orientation = config.orientation,
+                    deviceId = config.deviceId,
+                    autoReconnect = config.autoReconnect,
+                ),
+            )
+        }
         else -> null
     }
 }

@@ -12,7 +12,7 @@ package org.autojs.feature.api
  *     "ocr":  { "enabled": true,  "modelTier": "small", "embedModel": true },
  *     "yolo": { "enabled": true,  "family": "yolov8", "variant": "s",
  *               "embedModel": true, "modelDir": "models/yolo" },
- *     "hid":  { "enabled": false, "transports": ["usb", "network"] }
+ *     "hid":  { "enabled": false, "transports": ["ble", "usb", "network"] }
  *   }
  * }
  * ```
@@ -65,15 +65,15 @@ enum class YoloVariant(val id: String) {
  * `org.autojs.feature.hid.HidTransportType` without depending on that module
  * (feature-api must stay dependency-free so it is always packaged).
  *
- * Decision (2026-12-21): only [USB] direct + [NETWORK] (WebSocket) are
- * implemented; [BLE] keeps its interface slot for a possible later
- * implementation and is never a default. All transports share the same
- * `hidEvent` script API; only the transport value changes.
+ * Decision (2026-12-21, updated same day): [BLE], [USB] direct and
+ * [NETWORK] (WebSocket) are all implemented and all default. All
+ * transports share the same `hidEvent` script API; only the transport
+ * value changes.
+ * - [BLE]: GATT client to a BLE HID box / hid-host serve-ble.
  * - [USB]: USB-attached host (Ubuntu box over USB OTG / AOA) emulating
  *   keyboard/mouse/digitizer for the phone.
  * - [NETWORK]: WebSocket to a remote HID host; for when phone and host are
  *   not on the same LAN / not USB-attached.
- * - [BLE]: reserved slot only (not implemented).
  */
 enum class HidTransportKind(val id: String) {
     BLE("ble"), USB("usb"), NETWORK("network");
@@ -102,7 +102,7 @@ data class YoloFeature(
 
 data class HidFeature(
     val enabled: Boolean = false,
-    val transports: List<HidTransportKind> = listOf(HidTransportKind.USB, HidTransportKind.NETWORK),
+    val transports: List<HidTransportKind> = listOf(HidTransportKind.BLE, HidTransportKind.USB, HidTransportKind.NETWORK),
 )
 
 data class ProjectFeatures(
@@ -393,7 +393,7 @@ object ProjectFeaturesParser {
         val enabled = optBoolean(obj, "enabled", path, issues) ?: false
         val rawTransports = obj["transports"]
         val transports: List<HidTransportKind> = when {
-            rawTransports == null -> listOf(HidTransportKind.USB, HidTransportKind.NETWORK)
+            rawTransports == null -> listOf(HidTransportKind.BLE, HidTransportKind.USB, HidTransportKind.NETWORK)
             rawTransports is List<*> -> {
                 val parsed = rawTransports.mapNotNull { item ->
                     val id = item as? String
@@ -409,9 +409,9 @@ object ProjectFeaturesParser {
                 if (parsed.isEmpty()) {
                     issues += FeatureConfigIssue(
                         "$path.transports",
-                        "no valid transport, using [usb, network]",
+                        "no valid transport, using [ble, usb, network]",
                     )
-                    listOf(HidTransportKind.USB, HidTransportKind.NETWORK)
+                    listOf(HidTransportKind.BLE, HidTransportKind.USB, HidTransportKind.NETWORK)
                 } else {
                     parsed
                 }
@@ -419,9 +419,9 @@ object ProjectFeaturesParser {
             else -> {
                 issues += FeatureConfigIssue(
                     "$path.transports",
-                    "transports is not an array, using [usb, network]",
+                    "transports is not an array, using [ble, usb, network]",
                 )
-                listOf(HidTransportKind.USB, HidTransportKind.NETWORK)
+                listOf(HidTransportKind.BLE, HidTransportKind.USB, HidTransportKind.NETWORK)
             }
         }
         return HidFeature(enabled = enabled, transports = transports)

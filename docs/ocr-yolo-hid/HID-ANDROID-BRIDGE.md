@@ -1,7 +1,7 @@
 # HID 安卓端 + 脚本桥接（staging 说明）
 
 > 状态：network(WS) 与 usb(AOA accessory 数据通道) 两条 transport 代码
-> 已写并有单测，**均未真机验证**；蓝牙按决策不做（stub 明确报错）。
+> 已写并有单测；WS 已真机 dry-run 通，USB AOA 激活与蓝牙配对**未真机验证**（等 biao 在场）。
 > 形态：Ubuntu 主机 USB 直连手机做 AOA HID。手机脚本二选一发同一套
 > JSON 命令（id/ACK）：`hidEvent.init({transport:"network", centerUrl:"ws(s)://..."})`
 > 外连主机 WebSocket，或 `hidEvent.init({transport:"usb"})` 经同一根
@@ -21,7 +21,7 @@
 | `modules/feature-hid/.../UsbHidTransport.kt` | USB 直连 transport 纯逻辑：NDJSON 分帧（拆包/粘包/CRLF/64KiB 上限）、与 WS 完全相同的 HidJson 命令/id/ACK、hello 强要求、断线失败全部 pending ACK、close 先 stopAll；字节通道注入，JVM 单测覆盖 |
 | `modules/feature-hid/.../UsbAccessoryChannel.kt` | 安卓胶水：按 manufacturer=`hid-host`/model=`aoa-hid` 找 accessory、权限弹窗等待（超时/拒绝有错误码）、openAccessory 流；不切 accessory 模式、不做 attach 自启 |
 | `hid-host/usb_channel.py` + `cli.py serve-usb` | 主机侧 USB 直连：bulk 端点 NDJSON 收命令、与 WS 共用同一 `CommandExecutor`、EOF/出错自动 stopAll；`--dry-run` 走 stdin/stdout |
-| `modules/feature-hid/.../BleHidTransportStub.kt` | BLE 占位（按决策不做）：全部返回 false + `HID_BLE_NOT_IMPLEMENTED`（stopAll 例外，恒成功，保证脚本停止清理不失败） |
+| `modules/feature-hid/.../BleHidTransport.kt` + `BleGattChannel.kt` | BLE 实现：手机作 GATT 客户端连 HID 盒/主控 serve-ble（NUS 服务 6e400001…，NDJSON 按 MTU 分片，同一 HidJson 协议）；扫描/权限/配对错误码 HID_BLE_*；stub 保留作 fallback |
 | `modules/feature-hid/src/main/AndroidManifest.xml` | INTERNET / ACCESS_NETWORK_STATE，仅勾选 HID 时合并 |
 | `modules/feature-bridge/.../FeatureBridge.kt` | 与脚本引擎解耦的桥接：`ocr`/`yolov8Api`/`hidEvent`/`bleEvent`/`features` 对象、未勾选抛 `FEATURE_NOT_INCLUDED`、provider 接口注入 |
 | `modules/feature-bridge/build.gradle.kts` | 只依赖 feature-api（见下） |
@@ -129,7 +129,7 @@ app 层 factory 适配示意（feature-hid -> bridge 接口）：
 val hidFactory = HidTransportFactory { transport ->
     when (transport) {
         "network" -> NetworkHandle() // 内部持有 NetworkHidTransport(options)
-        "ble" -> BleHandle()         // 内部持有 BleHidTransportStub()
+        "ble" -> BleHandle()         // BleHidTransport(BleGattChannelOpener)
         "usb" -> UsbHandle()         // UsbHidTransport(UsbAccessoryChannelOpener)
         else -> null
     }
@@ -153,7 +153,7 @@ val hidFactory = HidTransportFactory { transport ->
   Digitizer 坐标换算需真机落点校准；旋转时调用 `updateScreenSize`。
 - ACK 超时与长手势（press/swipe/multiTouch 已按 duration 延长等待）的
   实际耗时、重连期间脚本调用的失败语义，需联调确认。
-- BLE 按决策不做（stub 明确报错）；USB transport 代码+单测已完成但
+- BLE 代码+单测已完成（GATT 客户端路线，手机作 HID 外设无法注入自身故不用）；配对真机验证待 biao 在场。USB transport 代码+单测已完成但
   **未真机激活验证**（accessory 授权弹窗、bulk 端点、hello/落点、
   拔线恢复、2d01 下 ADB 共存均待 biao 在场实测）；`keyPress` 的 keyCode 约定
   （HID usage id）与 modifier 字符串格式需与主机端定版。

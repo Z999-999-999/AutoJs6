@@ -93,10 +93,10 @@ class FeatureScannerTest {
     }
 
     @Test
-    fun `hid without a transport hint warns and defaults to usb and network`() {
+    fun `hid without a transport hint warns and defaults to ble usb and network`() {
         val result = FeatureScanner.scan("hidEvent.click(100, 200);")
         assertTrue(result.suggested.hid.enabled)
-        assertEquals(listOf(HidTransportKind.USB, HidTransportKind.NETWORK), result.suggested.hid.transports)
+        assertEquals(listOf(HidTransportKind.BLE, HidTransportKind.USB, HidTransportKind.NETWORK), result.suggested.hid.transports)
         assertEquals(1, result.warnings.size)
         assertTrue(result.warnings[0].contains("transport"))
     }

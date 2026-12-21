@@ -9,7 +9,8 @@ package org.autojs.feature.hid
  *   same JSON commands back over the accessory data channel (NDJSON).
  * - NETWORK: same Ubuntu host, reached over WebSocket (LAN/remote)
  *   instead of the USB cable; identical command protocol.
- * - BLE: not implemented by decision (stub with a readable error).
+ * - BLE: GATT client to a BLE HID box / hid-host serve-ble (NUS service,
+ *   same NDJSON protocol chunked to the MTU). See BleHidTransport.
  */
 enum class HidTransportType { BLE, USB, NETWORK }
 

@@ -16,7 +16,7 @@
 | 决策 | 单机版、AutoJs6 二开、单 APK 内置、可勾选 | ✅ | 已定版，不做双包 |
 | 决策 | OCR PP-OCRv6 small + NCNN、arm64 | ✅ | 真机定版：BGR、FP16 默认关（`useFp16` 可开）、后端默认 cpu、Vulkan opt-in 待真机验证 |
 | 决策 | YOLO 首版复用现有 YOLOv8s NCNN 权重（param+bin），YOLO11 预留、YOLO26 后续 | ✅ | 权重精度（FP16/FP32）未确认 |
-| 决策 | HID 形态：Ubuntu 主机 USB 直连（OTG/AOA 模拟键鼠）+ WebSocket 远程，两档实际实现 | ✅ | WS/USB/蓝牙共用同一 `hidEvent` 接口、只改 `transport` 变量；蓝牙保留接口位（stub 报错）、暂不实现 |
+| 决策 | HID 形态：BLE + Ubuntu 主机 USB 直连（OTG/AOA 模拟键鼠）+ WebSocket 远程，三档实际实现 | ✅ | WS/USB/蓝牙共用同一 `hidEvent` 接口、只改 `transport` 变量；2026-12-21 晚 biao 新增蓝牙实现，默认 transports 含 ble |
 | 仓库 | fork 同步上游 6.8.1、`feature/ocr-yolo-hid` 分支、首批文档/schema/示例/类型声明 | ✅ | 已提交 |
 | 文档 | 架构蓝图、脚本 API 规范、实施计划、Phase 0 清单、YOLO 核查/草案 | 🟡 | 随实现同步修订 |
 | 文档 | 打包说明 PACKAGING.md（8 模板/权限/模型/包体估算） | 🟡 | 包体为估算，待实测回填 |
@@ -25,11 +25,11 @@
 | 代码 | `ProjectFeatures.kt`：project.json features 解析、模板 id、权限导出、合并预勾选 | 🟡 | 纯 JVM 逻辑，单测已补并接入 CI（`:modules:feature-api:testDebugUnitTest`） |
 | 代码 | `FeatureScanner.kt`：脚本扫描预勾选（忽略注释/字符串、transport 推断） | 🟡 | 纯 JVM 逻辑，单测已补并接入 CI（`FeatureScannerTest`） |
 | 代码 | `modules/feature-yolo`：YoloConfig / YoloDecoder（解码+NMS） | ✅ | 真机抖音 6 类检出已验证（§4）；golden 图片对照未做 |
-| 代码 | `modules/feature-hid`：HidTransport 抽象与类型 | 🟡 | usb/network 两实现见下行；ble 为 stub |
+| 代码 | `modules/feature-hid`：HidTransport 抽象与类型 | 🟡 | ble/usb/network 三实现见下行 |
 | 代码 | `feature-ncnn` 共用运行时封装 | ✅ | NCNN 真链接（`libautojs_ncnn.so` 11.3MB）+ `NcnnNativeExecutor` 单线程收敛，真机已跑 |
 | 代码 | `feature-ocr` PP-OCRv6 NCNN 实现 | ✅ | det/rec/keys + 模型打包进 assets，真机识别完美（conf 多为 0.99+） |
 | 代码 | YOLO NCNN JNI 推理接入 | ✅ | 现有 YOLOv8s 权重真机检出 5/6 类（约 2.85s/帧，CPU FP32） |
-| 代码 | HID 安卓端 transport 实现（usb/AOA、network/WS） | 🟡 | usb+network 代码与单测已写、未真机验证；ble 按决策不做（stub 报错） |
+| 代码 | HID 安卓端 transport 实现（ble/GATT、usb/AOA、network/WS） | 🟡 | 三档代码与单测已写；WS 已真机 dry-run 通，usb AOA 激活与 ble 配对未真机验证（等 biao 在场） |
 | 代码 | Ubuntu 主控程序（AOA 模拟键鼠 + WS/USB 直连服务端） | 🟡 | WS 与 USB(NDJSON) 共用同一执行器/协议 + 主控后台最小版（扫描/状态分类/激活/重置/测试注入/日志，无鉴权），单测见 hid-host/tests；真机落点待测 |
 | 代码 | 脚本 API 桥接（ocr/yolov8Api/hidEvent/features 注册） | 🟡 | 本体真机已用（OCR/YOLO/HID-WS）；inrt 打包内同代码路径待模板实测 |
 | 打包 | inrt 8 模板 flavor/条件依赖裁剪 | 🟡 | `-Pfeature.*` 条件依赖已落地；CI 门禁校验 none 模板无 NCNN 库、全勾模板含 `libautojs_ncnn.so`，其余 6 组合待矩阵构建 |
@@ -86,7 +86,7 @@
 - [ ] 8 种组合模板均可构建、安装、启动；`templateId` 与勾选一致
 - [ ] 都不勾：三接口抛 `FEATURE_NOT_INCLUDED`，无蓝牙权限，包体最小
 - [ ] 只勾 YOLO：含模型（内嵌）离线检出；无 OCR 模型、无蓝牙权限
-- [ ] 只勾 HID+usb：无蓝牙权限（蓝牙按决策不实现，仅保留接口位）
+- [ ] 只勾 HID+usb：无蓝牙权限；勾 ble 时蓝牙权限出现、配对注入待真机
 - [ ] 全勾：OCR/YOLO/HID 示例离线运行
 - [ ] 模型外置模式：缺失/损坏模型时错误提示明确，不崩溃
 - [ ] 实测包体回填 PACKAGING.md §7，替换估算并设 CI 增量门禁
@@ -234,3 +234,15 @@
   鉴权、后续可能搬 SaaS 云控），安卓单测随 CI。**真机 AOA 激活未做**：手机/服务器不在
   biao 身边，切 accessory 可能丢 ADB，须 biao 在场或明确指令后
   按 §2.1 清单实测（授权弹窗、hello、落点、拔线恢复、ADB 共存）。
+
+- **打包勾选控件 + 蓝牙 HID transport 代码完成（未真机配对）**
+  （2026-12-21 23:22 biao 新增）：打包页预检对话框 OCR/YOLO/HID
+  勾选控件已推送（deee971，CI 确认中）。蓝牙选 GATT 客户端路线
+  （手机作 BLE HID 外设无法注入自身）：安卓端 `BleHidTransport`
+  （NUS 服务 6e400001…、NDJSON 按 MTU 分片、与 usb/network 同一
+  HidJson 协议/hello/ACK）+ `BleGattChannelOpener`（按名/MAC 扫描、
+  权限与配对错误码 HID_BLE_*）；主控端 `ble_channel.py` +
+  `cli.py serve-ble`（可选 bless/BlueZ，--dry-run 无硬件冒烟通），
+  主控单测 48/48 本地。默认 transports 改为 ble+usb+network
+  （ProjectFeatures/parser/scanner/文档同步）。**真机蓝牙配对/注入
+  未做**，与 AOA 激活同等 biao 在场后实测。

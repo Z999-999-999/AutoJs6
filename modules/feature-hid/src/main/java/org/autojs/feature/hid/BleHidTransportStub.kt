@@ -1,19 +1,16 @@
 package org.autojs.feature.hid
 
 /**
- * BLE transport placeholder + the `bleEvent` alias design.
+ * The `bleEvent` alias design + a BLE stub kept as a fallback.
  *
- * Current product shape is the Ubuntu host over USB AOA HID, reached from
- * the phone over WebSocket ([NetworkHidTransport]). BLE HID (ESP32-S3
- * style peripheral) is a later optional transport for the no-host case,
- * so `bleEvent` exists in the script API from day one but every call
- * fails loudly with a stable error code instead of silently doing
- * nothing or crashing with a missing symbol.
+ * BLE is implemented by [BleHidTransport] (GATT client to a HID box /
+ * hid-host serve-ble) and the app factory wires that. This stub remains
+ * for builds/tests that want bleEvent to fail loudly with a stable error
+ * code instead of opening a GATT link.
  *
  * Alias rule: `bleEvent` is not a second implementation. The bridge
  * layer binds `bleEvent` to the same [HidTransport] slot as `hidEvent`,
- * forcing transport=BLE; when a real BLE transport lands, only the
- * factory changes and scripts keep working:
+ * forcing transport=BLE; scripts are identical across transports:
  *
  *   bleEvent.startConnect(name, autoReconnect, timeout)
  *     -> hidEvent.init({transport:"ble", deviceName:name, timeout})
@@ -22,7 +19,7 @@ package org.autojs.feature.hid
  *   everything else         -> same method on the shared transport
  */
 object BleEventErrorCodes {
-    /** BLE transport not implemented in this build (feature HID is included). */
+    /** BLE stub wired instead of the real transport in this build. */
     const val NOT_IMPLEMENTED = "HID_BLE_NOT_IMPLEMENTED"
 
     /** A BLE call was made while another transport (network/usb) is connected. */
@@ -75,6 +72,6 @@ class BleHidTransportStub(
     }
 
     private fun notImplemented(method: String): String =
-        "${BleEventErrorCodes.NOT_IMPLEMENTED}: bleEvent.$method is not available yet; " +
-            "use hidEvent with transport:\"network\" (Ubuntu AOA HID host) in this build"
+        "${BleEventErrorCodes.NOT_IMPLEMENTED}: bleEvent.$method is stubbed in " +
+            "this build; use hidEvent with transport:\"ble\"|\"usb\"|\"network\""
 }
