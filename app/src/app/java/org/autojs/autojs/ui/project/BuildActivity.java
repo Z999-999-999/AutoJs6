@@ -2198,6 +2198,30 @@ public class BuildActivity extends BaseActivity {
                             .negativeText(R.string.dialog_button_cancel)
                             .negativeColorRes(R.color.dialog_button_default)
                             .onPositive((dialog, which) -> next.run());
+                    if (!result.getMissing().isEmpty()) {
+                        // One-click tick (PACKAGING.md section 8): write the
+                        // merged selection back to project.json, then build.
+                        // A failed write never blocks the confirmed build.
+                        builder.neutralText(R.string.text_feature_packaging_precheck_apply)
+                                .neutralColorRes(R.color.dialog_button_attraction)
+                                .onNeutral((dialog, which) -> Observable
+                                        .fromCallable(() -> FeaturePackagingPrecheck.writeMerged(
+                                                new File(finalSourcePath), result.getMerged()))
+                                        .subscribeOn(Schedulers.io())
+                                        .observeOn(AndroidSchedulers.mainThread())
+                                        .subscribe(applied -> {
+                                            ViewUtils.showToast(this, applied
+                                                    ? R.string.text_feature_packaging_precheck_applied
+                                                    : R.string.text_feature_packaging_precheck_apply_failed,
+                                                    !applied);
+                                            next.run();
+                                        }, error -> {
+                                            Log.w(LOG_TAG, "Feature one-click tick failed", error);
+                                            ViewUtils.showToast(this,
+                                                    R.string.text_feature_packaging_precheck_apply_failed, true);
+                                            next.run();
+                                        }));
+                    }
                     DialogUtils.widgetThemeColor(builder);
                     builder.show();
                 }, error -> {

@@ -481,6 +481,146 @@ private fun escapeJson(value: String): String = buildString {
  * booleans, null) — just enough for project.json, no external dependency.
  * Numbers are returned as [Double]; duplicate keys keep the last value.
  */
+/**
+ * Surgical write-back of the `features` selection into a whole
+ * `project.json` document (the build page's one-click "tick the missing
+ * features" action, PACKAGING.md section 8). Only the `features` value
+ * span is replaced (or the key inserted); every other byte is preserved,
+ * because a parse -> re-serialize round trip would rewrite integers such
+ * as versionCode as 1.0 and drop key order/formatting. Returns null for
+ * malformed JSON or a non-object root so the caller can hide the action
+ * instead of risking a corrupted project.json.
+ * zh-CN: 把 features 勾选手术式写回整个 project.json (打包页一键补勾,
+ * PACKAGING.md 第 8 节). 只替换 features 的值域 (或插入该键), 其余字节
+ * 原样保留; 整文件 parse 再序列化会把 versionCode 等整数写成 1.0 并丢
+ * 键序与格式. JSON 非法或根非对象时返回 null, 调用方据此隐藏该操作,
+ * 绝不写坏 project.json.
+ */
+object ProjectFeaturesJsonWriter {
+
+    fun mergeIntoProjectJson(json: String?, features: ProjectFeatures): String? {
+        val indented = features.toJson().replace("\n", "\n  ")
+        if (json.isNullOrBlank()) {
+            return "{\n  \"features\": $indented\n}\n"
+        }
+        val root = try {
+            MiniJson.parse(json)
+        } catch (e: MiniJson.ParseException) {
+            return null
+        }
+        if (root !is Map<*, *>) return null
+        val span = findFeaturesValueSpan(json) ?: return insertFeatures(json, indented)
+        return json.substring(0, span.first) + indented + json.substring(span.last + 1)
+    }
+
+    /** Inserts `"features": ...` as the last root key. */
+    private fun insertFeatures(json: String, indented: String): String? {
+        val close = json.indexOfLast { !it.isWhitespace() }
+        if (close < 0 || json[close] != '}') return null
+        val open = json.indexOfFirst { !it.isWhitespace() }
+        if (open < 0 || json[open] != '{') return null
+        val inner = json.substring(open + 1, close)
+        return if (inner.isBlank()) {
+            json.substring(0, open + 1) + "\n  \"features\": " + indented + "\n" +
+                json.substring(close)
+        } else {
+            var last = close - 1
+            while (last > open && json[last].isWhitespace()) last--
+            json.substring(0, last + 1) + ",\n  \"features\": " + indented + "\n" +
+                json.substring(close)
+        }
+    }
+
+    /**
+     * Char span [first, last] of the root `features` value, or null when
+     * the key is absent. String/escape aware; the document was already
+     * validated by [MiniJson], so scanning may assume well-formed JSON.
+     */
+    private fun findFeaturesValueSpan(json: String): IntRange? {
+        var i = skipWs(json, 0)
+        if (i >= json.length || json[i] != '{') return null
+        i++
+        while (true) {
+            i = skipWs(json, i)
+            if (i >= json.length || json[i] == '}') return null
+            val (key, afterKey) = readString(json, i) ?: return null
+            i = skipWs(json, afterKey)
+            if (i >= json.length || json[i] != ':') return null
+            val valueStart = skipWs(json, i + 1)
+            val valueEnd = skipValue(json, valueStart) ?: return null
+            if (key == "features") return valueStart until valueEnd
+            i = skipWs(json, valueEnd)
+            if (i < json.length && json[i] == ',') i++ else return null
+        }
+    }
+
+    private fun skipWs(json: String, from: Int): Int {
+        var i = from
+        while (i < json.length && json[i].isWhitespace()) i++
+        return i
+    }
+
+    /** Decoded string and the index just past its closing quote. */
+    private fun readString(json: String, from: Int): Pair<String, Int>? {
+        if (from >= json.length || json[from] != '"') return null
+        val out = StringBuilder()
+        var i = from + 1
+        while (i < json.length) {
+            when (val c = json[i]) {
+                '"' -> return out.toString() to i + 1
+                '\\' -> {
+                    if (i + 1 >= json.length) return null
+                    when (val e = json[i + 1]) {
+                        'u' -> {
+                            if (i + 5 >= json.length) return null
+                            val hex = json.substring(i + 2, i + 6)
+                            out.append(hex.toIntOrNull(16)?.toChar() ?: return null)
+                            i += 6
+                        }
+                        else -> {
+                            out.append(
+                                when (e) {
+                                    'n' -> '\n'; 't' -> '\t'; 'r' -> '\r'
+                                    'b' -> '\b'; 'f' -> '\u000C'; else -> e
+                                }
+                            )
+                            i += 2
+                        }
+                    }
+                }
+                else -> { out.append(c); i++ }
+            }
+        }
+        return null
+    }
+
+    /** Index just past the JSON value starting at [from]. */
+    private fun skipValue(json: String, from: Int): Int? {
+        if (from >= json.length) return null
+        return when (json[from]) {
+            '"' -> readString(json, from)?.second
+            '{', '[' -> {
+                var depth = 0
+                var i = from
+                while (i < json.length) {
+                    when (json[i]) {
+                        '"' -> i = readString(json, i)?.second ?: return null
+                        '{', '[' -> { depth++; i++ }
+                        '}', ']' -> { depth--; i++; if (depth == 0) return i }
+                        else -> i++
+                    }
+                }
+                null
+            }
+            else -> {
+                var i = from
+                while (i < json.length && json[i] !in ",}] \t\n\r") i++
+                if (i == from) null else i
+            }
+        }
+    }
+}
+
 internal object MiniJson {
 
     class ParseException(message: String) : Exception(message)

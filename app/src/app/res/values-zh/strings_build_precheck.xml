@@ -12,4 +12,7 @@
     <string name="text_feature_packaging_precheck_missing">%1$s 已被脚本使用但未勾选 (首次出现在 %2$s)</string>
     <string name="text_feature_packaging_precheck_issue">配置问题 %1$s: %2$s</string>
     <string name="text_feature_packaging_precheck_template">当前勾选模板: %1$s. 按脚本扫描建议: %2$s. 请在 project.json 里勾选功能, 或继续按现状打包.</string>
+    <string name="text_feature_packaging_precheck_apply">补勾并继续</string>
+    <string name="text_feature_packaging_precheck_applied">已在 project.json 补勾缺失功能</string>
+    <string name="text_feature_packaging_precheck_apply_failed">无法更新 project.json, 按现状打包</string>
 </resources>

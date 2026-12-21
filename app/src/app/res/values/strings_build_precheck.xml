@@ -12,4 +12,7 @@
     <string name="text_feature_packaging_precheck_missing">%1$s is used but not ticked (first seen at %2$s)</string>
     <string name="text_feature_packaging_precheck_issue">Config problem at %1$s: %2$s</string>
     <string name="text_feature_packaging_precheck_template">Ticked template: %1$s. With the script scan suggestion: %2$s. Tick the features in project.json, or continue to build as-is.</string>
+    <string name="text_feature_packaging_precheck_apply">Tick missing and continue</string>
+    <string name="text_feature_packaging_precheck_applied">Missing features ticked in project.json</string>
+    <string name="text_feature_packaging_precheck_apply_failed">Could not update project.json; building as-is</string>
 </resources>

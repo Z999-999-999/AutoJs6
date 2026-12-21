@@ -236,4 +236,37 @@ class ProjectFeaturesTest {
         assertTrue(none.isClean)
         assertEquals(ProjectFeatures.NONE, none.features)
     }
+
+    @Test
+    fun `writer replaces only the features span`() {
+        val json = "{\n  \"name\": \"demo } { \\\"x\\\"\",\n" +
+            "  \"versionCode\": 12,\n" +
+            "  \"features\": {\"ocr\": {\"enabled\": false}},\n" +
+            "  \"nested\": {\"features\": {\"keep\": true}}\n}\n"
+        val merged = ProjectFeatures(ocr = OcrFeature(enabled = true))
+        val out = ProjectFeaturesJsonWriter.mergeIntoProjectJson(json, merged)!!
+        // Untouched bytes stay untouched: integer, tricky string, nested key.
+        assertTrue(out.contains("\"versionCode\": 12"))
+        assertTrue(out.contains("\"nested\": {\"features\": {\"keep\": true}}"))
+        assertEquals(merged, ProjectFeaturesParser.parseProjectJson(out).features)
+    }
+
+    @Test
+    fun `writer inserts features into legacy and empty documents`() {
+        val merged = ProjectFeatures(yolo = YoloFeature(enabled = true))
+        val legacy = ProjectFeaturesJsonWriter.mergeIntoProjectJson(
+            "{\"name\": \"demo\", \"versionCode\": 3}", merged)!!
+        assertTrue(legacy.contains("\"versionCode\": 3"))
+        assertEquals(merged, ProjectFeaturesParser.parseProjectJson(legacy).features)
+        val empty = ProjectFeaturesJsonWriter.mergeIntoProjectJson("{}", merged)!!
+        assertEquals(merged, ProjectFeaturesParser.parseProjectJson(empty).features)
+        val created = ProjectFeaturesJsonWriter.mergeIntoProjectJson(null, merged)!!
+        assertEquals(merged, ProjectFeaturesParser.parseProjectJson(created).features)
+    }
+
+    @Test
+    fun `writer refuses malformed or non object documents`() {
+        assertEquals(null, ProjectFeaturesJsonWriter.mergeIntoProjectJson("{oops", ProjectFeatures.ALL))
+        assertEquals(null, ProjectFeaturesJsonWriter.mergeIntoProjectJson("[1,2]", ProjectFeatures.ALL))
+    }
 }

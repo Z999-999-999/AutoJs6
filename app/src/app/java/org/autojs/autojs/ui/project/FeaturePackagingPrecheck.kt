@@ -4,6 +4,7 @@ import org.autojs.feature.api.Feature
 import org.autojs.feature.api.FeatureConfigIssue
 import org.autojs.feature.api.FeatureScanner
 import org.autojs.feature.api.ProjectFeatures
+import org.autojs.feature.api.ProjectFeaturesJsonWriter
 import org.autojs.feature.api.ProjectFeaturesParser
 import org.autojs.feature.api.ScanEvidence
 import java.io.File
@@ -15,8 +16,9 @@ import java.io.File
  * (`ocr.` / `yolov8Api.` / `hidEvent.` / `bleEvent.`, via [FeatureScanner]).
  * A script that calls a feature the selection does not tick would ship in a
  * template without that feature and fail at runtime with
- * FEATURE_NOT_INCLUDED, so the build page warns first — it never ticks a
- * feature for the user and never blocks a build the user confirms.
+ * FEATURE_NOT_INCLUDED, so the build page warns first — it ticks a feature
+ * only on the user's explicit one-click action ([writeMerged]) and never
+ * blocks a build the user confirms.
  * Config problems collected by [ProjectFeaturesParser] (unknown keys,
  * invalid enum values falling back to defaults) are surfaced the same way.
  * zh-CN: 打包页在打包前运行的功能勾选检查 (docs/ocr-yolo-hid/PACKAGING.md
@@ -97,6 +99,29 @@ object FeaturePackagingPrecheck {
             sources[relative] = text
         }
         return evaluate(projectJson, sources)
+    }
+
+    /**
+     * One-click tick: writes [merged] back into the `project.json` next to
+     * [source] (creating it when absent), preserving every other byte via
+     * [ProjectFeaturesJsonWriter]. False when the existing document is
+     * malformed or unwritable; the build may still continue as-is.
+     * zh-CN: 一键补勾: 把 merged 写回 source 旁的 project.json (不存在则
+     * 新建), 经 ProjectFeaturesJsonWriter 保留其余字节. 现有文档非法或
+     * 不可写时返回 false; 打包仍可按现状继续.
+     */
+    @JvmStatic
+    fun writeMerged(source: File, merged: ProjectFeatures): Boolean {
+        val root = if (source.isDirectory) source else source.parentFile ?: return false
+        val file = File(root, PROJECT_JSON)
+        val existing = if (file.isFile) {
+            runCatching { file.readText() }.getOrNull() ?: return false
+        } else {
+            null
+        }
+        val updated = ProjectFeaturesJsonWriter.mergeIntoProjectJson(existing, merged)
+            ?: return false
+        return runCatching { file.writeText(updated) }.isSuccess
     }
 
     /** Pure for the JVM tests. zh-CN: 纯函数, 供 JVM 测试. */

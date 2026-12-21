@@ -33,7 +33,7 @@
 | 代码 | Ubuntu 主控程序（AOA 模拟键鼠 + WS 服务端） | ⬜ | 与安卓端协议一并定版 |
 | 代码 | 脚本 API 桥接（ocr/yolov8Api/hidEvent/bleEvent/features 注册） | ⬜ | 本体与 inrt 共用注册代码 |
 | 打包 | inrt 8 模板 flavor/条件依赖裁剪 | 🟡 | `-Pfeature.*` 条件依赖已落地；CI 门禁校验 none 模板无 NCNN 库、全勾模板含 `libautojs_ncnn.so`，其余 6 组合待矩阵构建 |
-| 打包 | 打包 UI 勾选 + 扫描预勾选 + 模型内嵌/外置 | 🟡 | 打包页已接预检（`FeaturePackagingPrecheck`：project.json 勾选 vs 脚本扫描，缺勾选/配置问题打包前提示、单测入 CI）；勾选控件与模型注入待接 |
+| 打包 | 打包 UI 勾选 + 扫描预勾选 + 模型内嵌/外置 | 🟡 | 打包页已接预检（`FeaturePackagingPrecheck`：project.json 勾选 vs 脚本扫描，缺勾选/配置问题打包前提示、「补勾并继续」一键写回 project.json、单测入 CI）；勾选控件与模型注入待接 |
 | 打包 | Manifest 权限按勾选裁剪与校验 | 🟡 | `-Pfeature.hid.transports` 驱动 manifest 片段注入/蓝牙权限 remove + 运行时 `HID_TRANSPORT_NOT_INCLUDED` 门禁与 `features.hidTransports()`；待 CI 与真机模板实测（§2.5） |
 | 测试 | 单元测试（解析/扫描/解码） | 🟡 | 解析/扫描单测已补并接入 CI；解码单测（feature-ocr）同轮接入 CI |
 | 测试 | 真机调试（§2 清单） | ⬜ | 待手机 + Ubuntu 主机 |
@@ -197,3 +197,15 @@
   先 log 两个 `typeof` 再取值。复测时须同时核对 APK
   版本/提交与两个 typeof；OCR 乱码修复 `1bad548` 与本修复
   一起 CI 绿后真机复测（抖音 4 类矩阵 + OCR）。
+
+- **YOLO+OCR 真机双通**（2026-12-21 21:13–21:25，`cc09793` 包，
+  HONOR RMO-AN00）：OCR 乱码已修复，抖音界面识别完美（多为
+  conf 0.99+，recognize 约 1.7s）。YOLO dets=0 定因为标签类数
+  不符：rawStats shape=[8400,10,1] 即 4 坐标 + **6 类**，模型
+  实际为 6 类 `aixin/pinglun/2/3/4/share`（点赞/评论/收藏/
+  转发/关注/分享），此前 4 类标签导致方向判定失败。改 6 类
+  标签后抖音视频页 dets=5（评论 0.957、点赞 0.954、收藏
+  0.952、转发 0.924、关注 0.918，坐标与右侧图标列吻合；
+  share 本帧未检出），letterbox+RGB（默认）最佳，detect 约
+  2.85s/帧（CPU，FP32 权重）。脚本传 labels 必须与模型类数
+  一致；后续推进勾选打包收尾与文档，HID 真机落点待测。
