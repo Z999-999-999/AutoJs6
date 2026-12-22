@@ -153,7 +153,8 @@ class _Session:
     channel state.  Sessions never share mutable state, so several
     phones can be activated and injected concurrently."""
 
-    def __init__(self, key, ident, device, executor, offset_x, offset_y):
+    def __init__(self, key, ident, device, executor, offset_x, offset_y,
+                 hid_registered=True, app_listening=True):
         self.key = key
         self.ident = ident          # accessory-mode {vid,pid,serial,bus,address}
         self.device = device
@@ -167,6 +168,20 @@ class _Session:
         self.offset_x = offset_x
         self.offset_y = offset_y
         self.info = None
+        # USB has two distinct sub-states: HID injection (host
+        # registers virtual touch/keyboard, phone shows no popup)
+        # vs the App bulk channel (phone App opens the accessory
+        # bulk endpoint; first time Android pops a permission
+        # dialog).  bulk_connected only turns true once the App
+        # actually says hello over bulk.
+        # Two independent switches: HID registration (host-side,
+        # no popup) and App-channel listening (host waits; the
+        # phone App connects and taps Allow first time).
+        self.hid_registered = hid_registered
+        self.app_listening = app_listening
+        self.bulk_connected = False
+        self.bulk_connected_at = None
+        self.last_hello_at = None
         self.usb_channel_state = DeviceManager._blank_channel()
         self.usb_channel_state.update(
             reported=True, connected=True,
@@ -436,6 +451,28 @@ class DeviceManager:
                     "heartbeat timeout (no report for %.0fs)"
                     % (now - ch["last_seen_at"]))
             out[name] = self._channel_view(name, ch)
+        sessions = list(self._sessions.values())
+        out["usb"].update(
+            hidRegistered=any(s.hid_registered for s in sessions),
+            hidRegisteredCount=sum(
+                1 for s in sessions if s.hid_registered),
+            appListeningCount=sum(
+                1 for s in sessions if s.app_listening),
+            bulkConnected=any(s.bulk_connected for s in sessions),
+            bulkConnectedCount=sum(
+                1 for s in sessions if s.bulk_connected),
+            bulkWaiting=any(s.app_listening and not s.bulk_connected
+                            for s in sessions),
+            bulkWaitingCount=sum(
+                1 for s in sessions
+                if s.app_listening and not s.bulk_connected),
+            lastHelloAt=(
+                time.strftime(
+                    "%Y-%m-%dT%H:%M:%S%z",
+                    time.localtime(max(
+                        s.last_hello_at for s in sessions
+                        if s.last_hello_at)))
+                if any(s.last_hello_at for s in sessions) else None))
         return out
 
     def report_channel(self, name, event, peer=None, reason=None,
@@ -548,7 +585,12 @@ class DeviceManager:
             session = (self._session_for_row_locked(item)
                        if item["kind"] != "other" else None)
             item["sessionActive"] = session is not None
-            item["hidRegistered"] = session is not None
+            item["hidRegistered"] = bool(
+                session is not None and session.hid_registered)
+            item["appChannelListening"] = bool(
+                session is not None and session.app_listening)
+            item["appChannelConnected"] = bool(
+                session is not None and session.bulk_connected)
             if item["kind"] == "other":
                 action = {"type": "none", "label": "不可激活",
                           "enabled": False,
@@ -701,6 +743,39 @@ class DeviceManager:
                         "heartbeatAgeSeconds": None,
                         "lastDisconnect": None, "disconnectCount": 0,
                         "calibration": None, "device": None}
+            # USB sub-states: HID injection (no popup) vs App bulk
+            # channel (first open pops a permission dialog).
+            usb = per["usb"]
+            usb["hidRegistered"] = bool(
+                (session is not None and session.hid_registered)
+                or (session is None and row.get("hidRegistered")))
+            usb["appListening"] = bool(
+                session is not None and session.app_listening)
+            if session is not None:
+                usb["bulkConnected"] = bool(session.bulk_connected)
+                usb["bulkWaiting"] = bool(session.app_listening
+                                          and not session.bulk_connected)
+                usb["bulkConnectedSince"] = (
+                    time.strftime(
+                        "%Y-%m-%dT%H:%M:%S%z",
+                        time.localtime(session.bulk_connected_at))
+                    if session.bulk_connected_at else None)
+                usb["bulkDurationSeconds"] = (
+                    round(time.time() - session.bulk_connected_at, 1)
+                    if session.bulk_connected_at else None)
+                usb["lastHelloAt"] = (
+                    time.strftime(
+                        "%Y-%m-%dT%H:%M:%S%z",
+                        time.localtime(session.last_hello_at))
+                    if session.last_hello_at else None)
+            else:
+                # External serve-usb report: bulk is what it reports.
+                usb["bulkConnected"] = bool(usb.get("connected"))
+                usb["bulkWaiting"] = False
+                usb["appListening"] = bool(usb.get("connected"))
+                usb["bulkConnectedSince"] = usb.get("connectedSince")
+                usb["bulkDurationSeconds"] = usb.get("durationSeconds")
+                usb["lastHelloAt"] = usb.get("lastSeen")
             row["channels"] = per
 
     def _split_devices_locked(self):
@@ -798,6 +873,18 @@ class DeviceManager:
             "disconnectTotal": sum(c["disconnectCount"]
                                    for c in channels.values()),
             "usbExternal": self._usb_external,
+            "hidRegisteredCount": sum(
+                1 for s in self._sessions.values()
+                if s.hid_registered),
+            "appListeningCount": sum(
+                1 for s in self._sessions.values()
+                if s.app_listening),
+            "bulkConnectedCount": sum(
+                1 for s in self._sessions.values()
+                if s.bulk_connected),
+            "bulkWaitingCount": sum(
+                1 for s in self._sessions.values()
+                if s.app_listening and not s.bulk_connected),
         }
 
     def health(self) -> dict:
@@ -958,6 +1045,9 @@ class DeviceManager:
                           {"peer": "aoa-bulk (built-in)",
                            "device": dict(session.ident)})
             error = self._serve_bulk(session, channel, stop)
+            with self._lock:
+                session.bulk_connected = False
+                session.bulk_connected_at = None
             try:
                 channel.close()
             except Exception:
@@ -1012,8 +1102,21 @@ class DeviceManager:
             for line in lines:
                 if stop.is_set():
                     return None
-                with session.exec_lock:
-                    ack = handle_line(session.executor, line)
+                ack = None
+                if not session.hid_registered:
+                    try:
+                        raw = json.loads(line)
+                    except ValueError:
+                        raw = {}
+                    if isinstance(raw, dict) and raw.get("type") \
+                            not in ("hello", "screen", "ping",
+                                    "stopAll", "setOffset"):
+                        ack = {"id": raw.get("id"), "ok": False,
+                               "error": "HID_NOT_REGISTERED: register "
+                                        "HID in the panel first"}
+                if ack is None:
+                    with session.exec_lock:
+                        ack = handle_line(session.executor, line)
                 try:
                     channel.write(encode_message(ack))
                 except Exception as exc:
@@ -1037,6 +1140,10 @@ class DeviceManager:
             if calib:
                 ch["calibration"] = dict(calib)
             if raw.get("type") in ("hello", "screen"):
+                if not session.bulk_connected:
+                    session.bulk_connected_at = time.time()
+                session.bulk_connected = True
+                session.last_hello_at = time.time()
                 self._log("usb-" + str(raw.get("type")),
                           {"device": dict(session.ident),
                            "calibration": calib})
@@ -1091,9 +1198,14 @@ class DeviceManager:
 
     # -- activate ---------------------------------------------------------------
     def activate(self, vid=None, pid=None, confirm: bool = False,
-                 device=None, _auto: bool = False) -> dict:
-        """Activate ONE phone (switch if needed + register HID + its
-        own built-in USB channel).  Other sessions are untouched."""
+                 device=None, _auto: bool = False, hid: bool = True,
+                 app_channel: bool = True) -> dict:
+        """Activate ONE phone.  Two independent switches: hid =
+        register virtual touch/keyboard (host-side, no popup;
+        switches to accessory first if needed), app_channel =
+        listen for the phone App bulk channel (the App connects
+        and taps Allow on the phone; host cannot tap it).
+        Legacy activate = both on."""
         if not confirm:
             with self._lock:
                 self._log("activate-refused", "confirm missing")
@@ -1120,8 +1232,11 @@ class DeviceManager:
                         "有多台手机，请在列表勾选要激活的那台")
             existing = self._session_for_row_locked(matched)
             if existing is not None:
+                self._enable_switches_locked(existing, hid, app_channel)
                 return {"state": "active", "device": existing.info,
                         "alreadyActive": True,
+                        "hidRegistered": existing.hid_registered,
+                        "appListening": existing.app_listening,
                         "sessionCount": len(self._sessions),
                         "connection": self._connection_locked(existing)}
             if _auto and matched is not None \
@@ -1140,7 +1255,7 @@ class DeviceManager:
                     info = dict(ident, accessory=True, dryRun=True)
                 else:
                     dev_obj, info, ident = self._activate_real(
-                        vid_i, pid_i, matched)
+                        vid_i, pid_i, matched, register_hid=hid)
             except AoaError as exc:
                 self._last_error = str(exc)
                 self._log("activate-failed", str(exc))
@@ -1167,7 +1282,9 @@ class DeviceManager:
             ox, oy = pending if pending else (self._offset_x,
                                               self._offset_y)
             executor.offset_x, executor.offset_y = ox, oy
-            session = _Session(key, ident, dev_obj, executor, ox, oy)
+            session = _Session(key, ident, dev_obj, executor, ox, oy,
+                               hid_registered=hid,
+                               app_listening=app_channel)
             session.info = info
             self._sessions[key] = session
             self._suppressed.discard(key)
@@ -1175,26 +1292,31 @@ class DeviceManager:
             self._last_error = None
             self._sync_state_locked()
             self._log("activate", info)
-            self._start_usb_channel_locked(session)
+            if app_channel:
+                self._start_usb_channel_locked(session)
             return {"state": "active", "device": info,
+                    "hidRegistered": hid,
+                    "appListening": app_channel,
                     "usbChannel": "built-in",
                     "sessionCount": len(self._sessions),
                     "connection": self._connection_locked(session)}
 
-    def _activate_real(self, vid, pid, matched):
+    def _activate_real(self, vid, pid, matched, register_hid=True):
         serial = matched.get("serial") if matched else None
         bus = matched.get("bus") if matched else None
         address = matched.get("address") if matched else None
         if matched is not None and matched.get("accessory"):
             device = AoaDevice.find_accessory(
                 serial=serial, bus=bus, address=address)
-            device.register_all()
+            if register_hid:
+                device.register_all()
             ident = device.identity
             return device, dict(ident, accessory=True), ident
         if vid is None or pid is None:
             # No explicit target: sole accessory phone.
             device = AoaDevice.find_accessory()
-            device.register_all()
+            if register_hid:
+                device.register_all()
             ident = device.identity
             return device, dict(ident, accessory=True), ident
         phone = AoaDevice.find_by_ids(vid, pid, serial=serial,
@@ -1225,7 +1347,8 @@ class DeviceManager:
                 if time.time() > deadline:
                     raise
                 time.sleep(0.5)
-        device.register_all()
+        if register_hid:
+            device.register_all()
         ident = device.identity
         if serial and not ident.get("serial"):
             ident["serial"] = serial
@@ -1233,6 +1356,106 @@ class DeviceManager:
                     switchedFrom={"vid": "%04x" % vid,
                                   "pid": "%04x" % pid})
         return device, info, ident
+
+    # -- independent HID / App-channel switches -------------------------------
+    def _enable_switches_locked(self, session, hid, app_channel):
+        if hid and not session.hid_registered:
+            if hasattr(session.device, "register_all"):
+                session.device.register_all()
+            session.hid_registered = True
+            self._log("register-hid", {"device": dict(session.ident)})
+        if app_channel and not session.app_listening:
+            session.app_listening = True
+            self._start_usb_channel_locked(session)
+            self._log("app-channel-on", {"device": dict(session.ident)})
+
+    def _stop_app_channel_locked(self, session):
+        session.app_listening = False
+        session.bulk_connected = False
+        session.bulk_connected_at = None
+        session.usb_stop.set()
+        channel = session.usb_channel_obj
+        if channel is not None:
+            try:
+                channel.close()
+            except Exception:
+                pass
+
+    def _session_or_none_locked(self, device):
+        if device:
+            _v, _p, matched = self._resolve_target_locked(device)
+            return matched, self._session_for_row_locked(matched)
+        if len(self._sessions) == 1:
+            return None, self._first_session()
+        return None, None
+
+    def register_hid(self, device=None, confirm: bool = False) -> dict:
+        """Switch 1: register HID only (App listening defaults on
+        for a fresh session, unchanged for an existing one)."""
+        with self._lock:
+            _m, session = self._session_or_none_locked(device)
+            if session is not None:
+                self._enable_switches_locked(
+                    session, True, session.app_listening)
+                return {"state": self._state, "device": session.info,
+                        "hidRegistered": True,
+                        "appListening": session.app_listening,
+                        "sessionCount": len(self._sessions)}
+        return self.activate(device=device, confirm=confirm,
+                             hid=True, app_channel=True)
+
+    def unregister_hid(self, device=None) -> dict:
+        """Unregister HID; App channel listening is unaffected."""
+        with self._lock:
+            _m, session = self._session_or_none_locked(device)
+            if session is None:
+                raise BackendError("目标设备尚未激活，无 HID 可注销")
+            try:
+                session.executor.stop_all()
+            except Exception:
+                pass
+            if hasattr(session.device, "unregister_all"):
+                session.device.unregister_all()
+            session.hid_registered = False
+            self._log("unregister-hid", {"device": dict(session.ident)})
+            if not session.app_listening:
+                self._teardown_locked(session, "both switches off",
+                                      suppress=True)
+                self._close_session(session, "both switches off")
+            return {"state": self._state,
+                    "hidRegistered": False,
+                    "appListening": session.app_listening,
+                    "sessionCount": len(self._sessions)}
+
+    def set_app_channel(self, on: bool, device=None,
+                        confirm: bool = False) -> dict:
+        """Switch 2: App-channel listening.  On a normal-mode phone
+        this switches it to accessory first (confirm required,
+        may drop adb) but does NOT register HID.  The phone App
+        still has to connect and tap Allow on the phone."""
+        with self._lock:
+            _m, session = self._session_or_none_locked(device)
+            if session is not None:
+                if on:
+                    self._enable_switches_locked(session, False, True)
+                else:
+                    self._stop_app_channel_locked(session)
+                    self._log("app-channel-off",
+                              {"device": dict(session.ident)})
+                    if not session.hid_registered:
+                        self._teardown_locked(
+                            session, "both switches off", suppress=True)
+                        self._close_session(session, "both switches off")
+                return {"state": self._state,
+                        "hidRegistered": session.hid_registered,
+                        "appListening": bool(on),
+                        "bulkConnected": session.bulk_connected,
+                        "sessionCount": len(self._sessions)}
+            if not on:
+                return {"state": self._state, "appListening": False,
+                        "sessionCount": len(self._sessions)}
+        return self.activate(device=device, confirm=confirm,
+                             hid=False, app_channel=True)
 
     # -- reset --------------------------------------------------------------------
     def reset(self, device=None) -> dict:
@@ -1380,6 +1603,12 @@ class DeviceManager:
             raise BackendError("command must be a JSON object")
         with self._lock:
             session = self._resolve_session_locked(device, "手动操作")
+            if not session.hid_registered and \
+                    (command.get("type") or command.get("cmd")) \
+                    not in ("stopAll", "setOffset"):
+                raise BackendError(
+                    "目标设备 HID 未注册：先点行内「注册 HID」"
+                    "（App 通道监听不等于 HID 注入）")
             expanded = self._expand_command(dict(command), session)
             results = []
             last_id = None
@@ -1454,7 +1683,7 @@ th{color:#64748b;font-weight:600}.mono{font-family:ui-monospace,Menlo,monospace}
 tr.selected{background:#eff6ff}
 .pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;background:#e2e8f0;color:#475569}
 .pill.on{background:#dcfce7;color:#166534}.pill.off{background:#e5e7eb;color:#6b7280}
-.pill.warn{background:#fef3c7;color:#92400e}.pill.err{background:#fee2e2;color:#991b1b}
+.pill.warn{background:#fef3c7;color:#92400e}.pill.blue{background:#dbeafe;color:#1d4ed8}.pill.err{background:#fee2e2;color:#991b1b}
 .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}
 .hint{font-size:12px;color:#64748b}.warn{color:#b91c1c}
 .banner{display:none;background:#fef3c7;border:1px solid #f59e0b;color:#92400e;border-radius:8px;padding:10px 12px;font-size:13px;margin:8px 0}
@@ -1477,10 +1706,12 @@ details{margin-top:10px}summary{cursor:pointer;font-size:13px;color:#475569}
   <div class="row">
    <button class="primary" onclick="scan()">扫描 USB 设备</button>
    <span class="hint" id="selInfo">已选 0 台</span>
-   <button id="batchActivate" onclick="batch('activate')">激活 / 注册 HID（选中）</button>
-   <button id="batchReset" class="danger" onclick="batch('reset')">重置（选中）</button>
+   <button id="batchActivate" onclick="batch('activate')">批量注册 HID（选中）</button>
+   <button id="batchApp" onclick="batch('appOn')">批量开启 App 通道监听（选中）</button>
+   <button id="batchReset" class="danger" onclick="batch('reset')">批量重置（选中）</button>
    <button id="batchStop" onclick="batch('stopAll')">stopAll（选中）</button>
   </div>
+  <p class="hint">两个独立开关：①「注册 HID」是主控侧动作（切配件模式如需 + 注册虚拟触摸/键盘），<b>手机不弹窗</b>；②「App 通道」主控侧只是<b>开启监听等待手机 App 连接</b>，真正连接由手机脚本 hidEvent.init({transport:"usb"}) 发起、首次需在手机上点「允许」（勾默认后自动），<b>后台不能替手机点弹窗</b>。注销 HID 不关 App 通道，关 App 通道不影响 HID 注入；重置 = 两者都关。图例：<span class="pill on">HID 注入 已注册</span> <span class="pill blue">App 通道 已连接</span> <span class="pill warn">App 通道 等待连接</span> <span class="pill off">未开启</span></p>
   <div id="devices"><div class="empty">正在自动扫描 USB 设备…</div></div>
   <details id="otherWrap" style="display:none"><summary id="otherSummary">其他 USB 设备</summary>
    <div id="otherDevices"></div>
@@ -1563,16 +1794,25 @@ async function api(path,body,label){if(busy)return;busy=true;updateControls();
 function scan(){return api('/api/scan',{},'扫描')}
 function activateManual(){api('/api/activate',{vid:$('vid').value||null,pid:$('pid').value||null,confirm:$('confirm').checked},'激活')}
 function confirmActivate(v){return confirm('对 '+devLabel(v)+' 执行「激活 / 注册 HID」？\n\n'+(v.kind==='accessory'?'设备已在 accessory 模式，将直接注册 HID。':'将切换手机到 accessory 模式，可能断开 adb；请确认手机在手边、能现场恢复。'))}
-async function rowAction(id){const v=devices.find(d=>d.id===id);if(!v||!v.action.enabled)return;
- if(v.action.type==='reset'){if(confirm('重置 '+devLabel(v)+'？\n\n将 stopAll 释放全部触摸/按键并注销 HID。'))api('/api/reset',{device:devPayload(v)},'重置')}
- else if(confirmActivate(v))api('/api/activate',{device:devPayload(v),confirm:true},'激活 / 注册 HID')}
+function rowHid(id,on){const v=devices.find(d=>d.id===id);if(!v)return;
+ if(on){if(v.kind!=='accessory'&&!confirm('对 '+devLabel(v)+' 注册 HID？\n\n普通模式需先切配件模式，可能断开 adb；注册本身手机不弹窗。请确认手机在手边。'))return;
+  api('/api/register-hid',{device:devPayload(v),confirm:true},'注册 HID')}
+ else if(confirm('注销 '+devLabel(v)+' 的 HID？\n\nApp 通道监听不受影响。'))api('/api/unregister-hid',{device:devPayload(v)},'注销 HID')}
+function rowApp(id,on){const v=devices.find(d=>d.id===id);if(!v)return;
+ if(on){if(v.kind!=='accessory'&&!v.sessionActive&&!confirm('开启 '+devLabel(v)+' 的 App 通道监听？\n\n普通模式需先切配件模式（不注册 HID），可能断开 adb。之后运行手机脚本 transport:"usb"，首次需在手机点允许，后台不能替点。'))return;
+  api('/api/app-channel',{device:devPayload(v),on:true,confirm:true},'开启 App 通道监听')}
+ else api('/api/app-channel',{device:devPayload(v),on:false},'关闭 App 通道监听')}
+function rowReset(id){const v=devices.find(d=>d.id===id);if(!v)return;
+ if(confirm('重置 '+devLabel(v)+'？\n\n将 stopAll、注销 HID 并关闭 App 通道监听。'))api('/api/reset',{device:devPayload(v)},'重置')}
 async function batch(kind){const sel=selectedDevices();if(!sel.length||busy)return;
  const names=sel.map(devLabel).join('\n');
- if(kind==='activate'&&!confirm('对已选 '+sel.length+' 台执行「激活 / 注册 HID」？\n'+names+'\n\n普通模式设备将切换 accessory，可能断开 adb；请确认手机在手边。'))return;
- if(kind==='reset'&&!confirm('重置已选 '+sel.length+' 台？\n'+names+'\n\n将 stopAll 并注销 HID。'))return;
+ if(kind==='activate'&&!confirm('对已选 '+sel.length+' 台执行「批量注册 HID」？\n'+names+'\n\n普通模式设备将切换 accessory，可能断开 adb；请确认手机在手边。'))return;
+ if(kind==='reset'&&!confirm('重置已选 '+sel.length+' 台？\n'+names+'\n\n将 stopAll、注销 HID 并关闭 App 通道监听。'))return;
+ if(kind==='appOn'&&!confirm('对已选 '+sel.length+' 台开启 App 通道监听？\n'+names+'\n\n普通模式设备将切配件模式（不注册 HID），可能断 adb；连接由手机脚本发起、首次需在手机点允许。'))return;
  busy=true;updateControls();let ok=0,fail=[];
  try{for(const v of sel){try{
-   if(kind==='activate')await apiRaw('/api/activate',{device:devPayload(v),confirm:true});
+   if(kind==='activate')await apiRaw('/api/register-hid',{device:devPayload(v),confirm:true});
+   else if(kind==='appOn')await apiRaw('/api/app-channel',{device:devPayload(v),on:true,confirm:true});
    else if(kind==='reset')await apiRaw('/api/reset',{device:devPayload(v)});
    else await apiRaw('/api/inject',{command:{type:'stopAll'},device:devPayload(v)});
    ok++}catch(e){fail.push(devLabel(v)+'：'+e.message)}}}
@@ -1595,8 +1835,17 @@ function chanPill(label,ch){ch=ch||{};
  if(ch.reported){const d=ch.lastDisconnect;
   return '<span class="pill warn" title="'+esc(label+' 未连接'+(d?' · 上次断线 '+d.time+' '+d.reason:''))+'">'+label+' 未连接'+(d?' · 断过 '+ch.disconnectCount+' 次':'')+'</span>'}
  return '<span class="pill off" title="'+esc(label+' 未上报：对应 serve 进程未启动或未带 --backend-url')+'">'+label+' 未上报</span>'}
+function usbPills(ch){ch=ch||{};
+ const hid=ch.hidRegistered?'<span class="pill on" title="HID 注入已注册：主机模拟触摸/键盘，手机不弹窗">HID 注入 已注册</span>'
+  :'<span class="pill off" title="尚未激活/注册 HID（普通模式需先切配件模式）">HID 注入 未注册</span>';
+ let bulk;
+ if(ch.bulkConnected)bulk='<span class="pill blue" title="App 通道已连接：手机 App 已打开 bulk 通道'+(ch.lastHelloAt?' · 最近 hello '+esc(ch.lastHelloAt):'')+'">App 通道 已连接'+(ch.bulkDurationSeconds!=null?' '+fmtDur(ch.bulkDurationSeconds):'')+'</span>';
+ else if(ch.bulkWaiting)bulk='<span class="pill warn" title="已激活但 App 未连接 bulk 通道：运行 transport:\'usb\' 脚本，首次需在手机点允许（勾默认后自动）">App 通道 等待连接</span>';
+ else if(ch.reported)bulk='<span class="pill err" title="App 通道已断开'+(ch.lastDisconnect?' · '+esc(ch.lastDisconnect.time)+' '+esc(ch.lastDisconnect.reason):'')+'">App 通道 已断开</span>';
+ else bulk='<span class="pill off" title="未激活，App 通道未打开">App 通道 未打开</span>';
+ return hid+bulk}
 function chanCell(v){const c=v.channels||{};
- return '<div class="chan">'+chanPill('USB',c.usb)+chanPill('WS',c.network)+chanPill('BLE',c.ble)+'</div>'}
+ return '<div class="chan">'+usbPills(c.usb)+chanPill('WS',c.network)+chanPill('BLE',c.ble)+'</div>'}
 function kindPill(v){if(v.kind==='accessory')return '<span class="pill on">配件 accessory</span>';
  if(v.kind==='phone')return '<span class="pill warn">普通 normal</span>';
  return '<span class="pill off">其他 USB</span>'}
@@ -1619,15 +1868,24 @@ function renderDevices(){
    '<td>'+(v.adbInterface?'<span class="pill on">accessory+adb</span>':'<span class="pill off">-</span>')+'</td>'+
    '<td>'+(v.hidRegistered?'<span class="pill on">已注册</span>':'<span class="pill off">未注册</span>')+'</td>'+
    '<td>'+chanCell(v)+'</td>'+
-   '<td><button class="small '+(a.type==='reset'?'danger':a.enabled?'primary':'')+'" '+(a.enabled&&!busy?'':'disabled')+' title="'+esc(a.reason||'')+'" onclick="rowAction(\''+esc(v.id)+'\')">'+esc(a.label)+'</button>'+
-   (a.enabled?'':'<div class="hint">'+esc(a.reason||'')+'</div>')+'</td></tr>'}).join('')+'</table></div>'}
+   '<td>'+rowButtons(v)+'</td></tr>'}).join('')+'</table></div>'}
+function rowButtons(v){const dis=busy?'disabled':'';
+ const hidBtn=v.hidRegistered
+  ?'<button class="small" '+dis+' title="注销 HID（不影响 App 通道监听）" onclick="rowHid(\''+esc(v.id)+'\',false)">注销 HID</button>'
+  :'<button class="small primary" '+dis+' title="主控侧注册虚拟触摸/键盘，手机不弹窗'+(v.kind==='accessory'?'':'；普通模式先切配件模式')+'" onclick="rowHid(\''+esc(v.id)+'\',true)">注册 HID</button>';
+ const appBtn=v.appChannelListening
+  ?'<button class="small" '+dis+' title="关闭 App 通道监听（不影响 HID 注入）" onclick="rowApp(\''+esc(v.id)+'\',false)">关闭 App 通道</button>'
+  :'<button class="small" '+dis+' title="开启监听等待手机 App 连接；连接由手机脚本发起、首次需在手机点允许，后台不能替点" onclick="rowApp(\''+esc(v.id)+'\',true)">开启 App 通道</button>';
+ const resetBtn=v.sessionActive?'<button class="small danger" '+dis+' title="重置 = 注销 HID + 关闭 App 通道监听" onclick="rowReset(\''+esc(v.id)+'\')">重置</button>':'';
+ return '<div class="row" style="margin:0">'+hidBtn+appBtn+resetBtn+'</div>'}
 function updateControls(){
- const sel=selectedDevices(),t=target(),ext=!!status.usbExternal,active=!!(t&&t.sessionActive);
+ const sel=selectedDevices(),t=target(),ext=!!status.usbExternal,active=!!(t&&t.hidRegistered);
  $('selInfo').textContent='已选 '+sel.length+' 台'+(t?' · 目标 '+devLabel(t):sel.length>1?' · 手动/校准需只选 1 台':'');
  $('extBanner').style.display=ext?'block':'none';
  $('batchActivate').disabled=busy||!sel.length;
  $('batchActivate').title=sel.length?'':'先勾选设备';
  $('batchReset').disabled=busy||!sel.length;
+ if($('batchApp'))$('batchApp').disabled=busy||!sel.length;
  $('batchStop').disabled=busy||!sel.some(v=>v.sessionActive);
  $('manualActivate').disabled=busy;
  const label=t?'· 目标：'+devLabel(t):'· 未选目标设备';
@@ -1642,6 +1900,10 @@ function chanCard(name,ch){const st=ch.connected?('已连接 '+fmtDur(ch.duratio
  const extra=(ch.peer?('对端 '+esc(ch.peer)+'<br>'):'')+(ch.heartbeatAgeSeconds!=null?('心跳 '+Math.floor(ch.heartbeatAgeSeconds)+'s 前<br>'):'')+
  (ch.lastDisconnect?('上次断线 '+esc(ch.lastDisconnect.time)+' '+esc(ch.lastDisconnect.reason)+'<br>'):'')+'断线 '+ch.disconnectCount+' 次';
  return '<div class="card"><div class="num" style="font-size:19px">'+name+'</div><div class="lab">'+st+'</div><div class="extra">'+extra+'</div></div>'}
+function usbCard(ch){const hid=ch.hidRegisteredCount||0,bulk=ch.bulkConnectedCount||0,wait=ch.bulkWaitingCount||0;
+ const st=hid?('HID 注入 '+hid+' 台已注册'):'HID 注入 未注册';
+ const extra='<span class="pill on">HID 注入</span> 不弹窗 · '+hid+' 台<br><span class="pill blue">App 通道</span> 已连接 '+bulk+' 台'+(wait?'<br><span class="pill warn">App 通道</span> 等待连接 '+wait+' 台（首次需手机点允许）':'')+(ch.lastHelloAt?'<br>最近 hello '+esc(ch.lastHelloAt):'')+'<br>断线 '+(ch.disconnectCount||0)+' 次';
+ return '<div class="card"><div class="num" style="font-size:19px">USB 通道（内置）</div><div class="lab">'+st+'</div><div class="extra">'+extra+'</div></div>'}
 async function refresh(){try{const r=await fetch('/api/status');status=await r.json();
  if(!status.scanned&&!autoScanned){autoScanned=true;try{await apiRaw('/api/scan',{})}catch(e){}
   const r2=await fetch('/api/status');status=await r2.json()}
@@ -1652,7 +1914,7 @@ async function refresh(){try{const r=await fetch('/api/status');status=await r.j
  const o=status.overview||{},ch=status.channels||{};
  $('cards').innerHTML=
   '<div class="card"><div class="num">'+(o.deviceCount??0)+'</div><div class="lab">手机设备</div><div class="extra">accessory 在线 '+(o.usbOnline??0)+' 台 · 已激活会话 '+(o.sessionCount??0)+' 个（每台独立）· 其他 USB '+(o.otherCount??0)+' 台（已折叠）</div></div>'+
-  chanCard('USB 通道（内置）',ch.usb||{})+chanCard('WS network 通道',ch.network||{})+chanCard('BLE 通道',ch.ble||{})+
+  usbCard(ch.usb||{})+chanCard('WS network 通道',ch.network||{})+chanCard('BLE 通道',ch.ble||{})+
   '<div class="card"><div class="num">'+(o.disconnectTotal??0)+'</div><div class="lab">累计断线次数</div><div class="extra">'+(o.usbExternal?'外部 serve-usb 还在上报，请停掉它':'单进程运行，面板可直接激活注入')+'</div></div>';
  devices=status.devices||[];otherDevices=status.otherDevices||[];
  const ids=new Set(devices.map(v=>v.id));
@@ -1736,6 +1998,18 @@ def make_backend_server(host: str, port: int, manager: DeviceManager):
                         vid=payload.get("vid"), pid=payload.get("pid"),
                         confirm=bool(payload.get("confirm")),
                         device=payload.get("device"))
+                elif self.path == "/api/register-hid":
+                    result = manager.register_hid(
+                        device=payload.get("device"),
+                        confirm=bool(payload.get("confirm")))
+                elif self.path == "/api/unregister-hid":
+                    result = manager.unregister_hid(
+                        device=payload.get("device"))
+                elif self.path == "/api/app-channel":
+                    result = manager.set_app_channel(
+                        bool(payload.get("on")),
+                        device=payload.get("device"),
+                        confirm=bool(payload.get("confirm")))
                 elif self.path == "/api/reset":
                     result = manager.reset(device=payload.get("device"))
                 elif self.path == "/api/inject":
