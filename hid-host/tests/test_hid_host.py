@@ -1244,6 +1244,47 @@ class TestPerDeviceChannels(unittest.TestCase):
         self.assertTrue(
             manager.status()["channels"]["network"]["connected"])
 
+    def _built_in_session(self, manager, ident=None):
+        manager._state = "active"
+        usb = manager._channels["usb"]
+        usb.update(reported=True, connected=True,
+                   connected_at=__import__("time").time(),
+                   peer="aoa-bulk (built-in)",
+                   built_in_session=True, device=ident)
+
+    def test_built_in_usb_lands_on_accessory_row(self):
+        # Regression: panel session activated from the normal-mode
+        # row; after the switch the phone is 18d1:2d01 and the row
+        # channel column must show connected (not the normal row,
+        # not nobody).
+        manager = self._manager_with([dict(self._A), dict(self._B)])
+        self._built_in_session(manager)
+        status = manager.status()
+        self.assertTrue(status["channels"]["usb"]["connected"])
+        rows = {r["serial"]: r for r in status["devices"]}
+        self.assertTrue(rows["AAA"]["channels"]["usb"]["connected"])
+        self.assertEqual(rows["AAA"]["channels"]["usb"]["peer"],
+                         "aoa-bulk (built-in)")
+        self.assertFalse(rows["BBB"]["channels"]["usb"]["reported"])
+
+    def test_built_in_usb_serial_picks_own_accessory(self):
+        acc_b = dict(self._A, serial="BBB", product="PhoneB")
+        manager = self._manager_with([dict(self._A), acc_b])
+        self._built_in_session(
+            manager, {"vid": "18d1", "pid": "2d01", "serial": "BBB"})
+        rows = {r["serial"]: r for r in manager.status()["devices"]}
+        self.assertTrue(rows["BBB"]["channels"]["usb"]["connected"])
+        self.assertFalse(rows["AAA"]["channels"]["usb"]["reported"])
+
+    def test_built_in_usb_ambiguous_accessory_no_borrowing(self):
+        # Two accessory phones, no serial identity: attribute to
+        # none rather than guessing / showing on both.
+        acc_b = dict(self._A, serial="BBB", product="PhoneB")
+        manager = self._manager_with([dict(self._A), acc_b])
+        self._built_in_session(manager)
+        for row in manager.status()["devices"]:
+            self.assertFalse(row["channels"]["usb"]["reported"])
+
     def test_panel_has_channel_column(self):
         page = backend._PANEL_HTML
         for marker in ("<th>通道</th>", "chanCell", "未上报",

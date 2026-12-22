@@ -209,7 +209,8 @@ class DeviceManager:
         return {"reported": False, "connected": False, "peer": None,
                 "connected_at": None, "last_seen_at": None,
                 "last_disconnect": None, "disconnect_count": 0,
-                "calibration": None, "device": None}
+                "calibration": None, "device": None,
+                "built_in_session": False}
 
     # -- logs --------------------------------------------------------------
     def _log(self, event, detail=None):
@@ -279,6 +280,7 @@ class DeviceManager:
             usb["disconnect_count"] += 1
             usb["connected"] = False
             usb["connected_at"] = None
+            usb["built_in_session"] = False
             usb["last_seen_at"] = time.time()
         self._device = None
         self._executor = None
@@ -339,6 +341,7 @@ class DeviceManager:
                 # usb is served by this very process now; network/ble
                 # still report in from their own serve processes.
                 "builtIn": name == "usb",
+                "builtInSession": bool(ch.get("built_in_session")),
             }
         return out
 
@@ -373,6 +376,8 @@ class DeviceManager:
                     "pid": str(device.get("pid") or "").lower().replace(
                         "0x", ""),
                     "serial": device.get("serial") or None}
+            if name == "usb":
+                ch["built_in_session"] = False
             if name == "usb" and self._state != "active":
                 # A legacy external serve-usb still running alongside
                 # the panel (which now has the channel built in).
@@ -606,7 +611,22 @@ class DeviceManager:
             per = {}
             for name, ch in channels.items():
                 ident = ch.get("device")
-                if ident:
+                if (name == "usb" and ch.get("builtInSession")
+                        and self._state == "active"):
+                    # Panel's own session: it belongs to the accessory
+                    # row, never to a normal-mode row (the phone
+                    # re-enumerates 339b:107d -> 18d1:2d01 on switch,
+                    # so a pre-switch identity matches nothing).
+                    # Serial identity wins; without one, only a sole
+                    # accessory row is unambiguous (no 串台).
+                    acc = [d for d in devices if d.get("accessory")]
+                    if ident and ident.get("serial"):
+                        match = (ident_matches(ident, row)
+                                 and sum(1 for d in devices
+                                         if ident_matches(ident, d)) == 1)
+                    else:
+                        match = len(acc) == 1 and acc[0] is row
+                elif ident:
                     # Ambiguous identity (e.g. accessory VID/PID with
                     # no serial and two such phones): attribute to
                     # none rather than to both.
@@ -1007,6 +1027,39 @@ class DeviceManager:
                 self._close_session_parts(parts)
             return result
 
+    def _session_usb_ident_locked(self, matched):
+        """Accessory-mode identity of the just-activated session.
+
+        The checked row may be pre-switch normal mode (339b:107d);
+        after activation the same phone enumerates as 18d1:2d01, so
+        recording the row identity would match no row in the channel
+        column.  Rescan and take the accessory row (serial-matched
+        when known, else the sole accessory row); ambiguous cases
+        return a serial-only identity / None and the built-in-session
+        attribution in _device_channels_locked decides."""
+        serial = matched.get("serial") if matched else None
+        if not self.dry_run:
+            try:
+                self._devices = scan_usb_devices()
+                self._scanned = True
+            except AoaError:
+                pass
+        acc = [d for d in self._devices if d.get("accessory")]
+        pick = None
+        if serial:
+            pick = next((d for d in acc
+                         if str(d.get("serial") or "") == str(serial)),
+                        None)
+        if pick is None and len(acc) == 1:
+            pick = acc[0]
+        if pick is not None:
+            return {"vid": str(pick.get("vid")).lower(),
+                    "pid": str(pick.get("pid")).lower(),
+                    "serial": pick.get("serial") or serial}
+        if serial:
+            return {"vid": "18d1", "pid": "", "serial": serial}
+        return None
+
     # -- activate ------------------------------------------------------------
     def activate(self, vid=None, pid=None, confirm: bool = False,
                  device=None, _auto: bool = False) -> dict:
@@ -1058,10 +1111,8 @@ class DeviceManager:
                        connected_at=self._connected_at,
                        last_seen_at=self._connected_at,
                        peer="aoa-bulk (built-in)",
-                       device=({"vid": _matched.get("vid"),
-                                "pid": _matched.get("pid"),
-                                "serial": _matched.get("serial")}
-                               if _matched else None))
+                       built_in_session=True,
+                       device=self._session_usb_ident_locked(_matched))
             self._last_error = None
             self._session_gen += 1
             gen = self._session_gen
