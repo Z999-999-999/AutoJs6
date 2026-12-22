@@ -40,7 +40,7 @@ dependencies {
     api(project(":plugin-api:debug-adapter-api"))
 
     implementation(libs.core.ktx)
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     // The DAP codec and listener settings, as in the plugin build.
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
 
