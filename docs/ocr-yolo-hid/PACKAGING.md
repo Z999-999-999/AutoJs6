@@ -1,8 +1,8 @@
 # 功能勾选与单 APK 打包
 
 > 状态：纯逻辑（`ProjectFeatures.kt` / `FeatureScanner.kt`）+ 模板条件依赖
-> + 打包页预检/勾选控件已落地；模型注入与 8 模板矩阵实测待收尾，
-> 包体数字为**估算**，须以真机/CI 实测校准
+> + 打包页预检/勾选控件 + 8 模板矩阵 CI 已落地；模型注入待收尾，
+> 包体已有 8 模板矩阵 CI debug 实测（§7），release 数字仍待正式构建校准
 > （见 [STATUS.md](STATUS.md) 真机调试清单）。
 > 配置 schema：`schemas/project-features.schema.json`；
 > 脚本 API：[SCRIPT-API-SPEC.md](SCRIPT-API-SPEC.md)。
@@ -77,8 +77,10 @@ CI 预构建 8 个 inrt 模板（`templateId` 固定顺序 ocr→yolo→hid）�
   transport 实现而非 native 库。
 - 本体开发版等价于 `ocr-yolo-hid` 全勾（或按开发者设置裁剪的精简版）。
 
-CI 草案见 `.github/workflows/feature-templates.yml.draft`
-（`.draft` 后缀不触发，定版后改名启用）。
+CI 见 `.github/workflows/feature-templates.yml`：PR 与手动触发时
+8 个模板并行构建 inrt debug 包，逐模板校验 NCNN 库 / OCR 模型 assets /
+蓝牙权限与勾选一致（勾选才有、未勾不得泄漏），包体写入 job summary。
+debug 包体用于模板间相对比较，release 包体仍以正式构建实测为准。
 
 ## 4. 权限差异清单
 
@@ -158,11 +160,43 @@ transport 是勾选的子选项：只勾 `usb` 的包不含蓝牙权限与 BLE �
 同理保留。注意：未勾 ble 的模板同时失去上游蓝牙脚本 API 的权限，
 需要蓝牙的脚本必须勾 ble。
 
-## 7. 包体估算（待实测校准）
+## 7. 包体（8 模板矩阵实测 + 估算）
 
-以下为量级估算，**不是实测值**；CI 模板构建后以 APK 实际大小回填本表
-并设增量门禁（见 STATUS.md）。估算口径：arm64-v8a、release、R8、
+以下为量级估算，**不是实测值**；8 模板矩阵 CI
+（`.github/workflows/feature-templates.yml`）每次运行把各模板 debug
+APK 实测大小写入 job summary，回填本表时注明 debug/release 口径，
+增量门禁待实测基线稳定后设置（见 STATUS.md）。估算口径：arm64-v8a、release、R8、
 模型 FP16（YOLO 现有权重精度未确认，若为 FP32 则 bin 约翻倍）。
+
+已实测（本体 app 风味、全勾、arm64-v8a，2026-12-21 CI 产物）：
+OCR small 模型内嵌时 APK 54.57 MiB，未内嵌 OCR 模型时 42.88 MiB，
+差值 11.69 MiB 即 OCR small assets 的压缩体积（det+rec+keys+model.json，
+未压缩 14.87 MiB），落在下表 8–16 MB 估算内；
+`libautojs_ncnn.so` 未压缩 10.79 MiB、APK 内压缩约 3.95 MiB
+（下表 NCNN 估算按未压缩口径略低估，模板增量以矩阵 CI 的
+debug APK 总大小为准）。YOLO 权重未内嵌（外置 42.55 MiB bin，
+精度未确认），不在上述数字内。
+
+已实测（8 模板矩阵 CI run 50950274109，提交 `3d57491`，2026-12-22，
+inrt debug 包 `app-<模板>-debug.apk`，8/8 成功；含 OCR 模板内嵌
+OCR small 模型，YOLO 权重外置不在内）：
+
+| 模板 | debug 包体 | 相对 `none` 增量 |
+|---|---|---|
+| `none` | 30.17 MiB | — |
+| `ocr` | 46.46 MiB | +16.29 MiB |
+| `yolo` | 34.53 MiB | +4.36 MiB |
+| `hid` | 30.22 MiB | +0.05 MiB |
+| `ocr-yolo` | 46.48 MiB | +16.31 MiB |
+| `ocr-hid` | 46.51 MiB | +16.34 MiB |
+| `yolo-hid` | 34.58 MiB | +4.41 MiB |
+| `ocr-yolo-hid` | 46.53 MiB | +16.36 MiB |
+
+读数：HID 增量约 0.05 MiB（纯 Kotlin）；YOLO 增量约 4.36 MiB
+（NCNN 运行时压缩后 + feature-yolo 代码，权重外置）；OCR 增量约
+16.29 MiB（NCNN + OCR small 模型 assets 11.69 MiB + 代码）；
+OCR+YOLO 共用一份 NCNN，全勾仅比只勾 OCR 多约 0.07 MiB。
+debug 口径用于模板间相对比较，release 包体以正式构建实测为准。
 
 | 增量项 | 估算增量 | 备注 |
 |---|---|---|

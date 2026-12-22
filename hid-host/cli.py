@@ -51,6 +51,7 @@ import uuid
 
 from aoa_hid import AoaDevice, AoaError, RecordingDevice
 from backend import serve_backend
+from channel_report import make_reporter
 from commands import CommandExecutor
 from ble_channel import DEFAULT_DEVICE_NAME, BleSession, serve_ble
 from usb_channel import serve_usb_channel
@@ -201,6 +202,11 @@ def cmd_serve(args) -> int:
         print("error: %s" % exc, file=sys.stderr)
         device.close()
         return 2
+    reporter = make_reporter(getattr(args, "backend_url", None), "network")
+    if reporter is not None:
+        server.on_client_event = lambda event, peer, reason: (
+            reporter.connected(peer) if event == "connected"
+            else reporter.disconnected(reason))
     scheme = "wss" if ssl_context is not None else "ws"
     print("hid-host listening on %s://%s:%d (Ctrl-C to stop)"
           % (scheme, args.host, args.port))
@@ -209,6 +215,8 @@ def cmd_serve(args) -> int:
     except KeyboardInterrupt:
         print("\nstopping...")
     finally:
+        if reporter is not None:
+            reporter.close()
         executor.stop_all()
         server.shutdown()
         server.server_close()
@@ -258,6 +266,10 @@ def cmd_serve_usb(args) -> int:
         print("hid-host USB direct channel open "
               "(phone script: hidEvent.init({transport:\"usb\"}))",
               file=sys.stderr)
+    reporter = make_reporter(getattr(args, "backend_url", None), "usb",
+                             peer="aoa-bulk" if not args.dry_run else "dry-run")
+    if reporter is not None:
+        reporter.connected()
     try:
         handled = serve_usb_channel(
             channel, executor,
@@ -268,8 +280,12 @@ def cmd_serve_usb(args) -> int:
         print("\nstopping...", file=sys.stderr)
     except AoaError as exc:
         print("usb channel lost: %s" % exc, file=sys.stderr)
+        if reporter is not None:
+            reporter.disconnected("usb channel lost: %s" % exc)
         return 1
     finally:
+        if reporter is not None:
+            reporter.close("usb serve stopping")
         executor.stop_all()
         channel.close()
         device.close()
@@ -290,6 +306,10 @@ def cmd_serve_ble(args) -> int:
         return 1
     executor = CommandExecutor(device, default_screen_w=args.screen_width,
                                default_screen_h=args.screen_height)
+    reporter = make_reporter(getattr(args, "backend_url", None), "ble",
+                             peer=args.ble_name)
+    if reporter is not None:
+        reporter.connected()
     try:
         if args.dry_run:
             # Chunked NDJSON on stdin, chunked ACKs on stdout: exactly
@@ -320,6 +340,8 @@ def cmd_serve_ble(args) -> int:
     except KeyboardInterrupt:
         print("\nstopping...", file=sys.stderr)
     finally:
+        if reporter is not None:
+            reporter.close("ble serve stopping")
         executor.stop_all()
         device.close()
     return 0
@@ -407,6 +429,11 @@ def build_parser() -> argparse.ArgumentParser:
                        help="client commands: connect with wss:// (TLS)")
         p.add_argument("--tls-cafile", default=None,
                        help="client commands: CA bundle for --tls")
+        if serve_only:
+            p.add_argument("--backend-url", default=None,
+                           help="report channel state/duration/drops to "
+                                "the serve-backend panel, e.g. "
+                                "http://127.0.0.1:8770")
         p.add_argument("--tls-insecure", action="store_true",
                        help="client commands: skip TLS verification "
                             "(self-signed test certificates only)")

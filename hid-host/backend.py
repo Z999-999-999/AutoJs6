@@ -9,7 +9,29 @@ a SaaS cloud-control backend may replace this later).
 Open http://127.0.0.1:8770/ for the panel, or use the JSON API:
 
     GET  /api/status    -> {state, dryRun, device, devices, modes, screen,
-                            lastError, logCount}
+                            connection, lastError, logCount}
+                            connection: {connected, connectedSince,
+                            durationSeconds, lastDisconnect, disconnectCount}
+                            so the panel shows USB link state, how long it
+                            has been up, and when/why it last dropped.
+                            status also carries channels {usb, network,
+                            ble}: the same connected/since/duration/
+                            lastDisconnect/disconnectCount shape per
+                            transport, plus peer, lastSeen and
+                            heartbeatAgeSeconds.  USB is observed
+                            directly; network (WS) and ble run in
+                            separate serve/serve-ble processes and
+                            report in (see --backend-url), so a channel
+                            that never reported reads connected=false,
+                            reported=false instead of a fake state.  A
+                            reported channel whose heartbeat is older
+                            than heartbeatTimeoutSeconds is marked
+                            disconnected (reason heartbeat-timeout) on
+                            the next status read and logged.
+    POST /api/channels/<usb|network|ble>
+                         -> {event: connected|heartbeat|disconnected|
+                            inject-failed, peer, reason} channel report
+                            from a serve/serve-usb/serve-ble process
     GET  /api/logs?limit=100 -> {logs: [{time, event, detail}]} (ring buffer)
     POST /api/scan      -> {devices: [{vid, pid, accessory, ...}], error}
     POST /api/activate  -> {vid, pid, confirm: true} switch/register HID
@@ -56,6 +78,28 @@ class DeviceManager:
         self._active_info = None
         self._last_error = None
         self._logs = collections.deque(maxlen=200)
+        # Connection visibility (biao 2026-12-22): when the USB session
+        # came up, how long it has been up, and the last drop (time,
+        # reason, how long that session lasted).  Disconnects are
+        # detected on scan (accessory device vanished), on inject
+        # transport failure, and recorded on reset.
+        self._connected_at = None      # epoch seconds, None when down
+        self._last_disconnect = None   # {time, reason, durationSeconds}
+        self._disconnect_count = 0
+        # Per-transport visibility for usb/network/ble (biao 2026-12-22:
+        # communication state, connection duration, disconnects and
+        # reasons, logs).  network/ble are reported by their serve
+        # processes; usb mirrors the session above.  A reported channel
+        # with no heartbeat for heartbeat_timeout is a drop.
+        self.heartbeat_timeout = 75.0
+        self._channels = {name: self._blank_channel()
+                          for name in ("usb", "network", "ble")}
+
+    @staticmethod
+    def _blank_channel() -> dict:
+        return {"reported": False, "connected": False, "peer": None,
+                "connected_at": None, "last_seen_at": None,
+                "last_disconnect": None, "disconnect_count": 0}
 
     # -- logs --------------------------------------------------------------
     def _log(self, event, detail=None):
@@ -72,6 +116,151 @@ class DeviceManager:
         if limit is not None and limit >= 0:
             entries = entries[-limit:] if limit else []
         return {"logs": entries, "count": len(entries)}
+
+    # -- connection state --------------------------------------------------
+    def _connection_locked(self) -> dict:
+        connected = self._state == "active" and self._connected_at is not None
+        return {
+            "connected": connected,
+            "connectedSince": (
+                time.strftime("%Y-%m-%dT%H:%M:%S%z",
+                              time.localtime(self._connected_at))
+                if connected else None),
+            "durationSeconds": (
+                round(time.time() - self._connected_at, 1)
+                if connected else None),
+            "lastDisconnect": self._last_disconnect,
+            "disconnectCount": self._disconnect_count,
+        }
+
+    def _mark_disconnected_locked(self, reason: str) -> None:
+        """Record a drop of the active session and tear it down.
+
+        Caller holds the lock.  Safe to call when not connected (no-op),
+        so reset/scan/inject-failure can all funnel through here.
+        """
+        if self._connected_at is None and self._state != "active":
+            return
+        duration = (round(time.time() - self._connected_at, 1)
+                    if self._connected_at is not None else None)
+        self._last_disconnect = {
+            "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "reason": reason,
+            "durationSeconds": duration,
+        }
+        self._disconnect_count += 1
+        self._connected_at = None
+        usb = self._channels["usb"]
+        if usb["connected"]:
+            usb["last_disconnect"] = dict(self._last_disconnect)
+            usb["disconnect_count"] += 1
+            usb["connected"] = False
+            usb["connected_at"] = None
+            usb["last_seen_at"] = time.time()
+        self._device = None
+        self._executor = None
+        self._active_info = None
+        if self._state == "active":
+            self._state = "scanned" if self._devices else "idle"
+        self._log("disconnect", dict(self._last_disconnect))
+
+    # -- per-channel (usb/network/ble) state ------------------------------
+    def _channel_drop_locked(self, name, ch, reason):
+        duration = (round(time.time() - ch["connected_at"], 1)
+                    if ch["connected_at"] is not None else None)
+        ch["last_disconnect"] = {
+            "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "reason": reason, "durationSeconds": duration}
+        ch["disconnect_count"] += 1
+        ch["connected"] = False
+        ch["connected_at"] = None
+        self._log("channel-disconnect",
+                  {"channel": name, **ch["last_disconnect"]})
+
+    def _channels_locked(self) -> dict:
+        now = time.time()
+        out = {}
+        for name, ch in self._channels.items():
+            # usb is observed directly (scan/inject), no heartbeat to
+            # time out; only reported channels can go stale.
+            if (name != "usb" and ch["connected"]
+                    and ch["last_seen_at"] is not None
+                    and now - ch["last_seen_at"] > self.heartbeat_timeout):
+                self._channel_drop_locked(
+                    name, ch,
+                    "heartbeat timeout (no report for %.0fs)"
+                    % (now - ch["last_seen_at"]))
+            out[name] = {
+                "reported": ch["reported"],
+                "connected": ch["connected"],
+                "peer": ch["peer"],
+                "connectedSince": (
+                    time.strftime("%Y-%m-%dT%H:%M:%S%z",
+                                  time.localtime(ch["connected_at"]))
+                    if ch["connected"] and ch["connected_at"] else None),
+                "durationSeconds": (
+                    round(now - ch["connected_at"], 1)
+                    if ch["connected"] and ch["connected_at"] else None),
+                "lastSeen": (
+                    time.strftime("%Y-%m-%dT%H:%M:%S%z",
+                                  time.localtime(ch["last_seen_at"]))
+                    if ch["last_seen_at"] else None),
+                "heartbeatAgeSeconds": (
+                    round(now - ch["last_seen_at"], 1)
+                    if ch["last_seen_at"] else None),
+                "heartbeatTimeoutSeconds": self.heartbeat_timeout,
+                "lastDisconnect": ch["last_disconnect"],
+                "disconnectCount": ch["disconnect_count"],
+            }
+        return out
+
+    def report_channel(self, name, event, peer=None, reason=None) -> dict:
+        """Record a serve/serve-usb/serve-ble process report.
+
+        Events: connected, heartbeat, disconnected, inject-failed.
+        Reconnects and drops are logged with timestamps; heartbeats
+        only refresh lastSeen (the ring would drown otherwise).
+        """
+        if name not in self._channels:
+            raise BackendError("unknown channel: %s" % name)
+        if event not in ("connected", "heartbeat", "disconnected",
+                         "inject-failed"):
+            raise BackendError("unknown channel event: %s" % event)
+        with self._lock:
+            ch = self._channels[name]
+            ch["reported"] = True
+            ch["last_seen_at"] = time.time()
+            if peer:
+                ch["peer"] = str(peer)
+            if event == "connected":
+                if not ch["connected"]:
+                    ch["connected"] = True
+                    ch["connected_at"] = time.time()
+                    self._log("channel-connected",
+                              {"channel": name, "peer": ch["peer"]})
+            elif event == "heartbeat":
+                if not ch["connected"]:
+                    # Reporter restarted without a fresh connected
+                    # event; treat the heartbeat as the session start.
+                    ch["connected"] = True
+                    ch["connected_at"] = time.time()
+                    self._log("channel-connected",
+                              {"channel": name, "peer": ch["peer"],
+                               "via": "heartbeat"})
+            elif event == "disconnected":
+                if ch["connected"]:
+                    self._channel_drop_locked(
+                        name, ch, reason or "reported disconnect")
+                else:
+                    self._log("channel-disconnect",
+                              {"channel": name,
+                               "reason": reason or "reported disconnect",
+                               "alreadyDown": True})
+            else:  # inject-failed: visible, but not by itself a drop
+                self._log("channel-inject-failed",
+                          {"channel": name, "reason": reason})
+            return {"channel": name,
+                    "channels": self._channels_locked()}
 
     @staticmethod
     def _classify(devices, hid_registered: bool) -> list:
@@ -111,8 +300,11 @@ class DeviceManager:
                                                    for d in devices)
                             else "unknown"),
                     "ws": "separate-process (cli.py serve)",
+                    "ble": "separate-process (cli.py serve-ble)",
                 },
                 "screen": {"width": self.screen_w, "height": self.screen_h},
+                "connection": self._connection_locked(),
+                "channels": self._channels_locked(),
                 "lastError": self._last_error,
                 "logCount": len(self._logs),
             }
@@ -134,6 +326,12 @@ class DeviceManager:
                 except AoaError as exc:
                     self._devices = []
                     error = str(exc)
+            if self._state == "active" and not self.dry_run and not any(
+                    d.get("accessory") for d in self._devices):
+                # The accessory device vanished from USB while a session
+                # was active: that is a disconnect, not a stale "active".
+                self._mark_disconnected_locked(
+                    "usb device disappeared on scan")
             if self._state != "active":
                 self._state = "scanned"
             self._last_error = error
@@ -173,9 +371,16 @@ class DeviceManager:
                 default_screen_h=self.screen_h)
             self._active_info = info
             self._state = "active"
+            self._connected_at = time.time()
+            usb = self._channels["usb"]
+            usb.update(reported=True, connected=True,
+                       connected_at=self._connected_at,
+                       last_seen_at=self._connected_at,
+                       peer=info.get("product") or "aoa-accessory")
             self._last_error = None
             self._log("activate", info)
-            return {"state": "active", "device": info}
+            return {"state": "active", "device": info,
+                    "connection": self._connection_locked()}
 
     def _activate_real(self, vid, pid):
         # Already in accessory mode: just register HID on it.
@@ -221,13 +426,18 @@ class DeviceManager:
                     self._device.close()
                 except Exception as exc:
                     errors.append(str(exc))
+            was_active = self._state == "active"
+            self._mark_disconnected_locked("reset")
             self._device = None
             self._executor = None
             self._active_info = None
             self._state = "scanned" if self._devices else "idle"
             self._last_error = "; ".join(errors) or None
-            self._log("reset", {"state": self._state, "errors": errors})
-            return {"state": self._state, "errors": errors}
+            self._log("reset", {"state": self._state, "errors": errors,
+                                "wasActive": was_active,
+                                "lastDisconnect": self._last_disconnect})
+            return {"state": self._state, "errors": errors,
+                    "connection": self._connection_locked()}
 
     # -- test injection --------------------------------------------------------
     def inject(self, command) -> dict:
@@ -248,6 +458,15 @@ class DeviceManager:
                 self._log("inject-failed",
                           {"type": command.get("type"), "error": str(exc)})
                 raise BackendError(str(exc)) from exc
+            except Exception as exc:
+                # A device/transport failure mid-inject means the USB
+                # link dropped; surface it as a disconnect with the
+                # session duration instead of a bare inject error.
+                self._last_error = str(exc)
+                self._mark_disconnected_locked(
+                    "inject transport failure: %s" % exc)
+                raise BackendError(
+                    "USB link lost during inject: %s" % exc) from exc
             self._log("inject", {"id": command["id"],
                                  "type": command.get("type")})
             return {"id": command["id"], "ok": True, "result": result}
@@ -287,9 +506,23 @@ pre{background:#111;color:#ddd;padding:10px;overflow:auto;max-height:320px}
 <script>
 const log=document.getElementById('log');
 function show(o){log.textContent=JSON.stringify(o,null,1)+"\\n"+log.textContent}
+function fmtDur(s){if(s==null)return '-';s=Math.floor(s);
+ return Math.floor(s/3600)+'h'+Math.floor(s%3600/60)+'m'+(s%60)+'s'}
 async function refresh(){const r=await fetch('/api/status');const d=await r.json();
+ const c=d.connection||{};
  document.getElementById('status').textContent='状态：'+d.state+
  (d.dryRun?'（dry-run）':'')+' 模式：'+JSON.stringify(d.modes)+
+ ' 通道：'+Object.entries(d.channels||{}).map(([n,ch])=>n+'='+
+ (ch.connected?('已连接 '+fmtDur(ch.durationSeconds)+
+ (ch.heartbeatAgeSeconds!=null?' 心跳'+Math.floor(ch.heartbeatAgeSeconds)+'s前':''))
+ :ch.reported?'未连接':'未上报')+
+ (ch.lastDisconnect?'（上次断线 '+ch.lastDisconnect.time+' '+
+ ch.lastDisconnect.reason+'，共'+ch.disconnectCount+'次）':'')).join(' | ')+
+ ' USB连接：'+(c.connected?('已连接 '+fmtDur(c.durationSeconds)+
+ '（自 '+c.connectedSince+'）'):'未连接')+
+ (c.lastDisconnect?' 上次断线：'+c.lastDisconnect.time+' '+
+ c.lastDisconnect.reason+'（持续 '+fmtDur(c.lastDisconnect.durationSeconds)+
+ '，共断线 '+c.disconnectCount+' 次）':'')+
  (d.device?' '+JSON.stringify(d.device):'')}
 async function showLogs(){const r=await fetch('/api/logs?limit=100');
  show(await r.json())}
@@ -299,7 +532,7 @@ async function api(path,body){const r=await fetch(path,{method:'POST',
 function activate(){api('/api/activate',{vid:vid.value||null,pid:pid.value||null,
  confirm:document.getElementById('confirm').checked})}
 function inject(command){api('/api/inject',{command})}
-refresh();
+refresh();setInterval(refresh,5000);
 </script></body></html>
 """
 
@@ -359,6 +592,11 @@ def make_backend_server(host: str, port: int, manager: DeviceManager):
                     result = manager.reset()
                 elif self.path == "/api/inject":
                     result = manager.inject(payload.get("command"))
+                elif self.path.startswith("/api/channels/"):
+                    result = manager.report_channel(
+                        self.path.rsplit("/", 1)[-1],
+                        payload.get("event"), peer=payload.get("peer"),
+                        reason=payload.get("reason"))
                 else:
                     self._json(404, {"ok": False, "error": "not found"})
                     return

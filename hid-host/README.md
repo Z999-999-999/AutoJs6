@@ -27,6 +27,7 @@ Ubuntu 主机 USB 直连安卓手机，通过 **AOA 2.0 HID**（Android Open Acc
                                               aoa_hid.py ──USB AOA HID──▶ 手机
 cli.py：本地命令行入口（serve / serve-usb / serve-ble / serve-backend / click / swipe / key / stop-all / raw）
 backend.py：主控后台最小版（扫描/状态/激活/重置/测试注入/日志，无鉴权）
+channel_report.py：serve/serve-usb/serve-ble 向后台上报通道连接/心跳/断线（--backend-url）
 ```
 
 | 文件 | 职责 |
@@ -150,7 +151,7 @@ python3 cli.py serve-backend --host 0.0.0.0 --screen-width 1080 --screen-height 
 # 局域网访问（无鉴权，仅可信网络；后续可能搬 SaaS 云控后台）
 ```
 
-API：`GET /api/status`、`POST /api/scan|activate|reset|inject`。
+API：`GET /api/status`、`POST /api/scan|activate|reset|inject`。状态含 `connection`：USB 是否已连接、连接起始时间与已持续时长、上次断线的时间/原因/该次持续时长与累计断线次数（面板每 5 秒自动刷新显示，断线同时进环形日志 `disconnect` 事件；断线在扫描发现设备消失、注入传输失败或重置时记录）。 状态另含 `channels{usb,network,ble}` 三通道同口径可见性（是否已连接/对端/连接起始与时长/最近心跳与心跳年龄/上次断线时间·原因·时长/累计断线次数）：USB 由后台直接观察；WS 与蓝牙是独立 `serve`/`serve-ble` 进程，启动时加 `--backend-url http://127.0.0.1:8770` 即向后台上报连接/心跳（20 秒）/断线/注入失败（`POST /api/channels/<通道>`，上报失败不影响注入），未上报的通道如实显示「未上报」；上报通道心跳超过 75 秒未到，后台在下次读状态时判定断线（原因 `heartbeat timeout`）并记日志。连接/断线/注入失败均进环形日志（`channel-connected`/`channel-disconnect`/`channel-inject-failed`，带时间戳）。
 注入走与 WS/USB 相同的 `CommandExecutor`，未激活时拒绝注入。
 
 ## 真机验证清单（尚未执行）

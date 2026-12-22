@@ -195,12 +195,16 @@ class HidWebSocketServer(socketserver.ThreadingTCPServer):
                  token: Optional[str] = None,
                  heartbeat_interval: float = 20.0,
                  heartbeat_timeout: float = 60.0,
-                 ssl_context: Optional[ssl.SSLContext] = None):
+                 ssl_context: Optional[ssl.SSLContext] = None,
+                 on_client_event=None):
         self.executor = executor
         self.token = token or None
         self.heartbeat_interval = heartbeat_interval
         self.heartbeat_timeout = heartbeat_timeout
         self.ssl_context = ssl_context
+        # Optional callback(event, peer, reason) for backend panel
+        # channel visibility: connected / disconnected.
+        self.on_client_event = on_client_event
         self._queue = queue.Queue()
         self._worker = threading.Thread(target=self._work, daemon=True,
                                         name="hid-worker")
@@ -371,6 +375,7 @@ class _Handler(socketserver.BaseRequestHandler):
     def handle(self):
         if not self._handshake():
             return
+        self._notify("connected")
         self.request.settimeout(None)
         threading.Thread(target=self._heartbeat, daemon=True).start()
         buffer = b""
@@ -417,7 +422,16 @@ class _Handler(socketserver.BaseRequestHandler):
             pass
         finally:
             self._alive = False
+            self._notify("disconnected", "ws client closed / heartbeat timeout")
             self.server.on_client_disconnect()
+
+    def _notify(self, event, reason=None):
+        callback = getattr(self.server, "on_client_event", None)
+        if callback is not None:
+            try:
+                callback(event, "%s:%s" % self.client_address[:2], reason)
+            except Exception:
+                pass  # reporting must never break the WS session
 
     def _on_message(self, payload: bytes) -> None:
         try:

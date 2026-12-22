@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import aoa_hid
 import backend
+import channel_report
 import commands
 import server
 import ble_channel
@@ -552,6 +553,129 @@ class TestBackendPanel(unittest.TestCase):
         self.assertEqual(len(logs), 2)
         self.assertEqual(logs[-1]["event"], "inject")
         self.assertEqual(manager.logs(limit=0)["logs"], [])
+
+
+    def test_connection_duration_and_disconnect_visibility(self):
+        manager = self._manager()
+        conn = manager.status()["connection"]
+        self.assertFalse(conn["connected"])
+        self.assertIsNone(conn["durationSeconds"])
+        self.assertIsNone(conn["lastDisconnect"])
+        manager.scan()
+        manager.activate(confirm=True)
+        conn = manager.status()["connection"]
+        self.assertTrue(conn["connected"])
+        self.assertIsNotNone(conn["connectedSince"])
+        self.assertGreaterEqual(conn["durationSeconds"], 0)
+        # Reset records the drop with reason + session duration, in
+        # status and in the log ring.
+        manager.reset()
+        conn = manager.status()["connection"]
+        self.assertFalse(conn["connected"])
+        self.assertEqual(conn["disconnectCount"], 1)
+        self.assertEqual(conn["lastDisconnect"]["reason"], "reset")
+        self.assertGreaterEqual(
+            conn["lastDisconnect"]["durationSeconds"], 0)
+        events = [e["event"] for e in manager.logs(limit=50)["logs"]]
+        self.assertIn("disconnect", events)
+
+    def test_channels_usb_network_ble_visibility(self):
+        manager = self._manager()
+        channels = manager.status()["channels"]
+        self.assertEqual(set(channels), {"usb", "network", "ble"})
+        # Never-reported channels are honest, not fake-connected.
+        self.assertFalse(channels["network"]["reported"])
+        self.assertFalse(channels["network"]["connected"])
+        manager.scan()
+        manager.activate(confirm=True)
+        self.assertTrue(manager.status()["channels"]["usb"]["connected"])
+        manager.report_channel("network", "connected", peer="172.16.0.5:9")
+        manager.report_channel("ble", "connected", peer="autojs-hid-ble")
+        channels = manager.status()["channels"]
+        for name in ("network", "ble"):
+            self.assertTrue(channels[name]["connected"], name)
+            self.assertIsNotNone(channels[name]["connectedSince"], name)
+            self.assertGreaterEqual(channels[name]["durationSeconds"], 0)
+            self.assertIsNotNone(channels[name]["heartbeatAgeSeconds"])
+        manager.report_channel("ble", "inject-failed", reason="gatt write")
+        self.assertTrue(manager.status()["channels"]["ble"]["connected"])
+        manager.report_channel("network", "disconnected",
+                               reason="ws client closed")
+        net = manager.status()["channels"]["network"]
+        self.assertFalse(net["connected"])
+        self.assertEqual(net["disconnectCount"], 1)
+        self.assertEqual(net["lastDisconnect"]["reason"],
+                         "ws client closed")
+        events = [e["event"] for e in manager.logs(limit=50)["logs"]]
+        for event in ("channel-connected", "channel-disconnect",
+                      "channel-inject-failed"):
+            self.assertIn(event, events)
+        with self.assertRaises(backend.BackendError):
+            manager.report_channel("wifi", "connected")
+        with self.assertRaises(backend.BackendError):
+            manager.report_channel("ble", "exploded")
+
+    def test_channel_heartbeat_timeout_marks_drop(self):
+        manager = self._manager()
+        manager.report_channel("network", "connected", peer="phone")
+        # Backdate the last heartbeat past the timeout: next status
+        # read must surface a heartbeat-timeout disconnect, logged.
+        manager._channels["network"]["last_seen_at"] -= (
+            manager.heartbeat_timeout + 5)
+        net = manager.status()["channels"]["network"]
+        self.assertFalse(net["connected"])
+        self.assertIn("heartbeat timeout",
+                      net["lastDisconnect"]["reason"])
+        self.assertEqual(net["disconnectCount"], 1)
+        # A fresh heartbeat reconnects (reporter restart path).
+        manager.report_channel("network", "heartbeat", peer="phone")
+        self.assertTrue(manager.status()["channels"]["network"]
+                        ["connected"])
+
+    def test_backend_reporter_round_trip(self):
+        server, manager = backend.serve_backend(
+            "127.0.0.1", 0, dry_run=True, screen_w=1080, screen_h=2400)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            reporter = channel_report.make_reporter(
+                "http://127.0.0.1:%d" % port, "ble", peer="autojs-hid-ble")
+            reporter.connected()
+            ble = manager.status()["channels"]["ble"]
+            self.assertTrue(ble["connected"])
+            self.assertEqual(ble["peer"], "autojs-hid-ble")
+            reporter.disconnected("gatt link lost")
+            reporter.close()
+            ble = manager.status()["channels"]["ble"]
+            self.assertFalse(ble["connected"])
+            self.assertEqual(ble["lastDisconnect"]["reason"],
+                             "gatt link lost")
+            # Reporter to a dead panel never raises.
+            dead = channel_report.make_reporter(
+                "http://127.0.0.1:1", "network")
+            dead.connected()
+            dead.close()
+            self.assertIsNone(channel_report.make_reporter(None, "usb"))
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_inject_transport_failure_marks_disconnect(self):
+        manager = self._manager()
+        manager.scan()
+        manager.activate(confirm=True)
+
+        def boom(cmd, generation=None):
+            raise OSError("usb write failed")
+        manager._executor.execute = boom
+        with self.assertRaises(backend.BackendError):
+            manager.inject({"type": "click", "x": 1, "y": 2})
+        conn = manager.status()["connection"]
+        self.assertFalse(conn["connected"])
+        self.assertIn("inject transport failure",
+                      conn["lastDisconnect"]["reason"])
+        self.assertNotEqual(manager.status()["state"], "active")
 
 
 class TestBleChannel(unittest.TestCase):
