@@ -41,7 +41,11 @@ function main() {
         log("HID 初始化失败: " + hidEvent.getErrorMsg());
         return;
     }
-    log("HID connected, transport=" + TRANSPORT);
+    log("HID connected, transport=" + TRANSPORT +
+        " isConnected=" + hidEvent.isConnected() +
+        " transports=" + features.hidTransports());
+    // 坐标微调（像素偏移，持久化）：落点系统性偏了再开，(0,0) 清除
+    // hidEvent.setOffset(0, 0);
 
     // 坐标为屏幕像素坐标，按你的分辨率调整
     hidEvent.clickPoint(500, 800);
@@ -61,9 +65,18 @@ function main() {
     ], 1000);
     sleep(500);
 
+    // 单指按下/移动/抬起（须配对；异常时 hidEvent.stopAll() 释放全部）
+    // hidEvent.touchDown(300, 1200); hidEvent.touchMove(300, 800);
+    // hidEvent.touchUp(300, 800);
+
     hidEvent.home();
     // hidEvent.back();
+    // hidEvent.recents();
+    // hidEvent.openNotification();
+    // 键盘：modifier 如 ""/"ctrl"/"ctrl+shift"；keyPress 的 keyCode 是
+    // HID usage id（4=a），keyPressChar 直接传字符
     // hidEvent.keyPressChar("", "a");
+    // hidEvent.keyPress("ctrl", 4);
 
     hidEvent.close(); // 先 stopAll 释放全部触摸点/按键再断开
 }

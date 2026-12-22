@@ -5,7 +5,9 @@
 
 function main() {
     log("features ocr=" + features.isAvailable("ocr") +
-        " yolo=" + features.isAvailable("yolo"));
+        " yolo=" + features.isAvailable("yolo") +
+        " hid=" + features.isAvailable("hid") +
+        " hidTransports=" + features.hidTransports());
 
     // ---- YOLO 实例面 ----
     let yolov8s = yolov8Api.newYolov8();
@@ -56,6 +58,9 @@ function main() {
     }
 
     // ---- 释放幂等 + getErrorMsg 归一 ----
+    log("yolov8Api.getLastRawStats typeof=" +
+        typeof yolov8Api.getLastRawStats +
+        " value=[" + yolov8Api.getLastRawStats() + "]");
     log("release yolo=" + yolov8s.release() + " again=" + yolov8s.release());
     log("releaseAll ocr=" + paddleOcr.releaseAll());
     // 故意不释放第二个实例：脚本停止后应被自动兜底释放（无崩溃即过）

@@ -26,25 +26,38 @@ AutoJs6 内置一个双模式输入法，解决 HID 点击输入框时系统键�
 
 ## 脚本 API
 
+全部方法返回 `boolean`（`getErrorMsg()` 返回 `string | null`），
+失败原因用 `ime.getErrorMsg()` 查询。完整规范见
+[SCRIPT-API-SPEC.md](SCRIPT-API-SPEC.md) §5。
+
+| 方法 | 参数 | 说明 |
+|---|---|---|
+| `ime.setScriptMode(enabled)` | `enabled: boolean` | `true` 脚本模式（不弹键盘），`false` 正常模式；脚本停止/异常自动恢复。注意：未设为默认输入法时也返回 `true`（只置标志），先查 `isDefaultIme()` |
+| `ime.isScriptMode()` | 无 | 当前是否脚本模式 |
+| `ime.isDefaultIme()` | 无 | AutoJs6 输入法是否为系统默认输入法 |
+| `ime.inputText(text)` | `text: string` | 直接输入到焦点输入框（commitText，不走剪贴板） |
+| `ime.pressEnter()` | 无 | 发送：优先编辑器动作（发送/搜索/完成），回退回车键 |
+| `ime.pressDelete()` | 无 | 删除一字（别名 `pressBackspace()`） |
+| `ime.pressBackspace()` | 无 | `pressDelete()` 别名 |
+| `ime.pressKey(keyCode)` | `keyCode: number` | 通用按键（Android KeyEvent keyCode，如 66 回车、67 删除；不是 HID usage id） |
+| `ime.clearText()` | 无 | 清空焦点输入框（前后双向删除） |
+| `ime.getErrorMsg()` | 无 | 最近一次失败原因，无错误为 `null` |
+
 ```js
+if (!ime.isDefaultIme()) { /* 先按上文首次设置 */ }
 ime.setScriptMode(true);        // 开启脚本模式（不弹键盘）
 // ... 用 HID / 无障碍点击目标输入框 ...
 ime.inputText("哈哈哈");         // 直接输入（commitText，不走剪贴板）
-ime.pressEnter();               // 发送：优先编辑器动作（发送/搜索/完成），回退回车键
-ime.pressDelete();              // 删除（别名 pressBackspace）
-ime.pressKey(66);               // 通用按键（Android KeyEvent keyCode）
-ime.clearText();                // 清空输入框
-ime.isScriptMode();             // 当前是否脚本模式
-ime.isDefaultIme();             // 是否已设为默认输入法
-ime.getErrorMsg();              // 最近一次失败原因，无错误为 null
+ime.pressEnter();               // 发送
 ime.setScriptMode(false);       // 恢复正常模式（脚本停止也会自动恢复）
 ```
 
-失败返回 `false`，`getErrorMsg()` 给可读原因：
+失败返回 `false`，`getErrorMsg()` 给可读原因（稳定前缀）：
 
 - `IME_NOT_DEFAULT`：还没开启/设为默认，按上文首次设置做一次。
 - `IME_NO_INPUT_FOCUS`：没有焦点输入框，先点击目标输入框。
 - `IME_INPUT_FAILED`：输入连接拒绝（输入框可能已失焦）。
+- `IME_PROVIDER_MISSING`：构建接线错误（正常包不会出现）。
 
 完整示例见 `examples/ocr-yolo-hid/ime.js`（输入 + 回车发送）。
 

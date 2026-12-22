@@ -35,15 +35,17 @@ function main() {
     log("captureScreen ok, " + img.getWidth() + "x" + img.getHeight());
 
     let t0 = Date.now();
+    // timeout 毫秒（默认 20000）；extra 可传 { region:{x,y,width,height},
+    // minConfidence:0.8 } 只识别区域/过滤低置信度，见 SCRIPT-API-SPEC §2.3
     let result = paddleOcr.ocrImage(img, 20 * 1000, {});
     log("ocr lines=" + result.length + " 耗时ms=" + (Date.now() - t0));
     result.forEach(function (item) {
-        // item: { label, confidence, x, y, width, height }，x/y 为左上角
+        // item: { label, confidence, x, y, width, height, center:{x,y} }
+        // x/y 为左上角，center 可直接用于点击
         log(item.label + " confidence=" + item.confidence +
             " x=" + item.x + " y=" + item.y +
             " width=" + item.width + " height=" + item.height +
-            " center=(" + Math.round(item.x + item.width / 2) +
-            "," + Math.round(item.y + item.height / 2) + ")");
+            " center=(" + item.center.x + "," + item.center.y + ")");
     });
     img.recycle();
 

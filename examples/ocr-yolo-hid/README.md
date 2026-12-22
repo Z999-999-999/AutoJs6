@@ -1,6 +1,6 @@
-# OCR / YOLO / HID 示例
+# OCR / YOLO / HID / IME 示例
 
-本目录是 OCR、YOLO、HID 三个可勾选功能模块的脚本示例，单独成夹、
+本目录是 OCR、YOLO、HID 三个可勾选功能模块与默认内置输入法（IME）的脚本示例，单独成夹、
 随仓库内置。每个 `.js` 都是可直接在 AutoJs6 里运行的完整脚本
 （`function main() { ... } main();`），不是代码片段；改掉脚本顶部
 标出的配置（模型路径、主控地址等）即可跑。
@@ -21,7 +21,8 @@
 - **勾选**：本体开发全开时直接跑；打包独立 APK 时在打包页勾选对应
   功能（脚本里出现 `ocr.` / `yolov8Api.` / `hidEvent.` 会自动预勾选，
   可手动增减）。未勾选却调用会抛 `FEATURE_NOT_INCLUDED`，脚本可用
-  `features.isAvailable("ocr" | "yolo" | "hid")` 预检——示例开头都做了。
+  `features.isAvailable("ocr" | "yolo" | "hid")` 预检——示例开头都做了；
+  `features.hidTransports()` 可查本包实际打包的 HID 通道子集。
 - **生命周期**：初始化只在脚本开头做一次，不要每次识别/检测都重新
   初始化；用完显式释放（`releaseAll()` / `release()` / `close()`），
   脚本停止时运行时也会自动兜底释放。
@@ -36,8 +37,10 @@
 默认 PP-OCRv6 small + NCNN，模型已打包进 APK assets，脚本不用传
 模型路径。示例用的是真机验证过的默认口径：`backend: "cpu"`
 （Vulkan 为 opt-in）、`useFp16: false`、`maxSideLen: 768`。识别
-结果项为 `{ label, confidence, x, y, width, height }`（左上角坐标 +
-宽高，中心点为 `x + width / 2, y + height / 2`）。自备模型时传
+结果项为 `{ label, confidence, x, y, width, height, center: {x, y} }`
+（左上角坐标 + 宽高 + 中心点，`center` 可直接用于点击）。注意
+`backend` 要显式传 `"cpu"`：未传时当前实现回退 `"auto"`（见
+SCRIPT-API-SPEC §7 清单第 1 条）。自备模型时传
 `modelsDir` 指向外部模型目录即可覆盖内置模型。
 
 ## YOLO（`yolo.js`）
@@ -54,7 +57,8 @@ bindCpu, useVulkan, labels)` 的 `labels` 顺序必须与训练时一致，
 `getLastRawStats()` 原始输出统计，再考虑改
 `config["preprocess"] = "stretch"` / `config["channelOrder"] = "bgr"`
 重新 init 对比。检测结果项为
-`{ name, confidence, left, top, right, bottom }`。
+`{ name, label, classId, confidence, left, top, right, bottom, width,
+height, center: {x, y} }`（`label` 是 `name` 别名）。
 
 ## HID（`hid.js`）
 
@@ -93,5 +97,7 @@ bindCpu, useVulkan, labels)` 的 `labels` 顺序必须与训练时一致，
 
 更完整的接口与打包说明见
 [`docs/ocr-yolo-hid/SCRIPT-API-SPEC.md`](../../docs/ocr-yolo-hid/SCRIPT-API-SPEC.md)、
+[`docs/ocr-yolo-hid/IME.md`](../../docs/ocr-yolo-hid/IME.md)、
 [`docs/ocr-yolo-hid/PACKAGING.md`](../../docs/ocr-yolo-hid/PACKAGING.md)、
+[`docs/ocr-yolo-hid/README.md`](../../docs/ocr-yolo-hid/README.md)（文档索引）、
 [`hid-host/README.md`](../../hid-host/README.md)。

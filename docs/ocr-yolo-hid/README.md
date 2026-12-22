@@ -1,24 +1,48 @@
-# OCR / YOLO / HID 内置功能
+# OCR / YOLO / HID / IME 内置功能
 
 AutoJs6 二开项目：单机版安卓自动化，OCR、YOLO、HID 可勾选内置，
-打包为单个 APK。脚本 API 参考 EasyClick 写法，脚本端传参。
+打包为单个 APK；双模式输入法（IME）默认内置。脚本 API 参考 EasyClick
+写法，脚本端传参。
 
-## 文档
+## 文档（现行口径）
 
-- [架构蓝图](ARCHITECTURE.md)
-- [脚本 API 规范](SCRIPT-API-SPEC.md)：`ocr` / `yolov8Api` / `hidEvent` / `bleEvent`
+- [脚本 API 规范](SCRIPT-API-SPEC.md)：`ocr.newOcr()` / `yolov8Api` /
+  `hidEvent` / `bleEvent` / `features` / `ime` 逐方法参数、默认值、
+  返回值与错误码（正式版，含已知不一致清单）
+- [内置双模式输入法](IME.md)：正常拼音模式 / 脚本模式、`ime` 接口
+- [功能勾选与单 APK 打包](PACKAGING.md)：project.json 勾选、8 模板矩阵、
+  权限、模型内嵌/外置、包体实测、全功能模板按勾选裁剪（§9）
+- [完成度与真机调试清单](STATUS.md)：验证状态与真机记录（诚实口径）
+- [CI 编译验证](CI.md)
+
+## 文档（历史/调研，口径可能陈旧）
+
+以下保留早期方案与调研过程，与现行实现冲突时以上面现行文档为准：
+
+- [架构蓝图](ARCHITECTURE.md)（方案草案，含已放弃的 ESP32/ONNX 设想）
 - [实施计划](IMPLEMENTATION-PLAN.md)
 - [Phase 0 验证清单](PHASE0-CHECKLIST.md)
+- [HID 安卓端 + 脚本桥接](HID-ANDROID-BRIDGE.md)（staging 说明，蓝牙等状态已过期）
+- [HID 开源方案调研](HID-RESEARCH.md)
 - [YOLO 插件核查](YOLO-PLUGIN-AUDIT.md)
-- [YOLO API 草案](YOLO-API-DRAFT.md)
-- [官方接口文档覆盖核查](OFFICIAL-API-COVERAGE.md)：官方 `api/` 209 页全索引与实现注册表对照、差异清单
+- [YOLO API 草案](YOLO-API-DRAFT.md)（已被脚本 API 规范 §3 取代）
+
+主控端（Ubuntu HID host）说明见 [`hid-host/README.md`](../../hid-host/README.md)。
 
 ## 示例
+
+`examples/ocr-yolo-hid/` 单独成夹、随仓库内置，每份都是可直接运行的完整脚本：
 
 - OCR：`examples/ocr-yolo-hid/ocr.js`（打包勾选：OCR）
 - YOLO：`examples/ocr-yolo-hid/yolo.js`（打包勾选：YOLO）
 - HID：`examples/ocr-yolo-hid/hid.js`（打包勾选：HID）
+- IME：`examples/ocr-yolo-hid/ime.js`（无需勾选，默认内置）
+- 综合：`examples/ocr-yolo-hid/ocr-yolo-hid.js`（OCR + YOLO + HID）
+- 冒烟：`examples/ocr-yolo-hid/wrapper-smoke.js`（无模型验证实例面/错误面）
+- 示例说明：`examples/ocr-yolo-hid/README.md`
 
 类型声明见 `types/autojs6-extensions.d.ts`，
 功能勾选配置 schema 见 `schemas/project-features.schema.json`。
-未勾选对应功能却调用接口会抛 `FEATURE_NOT_INCLUDED`。
+未勾选对应功能却调用入口接口会抛 `FEATURE_NOT_INCLUDED`，
+脚本可用 `features.isAvailable("ocr" | "yolo" | "hid")` 预检、
+`features.hidTransports()` 查本包打包的 HID 通道。

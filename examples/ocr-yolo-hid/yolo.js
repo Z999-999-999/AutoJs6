@@ -53,16 +53,19 @@ function main() {
     let result = yolov8s.detectBitmap(bitmap, []);
     log("yolo dets=" + result.length + " 耗时ms=" + (Date.now() - t0));
     result.forEach(function (item) {
-        // item: { name, confidence, left, top, right, bottom }
-        log(item.name + " confidence=" + item.confidence +
+        // item: { name, label, classId, confidence, left, top, right,
+        //         bottom, width, height, center:{x,y} }，label 是 name 别名
+        log(item.name + " classId=" + item.classId +
+            " confidence=" + item.confidence +
             " [" + item.left + "," + item.top + "," +
             item.right + "," + item.bottom + "]" +
-            " center=(" + Math.round((item.left + item.right) / 2) +
-            "," + Math.round((item.top + item.bottom) / 2) + ")");
+            " center=(" + Math.round(item.center.x) +
+            "," + Math.round(item.center.y) + ")");
     });
     if (result.length === 0) {
         // dets=0 时看原始输出诊断：shape/逐通道范围/top 分数，
         // 先确认类别数与预处理口径，再动阈值。
+        // 实例方法与全局 yolov8Api.getLastRawStats()（最近实例）等价
         log("rawStats:\n" + yolov8s.getLastRawStats());
     }
     bitmap.recycle();
