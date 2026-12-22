@@ -19,8 +19,8 @@ object ApkBuilderCompatibilityMatrixResolver {
     private const val SUPPORTED_SCHEMA_VERSION = 1L
     private const val UNIVERSAL_VARIANT = "inrt-universal"
     private const val VARIANT_PREFIX = "inrt-"
-    private const val TRUSTED_RELEASE_PATH_PREFIX =
-        "/SuperMonster003/AutoJs6-Plugin-APK-Builder-Template/releases/download/"
+    private val TRUSTED_RELEASE_PATH_PREFIX =
+        "/${PluginForkUrlRewriter.FORK_OWNER}/AutoJs6-Plugin-APK-Builder-Template/releases/download/"
 
     private val supportedAbis = linkedSetOf(
         "arm64-v8a",
@@ -129,7 +129,7 @@ object ApkBuilderCompatibilityMatrixResolver {
         val apkName = obj.stringValue("apkName")
             ?.takeIf { it.endsWith(".apk", ignoreCase = true) }
             ?: return null
-        val apkUrl = obj.stringValue("apkUrl")
+        val apkUrl = PluginForkUrlRewriter.rewrite(obj.stringValue("apkUrl"))
             ?.takeIf { isTrustedReleaseUrl(it, apkName) }
             ?: return null
         val apkSha256 = obj.stringValue("apkSha256")

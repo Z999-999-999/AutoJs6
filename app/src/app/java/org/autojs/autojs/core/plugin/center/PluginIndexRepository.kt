@@ -50,14 +50,14 @@ class PluginIndexRepository {
         // zh-CN: 旧格式的缓存 (v12 保留每个版本的全部 APK 资产, docs/feedback-680/ROADMAP.md P31.1): 不再读取, 新建当前缓存时以及 [clearCache] 时删除.
         private val LEGACY_CACHE_FILE_NAMES = listOf("autojs6_plugin_index_v11.json", "autojs6_plugin_index_v10.json")
 
-        private const val OFFICIAL_OWNER = "SuperMonster003"
+        private val OFFICIAL_OWNER = PluginForkUrlRewriter.FORK_OWNER
         private const val OFFICIAL_INDEX_REPO = "AutoJs6-Official-Plugins-Index"
         private const val OFFICIAL_INDEX_BRANCH = "main"
         private const val OFFICIAL_GENERATED_INDEX_PATH = "plugins.official.generated.json"
         private const val APK_BUILDER_REPO = "AutoJs6-Plugin-APK-Builder-Template"
         private const val APK_BUILDER_MATRIX_BRANCH = "master"
         private const val APK_BUILDER_MATRIX_PATH = "compat-matrix.json"
-        private const val THIRD_PARTY_OWNER = "SuperMonster003"
+        private val THIRD_PARTY_OWNER = PluginForkUrlRewriter.FORK_OWNER
         private const val THIRD_PARTY_REPO = "Auto.js-SDK-Plugins-Garage"
         private const val THIRD_PARTY_BRANCH = "main"
         private const val THIRD_PARTY_GENERATED_INDEX_PATH = "plugins.generated.json"
@@ -312,7 +312,7 @@ class PluginIndexRepository {
         internal fun releaseAssetOf(member: (String) -> Any?): PluginIndexReleaseAsset? {
             fun text(key: String): String? = (member(key) as? String)?.takeIf { it.isNotBlank() }
             val name = text("name")?.takeIf { it.endsWith(".apk", ignoreCase = true) } ?: return null
-            val url = text("browser_download_url") ?: text("downloadUrl") ?: text("apkUrl") ?: return null
+            val url = PluginForkUrlRewriter.rewrite(text("browser_download_url") ?: text("downloadUrl") ?: text("apkUrl")) ?: return null
             val size = when (val value = member("size")) {
                 is Number -> value.toLong()
                 is String -> value.trim().toLongOrNull()
@@ -346,18 +346,18 @@ class PluginIndexRepository {
             }
             return PluginIndexEntry(
                 packageName = packageName,
-                iconUrl = item.optString("iconUrl").takeIf { it.isNotBlank() }?.let(uri),
-                nightIconUrl = item.optString("nightIconUrl").takeIf { it.isNotBlank() }?.let(uri),
+                iconUrl = PluginForkUrlRewriter.rewrite(item.optString("iconUrl").takeIf { it.isNotBlank() })?.let(uri),
+                nightIconUrl = PluginForkUrlRewriter.rewrite(item.optString("nightIconUrl").takeIf { it.isNotBlank() })?.let(uri),
                 forceIgnoreLocalIcon = item.optBoolean("forceIgnoreLocalIcon", false),
                 iconBackgroundColor = PluginIconBackgroundPolicy.normalized(item.optString("iconBackgroundColor")),
                 nightIconBackgroundColor = PluginIconBackgroundPolicy.normalized(item.optString("nightIconBackgroundColor")),
                 title = item.optString("title").takeIf { it.isNotBlank() } ?: packageName,
                 description = cachedText(item, "description"),
                 instructionHardCoded = cachedText(item, "instructionHardCoded"),
-                instructionMarkdownUrl = cachedText(item, "instructionMarkdownUrl"),
+                instructionMarkdownUrl = PluginForkUrlRewriter.rewrite(cachedText(item, "instructionMarkdownUrl")),
                 author = cachedName(item, "author"),
                 collaborators = cachedStrings(item.optArray("collaborators")),
-                repository = PluginGitHubRepository.parse(item["repository"]),
+                repository = PluginForkUrlRewriter.rewriteRepository(PluginGitHubRepository.parse(item["repository"])),
                 engine = cachedName(item, "engine"),
                 variant = cachedName(item, "variant"),
                 engineId = cachedName(item, "engineId"),
@@ -378,12 +378,12 @@ class PluginIndexRepository {
             versionName = release.optString("versionName", "0.0.0"),
             versionCode = release.optLong("versionCode", 0L),
             versionDate = release.optString("versionDate").takeIf { it.isNotBlank() },
-            apkUrl = release.optString("apkUrl").takeIf { it.isNotBlank() },
+            apkUrl = PluginForkUrlRewriter.rewrite(release.optString("apkUrl").takeIf { it.isNotBlank() }),
             apkSha256 = release.optString("apkSha256").takeIf { it.isNotBlank() },
             apkSizeBytes = release.optLong("apkSizeBytes", -1L).takeIf { it > 0 },
             apkSignerSha256 = signerSha256List(release["apkSignerSha256"]),
             assets = release.optArray("assets").orEmpty().mapNotNull { asset -> cacheObject(asset)?.let { obj -> releaseAssetOf { obj[it] } } },
-            changelogUrl = release.optString("changelogUrl").takeIf { it.isNotBlank() },
+            changelogUrl = PluginForkUrlRewriter.rewrite(release.optString("changelogUrl").takeIf { it.isNotBlank() }),
             changelogText = release.optString("changelogText").takeIf { it.isNotBlank() },
             compatibilityMatrixMatched = release.optBoolean("compatibilityMatrixMatched", false),
             nativePageAlignment = PluginNativeAlignmentPolicy.parse(release["nativePageAlignment"]),
@@ -1133,7 +1133,7 @@ class PluginIndexRepository {
                 languageTag = languageTag,
                 keyCandidates = languageTag?.let(::languageTagToAndroidResourceDirs).orEmpty(),
             )
-            val instructionMarkdownUrl = selectLocalizedString(
+            val instructionMarkdownUrl = PluginForkUrlRewriter.rewrite(selectLocalizedString(
                 obj = obj,
                 scalarKey = "instructionMarkdownUrl",
                 localizedKey = "localizedInstructionMarkdownUrls",
@@ -1142,10 +1142,10 @@ class PluginIndexRepository {
                     ?.let(::languageTagToAndroidResourceDirs)
                     ?.map { it.replaceFirst("values", "raw") }
                     .orEmpty(),
-            )
+            ))
             val author = obj.optString("author").takeIf { it.isNotBlank() && !it.equals("null", true) }
-            val iconUrl = obj.optString("iconUrl").takeIf { it.isNotBlank() }?.toUri()
-            val nightIconUrl = obj.optString("nightIconUrl").takeIf { it.isNotBlank() }?.toUri()
+            val iconUrl = PluginForkUrlRewriter.rewrite(obj.optString("iconUrl").takeIf { it.isNotBlank() })?.toUri()
+            val nightIconUrl = PluginForkUrlRewriter.rewrite(obj.optString("nightIconUrl").takeIf { it.isNotBlank() })?.toUri()
             val forceIgnoreLocalIcon = obj.optBoolean("forceIgnoreLocalIcon", false)
             val engine = obj.optString("engine").takeIf { it.isNotBlank() && !it.equals("null", true) }
             val variant = obj.optString("variant").takeIf { it.isNotBlank() && !it.equals("null", true) }
@@ -1195,12 +1195,12 @@ class PluginIndexRepository {
                                 versionName = rel.optString("versionName", "0.0.0"),
                                 versionCode = rel.optLong("versionCode", 0L),
                                 versionDate = rel.optString("versionDate").takeIf { it.isNotBlank() },
-                                apkUrl = selectedAsset?.url ?: rel.optString("apkUrl").takeIf { it.isNotBlank() },
+                                apkUrl = selectedAsset?.url ?: PluginForkUrlRewriter.rewrite(rel.optString("apkUrl").takeIf { it.isNotBlank() }),
                                 apkSha256 = selectedAsset?.sha256 ?: rel.optString("apkSha256").takeIf { it.isNotBlank() },
                                 apkSizeBytes = if (selectedAsset != null) selectedAsset.sizeBytes else rel.optLong("apkSizeBytes", -1L).takeIf { it > 0 },
                                 apkSignerSha256 = selectedAsset?.signerSha256?.takeIf { it.isNotEmpty() } ?: signerSha256List(rel.opt("apkSignerSha256")),
                                 assets = assets,
-                                changelogUrl = rel.optString("changelogUrl").takeIf { it.isNotBlank() },
+                                changelogUrl = PluginForkUrlRewriter.rewrite(rel.optString("changelogUrl").takeIf { it.isNotBlank() }),
                                 changelogText = rel.optString("changelogText").takeIf { it.isNotBlank() },
                                 compatibilityMatrixMatched = rel.optBoolean("compatibilityMatrixMatched", false),
                                 nativePageAlignment = PluginNativeAlignmentPolicy.parse(rel.opt("nativePageAlignment")),
@@ -1224,7 +1224,7 @@ class PluginIndexRepository {
                 instructionMarkdownUrl = instructionMarkdownUrl,
                 author = author,
                 collaborators = collaborators,
-                repository = PluginGitHubRepository.parse(obj.opt("repository")),
+                repository = PluginForkUrlRewriter.rewriteRepository(PluginGitHubRepository.parse(obj.opt("repository"))),
                 engine = engine,
                 variant = variant,
                 engineId = engineId,
