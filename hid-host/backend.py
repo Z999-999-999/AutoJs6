@@ -182,6 +182,8 @@ class _Session:
         self.bulk_connected = False
         self.bulk_connected_at = None
         self.last_hello_at = None
+        self.hello_identity = {}
+        self.app_disconnected_at = None
         self.usb_channel_state = DeviceManager._blank_channel()
         self.usb_channel_state.update(
             reported=True, connected=True,
@@ -234,6 +236,12 @@ class DeviceManager:
         self._channels = {name: self._blank_channel()
                           for name in ("usb", "network", "ble")}
         self._reported = {}
+        # Disconnect visibility: per-device last disconnect + ghost
+        # rows for phones that vanished (cable pulled) so the panel
+        # still shows WHICH device dropped, when and why.
+        self._device_disconnects = {}
+        self._recent_disconnects = collections.deque(maxlen=20)
+        self._ghost_rows = {}
 
     # Compat views (first session) for older callers/tests.
     @property
@@ -428,6 +436,11 @@ class DeviceManager:
         }
 
     def _channel_drop_locked(self, name, ch, reason):
+        ident = ch.get("device") or {}
+        code = self._reason_code(reason, name)
+        self._record_disconnect_locked(
+            (self._key_of(ident) if ident.get("vid") else None),
+            ident, name, code)
         duration = (round(time.time() - ch["connected_at"], 1)
                     if ch["connected_at"] is not None else None)
         ch["last_disconnect"] = {
@@ -777,9 +790,29 @@ class DeviceManager:
                 usb["bulkDurationSeconds"] = usb.get("durationSeconds")
                 usb["lastHelloAt"] = usb.get("lastSeen")
             row["channels"] = per
+            hello = session.hello_identity if session else {}
+            row["helloIdentity"] = dict(hello)
+            row["displayName"] = self._device_label(
+                self._ident_of(row), hello, row)
+            disc = (self._device_disconnects.get(row.get("key"))
+                    or self._device_disconnects.get(
+                        (row.get("key") or "") + ":app"))
+            row["lastDisconnect"] = disc
+            row["disconnected"] = bool(
+                row.get("ghost") or (disc and session is None))
 
     def _split_devices_locked(self):
-        rows = self._classify_locked(self._devices)
+        present = list(self._devices)
+        present_keys = {self._key_of(self._ident_of(d))
+                        for d in present}
+        for key, ghost in list(self._ghost_rows.items()):
+            if key in present_keys:
+                self._ghost_rows.pop(key, None)
+                continue
+            g = dict(ghost)
+            g["ghost"] = True
+            present.append(g)
+        rows = self._classify_locked(present)
         self._device_channels_locked(rows)
         phones = [r for r in rows if r["kind"] != "other"]
         others = [r for r in rows if r["kind"] == "other"]
@@ -828,6 +861,7 @@ class DeviceManager:
                 "serverTime": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                 "connection": self._connection_locked(),
                 "channels": self._channels_locked(),
+                "recentDisconnects": list(self._recent_disconnects)[:5],
                 "lastError": self._last_error,
                 "logCount": len(self._logs),
             }
@@ -977,6 +1011,84 @@ class DeviceManager:
         except Exception:
             pass
 
+    _REASON_LABELS = {
+        "usb-disappeared": "USB 设备消失（线材断开/接触不良）",
+        "app-channel-closed": "App 通道断开（bulk 关闭）",
+        "ws-heartbeat-timeout": "WS 心跳超时",
+        "ble-disconnected": "蓝牙断开",
+        "network-disconnected": "WS 断开",
+        "reset": "手动重置",
+        "manual": "手动操作",
+    }
+
+    @classmethod
+    def _reason_code(cls, reason, channel="usb"):
+        text = str(reason or "")
+        if "disappeared" in text or "usb device" in text.lower():
+            return "usb-disappeared"
+        if "heartbeat" in text:
+            return "ws-heartbeat-timeout"
+        if channel == "ble":
+            return "ble-disconnected"
+        if channel == "network":
+            return "network-disconnected"
+        if "bulk" in text or "app" in text.lower():
+            return "app-channel-closed"
+        if text in ("reset", "both switches off"):
+            return "reset"
+        return text or "manual"
+
+    def _device_label(self, ident, hello=None, row=None):
+        hello = hello or {}
+        name = (hello.get("deviceName") or hello.get("name")
+                or hello.get("model")
+                or (row or {}).get("product")
+                or (ident or {}).get("product"))
+        serial = (hello.get("serial") or (ident or {}).get("serial")
+                  or (row or {}).get("serial"))
+        parts = [str(name)] if name else []
+        if serial:
+            parts.append("SN %s" % serial)
+        if not parts and ident:
+            parts.append("%s:%s" % (ident.get("vid"), ident.get("pid")))
+        return " · ".join(parts) or "未知设备"
+
+    def _record_disconnect_locked(self, key, ident, channel, reason,
+                                  hello=None, row=None, ghost=False):
+        code = self._reason_code(reason, channel)
+        entry = {
+            "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "ts": time.time(), "channel": channel,
+            "reason": code,
+            "reasonLabel": self._REASON_LABELS.get(code, code),
+            "detail": str(reason or ""),
+            "device": dict(ident or {}),
+            "label": self._device_label(ident, hello, row),
+        }
+        if key:
+            self._device_disconnects[key] = entry
+            if ghost and row is not None:
+                self._ghost_rows[key] = dict(row)
+        self._recent_disconnects.appendleft(entry)
+        self._log("device-disconnect", entry)
+        return entry
+
+    def _record_reconnect_locked(self, key, ident, channel,
+                                 hello=None, row=None):
+        prev = self._device_disconnects.pop(key, None)
+        self._ghost_rows.pop(key, None)
+        if prev is None:
+            return None
+        downtime = round(time.time() - prev["ts"], 1)
+        entry = {"channel": channel, "device": dict(ident or {}),
+                 "label": self._device_label(ident, hello, row),
+                 "downtimeSeconds": downtime,
+                 "previousReason": prev["reason"],
+                 "previousReasonLabel": prev["reasonLabel"],
+                 "disconnectedAt": prev["time"]}
+        self._log("device-reconnect", entry)
+        return entry
+
     def _teardown_locked(self, session, reason, suppress=False):
         """Detach one session (caller closes it); others untouched."""
         self._sessions.pop(session.key, None)
@@ -999,6 +1111,17 @@ class DeviceManager:
                     "serial:%s" % session.ident["serial"])
         self._sync_state_locked()
         self._log("disconnect", dict(self._last_disconnect))
+        if reason not in ("reset", "both switches off"):
+            row = next((dict(d) for d in self._devices
+                        if self._ident_matches(session.ident, d)), None)
+            if row is None:
+                row = dict(session.ident, accessory=True,
+                           product=session.hello_identity.get("model")
+                           or session.info.get("product")
+                           if session.info else None)
+            self._record_disconnect_locked(
+                session.key, session.ident, "usb", reason,
+                hello=session.hello_identity, row=row, ghost=True)
         return session
 
     # -- built-in USB channel per session ------------------------------------
@@ -1046,6 +1169,12 @@ class DeviceManager:
                            "device": dict(session.ident)})
             error = self._serve_bulk(session, channel, stop)
             with self._lock:
+                if session.bulk_connected and session.app_listening:
+                    session.app_disconnected_at = time.time()
+                    self._record_disconnect_locked(
+                        session.key + ":app", session.ident, "usb",
+                        "app-channel-closed: %s" % (error or "EOF"),
+                        hello=session.hello_identity)
                 session.bulk_connected = False
                 session.bulk_connected_at = None
             try:
@@ -1140,8 +1269,18 @@ class DeviceManager:
             if calib:
                 ch["calibration"] = dict(calib)
             if raw.get("type") in ("hello", "screen"):
+                for field in ("deviceName", "name", "model",
+                              "manufacturer", "serial"):
+                    if raw.get(field):
+                        session.hello_identity[field] = str(raw[field])
                 if not session.bulk_connected:
                     session.bulk_connected_at = time.time()
+                    self._record_reconnect_locked(
+                        session.key + ":app", session.ident, "usb",
+                        hello=session.hello_identity)
+                    self._record_reconnect_locked(
+                        session.key, session.ident, "usb",
+                        hello=session.hello_identity)
                 session.bulk_connected = True
                 session.last_hello_at = time.time()
                 self._log("usb-" + str(raw.get("type")),
@@ -1864,12 +2003,13 @@ function renderDevices(){
   devices.map(v=>{const a=v.action||{label:'-',enabled:false,reason:''};
    return '<tr class="'+(selected.has(v.id)?'selected':'')+'"><td><input type="checkbox" '+(selected.has(v.id)?'checked':'')+' onchange="toggleSel(\''+esc(v.id)+'\',this.checked)"></td>'+
    '<td class="mono">'+esc(v.vid)+':'+esc(v.pid)+'</td><td>'+kindPill(v)+'</td>'+
-   '<td>'+esc(devName(v))+'</td><td class="mono">'+esc(v.serial||'-')+'</td>'+
+   '<td>'+esc(v.displayName||devName(v))+(v.disconnected&&v.lastDisconnect?'<br><span class="pill err" title="'+esc(v.lastDisconnect.detail||'')+'">已断开 '+esc(v.lastDisconnect.time)+' · '+esc(v.lastDisconnect.reasonLabel)+'</span>':v.lastDisconnect?'<br><span class="hint">上次断开 '+esc(v.lastDisconnect.time)+' · '+esc(v.lastDisconnect.reasonLabel)+'</span>':'')+'</td><td class="mono">'+esc(v.serial||'-')+'</td>'+
    '<td>'+(v.adbInterface?'<span class="pill on">accessory+adb</span>':'<span class="pill off">-</span>')+'</td>'+
    '<td>'+(v.hidRegistered?'<span class="pill on">已注册</span>':'<span class="pill off">未注册</span>')+'</td>'+
    '<td>'+chanCell(v)+'</td>'+
    '<td>'+rowButtons(v)+'</td></tr>'}).join('')+'</table></div>'}
-function rowButtons(v){const dis=busy?'disabled':'';
+function rowButtons(v){if(v.ghost)return '<span class="pill err">已断开（设备不在 USB 上）</span><div class="hint">检查线材/插口，重新插上后自动恢复显示</div>';
+ const dis=busy?'disabled':'';
  const hidBtn=v.hidRegistered
   ?'<button class="small" '+dis+' title="注销 HID（不影响 App 通道监听）" onclick="rowHid(\''+esc(v.id)+'\',false)">注销 HID</button>'
   :'<button class="small primary" '+dis+' title="主控侧注册虚拟触摸/键盘，手机不弹窗'+(v.kind==='accessory'?'':'；普通模式先切配件模式')+'" onclick="rowHid(\''+esc(v.id)+'\',true)">注册 HID</button>';
@@ -1904,6 +2044,9 @@ function usbCard(ch){const hid=ch.hidRegisteredCount||0,bulk=ch.bulkConnectedCou
  const st=hid?('HID 注入 '+hid+' 台已注册'):'HID 注入 未注册';
  const extra='<span class="pill on">HID 注入</span> 不弹窗 · '+hid+' 台<br><span class="pill blue">App 通道</span> 已连接 '+bulk+' 台'+(wait?'<br><span class="pill warn">App 通道</span> 等待连接 '+wait+' 台（首次需手机点允许）':'')+(ch.lastHelloAt?'<br>最近 hello '+esc(ch.lastHelloAt):'')+'<br>断线 '+(ch.disconnectCount||0)+' 次';
  return '<div class="card"><div class="num" style="font-size:19px">USB 通道（内置）</div><div class="lab">'+st+'</div><div class="extra">'+extra+'</div></div>'}
+function recentDisc(){const list=status.recentDisconnects||[];
+ if(!list.length)return '暂无断连记录';
+ return list.map(d=>'<span class="pill err">已断开</span> '+esc(d.label)+' · '+esc(d.channel)+' · '+esc(d.reasonLabel)+' · '+esc(d.time)).join('<br>')}
 async function refresh(){try{const r=await fetch('/api/status');status=await r.json();
  if(!status.scanned&&!autoScanned){autoScanned=true;try{await apiRaw('/api/scan',{})}catch(e){}
   const r2=await fetch('/api/status');status=await r2.json()}
@@ -1915,7 +2058,7 @@ async function refresh(){try{const r=await fetch('/api/status');status=await r.j
  $('cards').innerHTML=
   '<div class="card"><div class="num">'+(o.deviceCount??0)+'</div><div class="lab">手机设备</div><div class="extra">accessory 在线 '+(o.usbOnline??0)+' 台 · 已激活会话 '+(o.sessionCount??0)+' 个（每台独立）· 其他 USB '+(o.otherCount??0)+' 台（已折叠）</div></div>'+
   usbCard(ch.usb||{})+chanCard('WS network 通道',ch.network||{})+chanCard('BLE 通道',ch.ble||{})+
-  '<div class="card"><div class="num">'+(o.disconnectTotal??0)+'</div><div class="lab">累计断线次数</div><div class="extra">'+(o.usbExternal?'外部 serve-usb 还在上报，请停掉它':'单进程运行，面板可直接激活注入')+'</div></div>';
+  '<div class="card"><div class="num">'+(o.disconnectTotal??0)+'</div><div class="lab">累计断线次数</div><div class="extra">'+recentDisc()+'</div></div>';
  devices=status.devices||[];otherDevices=status.otherDevices||[];
  const ids=new Set(devices.map(v=>v.id));
  [...selected].forEach(id=>{if(!ids.has(id))selected.delete(id)});
