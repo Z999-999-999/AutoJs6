@@ -1498,7 +1498,8 @@ class DeviceManager:
                         raw = json.loads(line)
                     except ValueError:
                         raw = {}
-                    if isinstance(raw, dict) and raw.get("type") \
+                    if isinstance(raw, dict) and (raw.get("cmd")
+                            or raw.get("type")) \
                             not in ("hello", "screen", "ping",
                                     "stopAll", "setOffset"):
                         ack = {"id": raw.get("id"), "ok": False,
@@ -1507,11 +1508,14 @@ class DeviceManager:
                 if ack is None:
                     with session.exec_lock:
                         ack = handle_line(session.executor, line)
+                # Mark bulk state before the ACK: the phone shows
+                # "connected" as soon as the hello ACK lands, so the
+                # panel must already have bulkConnected/lastHelloAt.
+                self._note_usb_command(session, line)
                 try:
                     channel.write(encode_message(ack))
                 except Exception as exc:
                     return str(exc)
-                self._note_usb_command(session, line)
         return None
 
     def _note_usb_command(self, session, line) -> None:
@@ -1529,9 +1533,14 @@ class DeviceManager:
             calib = getattr(session.executor, "calibration", None)
             if calib:
                 ch["calibration"] = dict(calib)
-            if raw.get("type") in ("hello", "screen"):
+            # Phone frames use "cmd" (HidJson.hello/screen), panel
+            # inject uses "type"; commands.parse accepts both, and
+            # this state marking must too -- checking only "type"
+            # ACKed hello fine but never set bulkConnected.
+            ctype = raw.get("cmd") or raw.get("type")
+            if ctype in ("hello", "screen"):
                 for field in ("deviceName", "name", "model",
-                              "manufacturer", "serial"):
+                              "manufacturer", "serial", "deviceId"):
                     if raw.get(field):
                         session.hello_identity[field] = str(raw[field])
                 if not session.bulk_connected:
@@ -1545,7 +1554,7 @@ class DeviceManager:
                 session.bulk_connected = True
                 session.app_requested_at = None
                 session.last_hello_at = time.time()
-                self._log("usb-" + str(raw.get("type")),
+                self._log("usb-" + str(ctype),
                           {"device": dict(session.ident),
                            "calibration": calib})
 
