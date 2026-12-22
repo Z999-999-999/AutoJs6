@@ -1099,7 +1099,7 @@ class TestBackendRowActionsAndSelection(unittest.TestCase):
         self.assertEqual(status["overview"]["otherCount"], 1)
         phone = rows["339b"]
         self.assertEqual(phone["kind"], "phone")
-        self.assertEqual(phone["id"], "339b:107d:S1")
+        self.assertEqual(phone["id"], "339b:107d:S1::")
         self.assertEqual(phone["action"]["type"], "activate")
         self.assertTrue(phone["action"]["enabled"])
         self.assertTrue(phone["activatable"])
@@ -1245,12 +1245,18 @@ class TestPerDeviceChannels(unittest.TestCase):
             manager.status()["channels"]["network"]["connected"])
 
     def _built_in_session(self, manager, ident=None):
-        manager._state = "active"
-        usb = manager._channels["usb"]
-        usb.update(reported=True, connected=True,
-                   connected_at=__import__("time").time(),
-                   peer="aoa-bulk (built-in)",
-                   built_in_session=True, device=ident)
+        # Real per-device session (dry-run recording device) for the
+        # accessory row ident points at (default: sole accessory).
+        manager.dry_run = True
+        rows = [d for d in manager._devices if d.get("accessory")]
+        row = rows[0]
+        if ident and ident.get("serial"):
+            row = next(d for d in rows
+                       if d.get("serial") == ident["serial"])
+        manager.activate(confirm=True, device={
+            "vid": row["vid"], "pid": row["pid"],
+            "serial": row.get("serial"), "bus": row.get("bus"),
+            "address": row.get("address")})
 
     def test_built_in_usb_lands_on_accessory_row(self):
         # Regression: panel session activated from the normal-mode
@@ -1277,13 +1283,14 @@ class TestPerDeviceChannels(unittest.TestCase):
         self.assertFalse(rows["AAA"]["channels"]["usb"]["reported"])
 
     def test_built_in_usb_ambiguous_accessory_no_borrowing(self):
-        # Two accessory phones, no serial identity: attribute to
-        # none rather than guessing / showing on both.
+        # Two accessory phones: activating one shows USB connected
+        # on its row only, never borrowed by the other.
         acc_b = dict(self._A, serial="BBB", product="PhoneB")
         manager = self._manager_with([dict(self._A), acc_b])
         self._built_in_session(manager)
-        for row in manager.status()["devices"]:
-            self.assertFalse(row["channels"]["usb"]["reported"])
+        rows = {r["serial"]: r for r in manager.status()["devices"]}
+        self.assertTrue(rows["AAA"]["channels"]["usb"]["connected"])
+        self.assertFalse(rows["BBB"]["channels"]["usb"]["reported"])
 
     def test_panel_has_channel_column(self):
         page = backend._PANEL_HTML
@@ -1405,3 +1412,143 @@ class TestSingleProcessPanel(unittest.TestCase):
             self.assertNotEqual(manager.status()["state"], "active")
         finally:
             manager.shutdown()
+
+
+class TestMultiDeviceSessions(unittest.TestCase):
+    """每台手机独立 HID 会话：同时激活/注入/重置互不干扰。"""
+
+    _A = {"vid": "18d1", "pid": "2d01", "accessory": True,
+          "product": "PhoneA", "serial": "AAA", "bus": 1, "address": 5,
+          "interfaceClasses": ["ff"]}
+    _B = {"vid": "18d1", "pid": "2d01", "accessory": True,
+          "product": "PhoneB", "serial": "BBB", "bus": 1, "address": 6,
+          "interfaceClasses": ["ff"]}
+    _C = {"vid": "339b", "pid": "107d", "accessory": False,
+          "product": "PhoneC", "serial": "CCC", "bus": 1, "address": 7,
+          "interfaceClasses": ["ff", "06"]}
+
+    def _manager(self, devices):
+        manager = backend.DeviceManager(dry_run=True, screen_w=1080,
+                                        screen_h=2400)
+        manager._devices = [dict(d) for d in devices]
+        manager._scanned = True
+        manager._state = "scanned"
+        return manager
+
+    @staticmethod
+    def _target(row):
+        return {"vid": row["vid"], "pid": row["pid"],
+                "serial": row.get("serial"), "bus": row.get("bus"),
+                "address": row.get("address")}
+
+    def test_two_sessions_independent_inject_and_reset(self):
+        manager = self._manager([self._A, self._B, self._C])
+        ra = manager.activate(confirm=True, device=self._target(self._A))
+        rb = manager.activate(confirm=True, device=self._target(self._B))
+        self.assertEqual(ra["sessionCount"], 1)
+        self.assertEqual(rb["sessionCount"], 2)
+        # Normal-mode third phone is not blocked by existing sessions.
+        rows = {r["serial"]: r for r in manager.status()["devices"]}
+        self.assertTrue(rows["AAA"]["sessionActive"])
+        self.assertTrue(rows["BBB"]["sessionActive"])
+        self.assertEqual(rows["CCC"]["action"]["type"], "activate")
+        self.assertTrue(rows["CCC"]["action"]["enabled"])
+        self.assertIn("普通 USB 模式不能直接注册 HID",
+                      rows["CCC"]["action"]["reason"])
+        # Inject routes to each own executor/device.
+        manager.inject({"type": "click", "x": 10, "y": 20},
+                       device=self._target(self._A))
+        manager.inject({"type": "click", "x": 30, "y": 40},
+                       device=self._target(self._B))
+        sessions = manager._sessions
+        dev_a = sessions["serial:AAA"].device
+        dev_b = sessions["serial:BBB"].device
+        self.assertIsNot(dev_a, dev_b)
+        self.assertEqual(len([e for e in dev_a.events
+                              if e[0] == "touch"]), 2)  # down+up
+        self.assertEqual(len([e for e in dev_b.events
+                              if e[0] == "touch"]), 2)
+        # Ambiguous no-target inject asks to check a device.
+        with self.assertRaises(backend.BackendError) as ctx:
+            manager.inject({"type": "click", "x": 1, "y": 2})
+        self.assertIn("勾选", str(ctx.exception))
+        # Per-device offset.
+        manager.set_offset(5, -3, device=self._target(self._A))
+        self.assertEqual(sessions["serial:AAA"].executor.offset_x, 5)
+        self.assertEqual(sessions["serial:BBB"].executor.offset_x, 0)
+        # Reset A only; B keeps injecting.
+        result = manager.reset(device=self._target(self._A))
+        self.assertEqual(result["sessionCount"], 1)
+        self.assertTrue(manager.inject(
+            {"type": "click", "x": 1, "y": 2},
+            device=self._target(self._B))["ok"])
+        with self.assertRaises(backend.BackendError):
+            manager.inject({"type": "click", "x": 1, "y": 2},
+                           device=self._target(self._A))
+        manager.shutdown()
+
+    def test_batch_activate_each_and_channel_attribution(self):
+        manager = self._manager([self._A, self._B])
+        for row in (self._A, self._B):  # panel batch = per-device calls
+            self.assertTrue(manager.activate(
+                confirm=True, device=self._target(row))["device"])
+        status = manager.status()
+        self.assertEqual(status["sessionCount"], 2)
+        rows = {r["serial"]: r for r in status["devices"]}
+        for serial in ("AAA", "BBB"):
+            self.assertTrue(rows[serial]["channels"]["usb"]["connected"])
+            self.assertEqual(
+                rows[serial]["channels"]["usb"]["device"]["serial"],
+                serial)
+        # WS report with identity lands only on its row.
+        manager.report_channel(
+            "network", "connected", peer="ws-b",
+            device={"vid": "18d1", "pid": "2d01", "serial": "BBB"})
+        rows = {r["serial"]: r for r in manager.status()["devices"]}
+        self.assertTrue(rows["BBB"]["channels"]["network"]["connected"])
+        self.assertFalse(rows["AAA"]["channels"]["network"]["reported"])
+        manager.shutdown()
+
+    def test_auto_takeover_all_accessory_reset_suppresses_one(self):
+        manager = self._manager([self._A, self._B, self._C])
+        manager._maybe_auto_takeover()
+        # Both accessory phones taken over; normal C never switched.
+        self.assertEqual(manager.status()["sessionCount"], 2)
+        manager.reset(device=self._target(self._A))
+        manager._maybe_auto_takeover()
+        # A stays down (manual reset), B untouched.
+        self.assertEqual(manager.status()["sessionCount"], 1)
+        self.assertIn("serial:BBB", manager._sessions)
+        manager.shutdown()
+
+    def test_find_accessory_by_serial_and_bus_address(self):
+        class FakeDev:
+            def __init__(self, serial, bus, address):
+                self.idVendor = 0x18D1
+                self.idProduct = 0x2D01
+                self.iSerialNumber = 3
+                self._serial = serial
+                self.bus = bus
+                self.address = address
+        devs = [FakeDev("AAA", 1, 5), FakeDev("BBB", 1, 6)]
+
+        class FakeCore:
+            @staticmethod
+            def find(find_all=False, idVendor=None, idProduct=None):
+                return [d for d in devs
+                        if idVendor in (None, d.idVendor)
+                        and idProduct in (None, d.idProduct)]
+
+        class FakeUtil:
+            @staticmethod
+            def get_string(dev, index):
+                return dev._serial
+        with unittest.mock.patch.object(
+                aoa_hid, "_import_pyusb",
+                return_value=(FakeCore, FakeUtil)):
+            by_serial = aoa_hid.AoaDevice.find_accessory(serial="BBB")
+            self.assertEqual(by_serial._dev.address, 6)
+            by_addr = aoa_hid.AoaDevice.find_accessory(bus=1, address=5)
+            self.assertEqual(by_addr._dev._serial, "AAA")
+            with self.assertRaises(aoa_hid.AoaError):
+                aoa_hid.AoaDevice.find_accessory(serial="ZZZ")

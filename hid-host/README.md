@@ -147,7 +147,7 @@ python3 -m unittest discover -s tests -v
 ```bash
 # 只需启动这一个进程：面板 + 内置 USB 直连通道（手机脚本 transport:"usb" 直连本进程），
 # 不再需要单独跑 serve-usb。启动即自动扫描；手机已在 accessory 模式会自动接管注册 HID
-# 并打开 bulk 通道（--no-auto-activate 可关），普通模式手机不会被自动切换，
+# 并打开 bulk 通道（--no-auto-activate 可关；多台 accessory 手机全部自动接管，每台独立会话），普通模式手机不会被自动切换，
 # 仍需在面板行内点「激活 / 注册 HID」并确认（切 accessory 可能断 adb）。
 python3 cli.py serve-backend --host 0.0.0.0 --port 8770
 # 浏览器打开 http://<主机IP>:8770/ ：概览卡片（手机数/三通道状态与时长/断线次数）、
@@ -157,7 +157,7 @@ python3 cli.py serve-backend --host 0.0.0.0 --port 8770
 python3 cli.py serve-backend --dry-run   # 无设备模拟，同样单进程
 ```
 
-API：`GET /api/status|health|logs?limit=&since=`、`POST /api/scan|activate|reset|inject|offset|calibrate/five-point|logs/clear`。`inject` 除 click/doubleClick/press/swipe/key/stopAll 外支持面板便捷动作 home/back/recents/openNotification/text（仅 ASCII，中文走剪贴板+paste Ctrl+V）/paste/setOffset，均走同一 CommandExecutor 真注入路径；面板进程与手机脚本 USB 通道共用同一 AoaDevice 会话与 CommandExecutor（命令串行执行不交错）；若旧 serve-usb 进程还在上报，面板顶部横幅提示停掉它，行内按钮保留为「接管激活」，不整页禁用。设备列表主表只含手机类设备，其他 USB 在 `otherDevices` 折叠返回，概览计数只算手机。日志带递增 `seq`，`since` 增量拉取实现实时尾随。状态含 `connection`：USB 是否已连接、连接起始时间与已持续时长、上次断线的时间/原因/该次持续时长与累计断线次数（面板每 5 秒自动刷新显示，断线同时进环形日志 `disconnect` 事件；断线在扫描发现设备消失、注入传输失败或重置时记录）。 状态另含 `channels{usb,network,ble}` 三通道同口径可见性（是否已连接/对端/连接起始与时长/最近心跳与心跳年龄/上次断线时间·原因·时长/累计断线次数）：USB 由后台直接观察；WS 与蓝牙是独立 `serve`/`serve-ble` 进程，启动时加 `--backend-url http://127.0.0.1:8770` 即向后台上报连接/心跳（20 秒）/断线/注入失败（`POST /api/channels/<通道>`，上报失败不影响注入），未上报的通道如实显示「未上报」；上报通道心跳超过 75 秒未到，后台在下次读状态时判定断线（原因 `heartbeat timeout`）并记日志。连接/断线/注入失败均进环形日志（`channel-connected`/`channel-disconnect`/`channel-inject-failed`，带时间戳）。
+API：`GET /api/status|health|logs?limit=&since=`、`POST /api/scan|activate|reset|inject|offset|calibrate/five-point|logs/clear`。`inject` 除 click/doubleClick/press/swipe/key/stopAll 外支持面板便捷动作 home/back/recents/openNotification/text（仅 ASCII，中文走剪贴板+paste Ctrl+V）/paste/setOffset，均走同一 CommandExecutor 真注入路径；每台手机一个独立会话（自己的 AoaDevice/CommandExecutor/bulk 通道线程/校准/offset），可同时激活多台、同时注入互不干扰；面板勾选哪台，手动操作/校准/重置就打到哪台（API 带 device:{vid,pid,serial,bus,address}，serial 优先、bus/address 兜底区分同为 18d1:2d01 的多台）；普通 USB 模式不能直接注册 HID（AOA 协议限制，HID 注册只在配件模式可用），行内「激活 / 注册 HID」一步切配件模式+注册，之后手动操作直接走 HID；若旧 serve-usb 进程还在上报，面板顶部横幅提示停掉它，行内按钮保留为「接管激活」，不整页禁用。设备列表主表只含手机类设备，其他 USB 在 `otherDevices` 折叠返回，概览计数只算手机。日志带递增 `seq`，`since` 增量拉取实现实时尾随。状态含 `connection`：USB 是否已连接、连接起始时间与已持续时长、上次断线的时间/原因/该次持续时长与累计断线次数（面板每 5 秒自动刷新显示，断线同时进环形日志 `disconnect` 事件；断线在扫描发现设备消失、注入传输失败或重置时记录）。 状态另含 `channels{usb,network,ble}` 三通道同口径可见性（是否已连接/对端/连接起始与时长/最近心跳与心跳年龄/上次断线时间·原因·时长/累计断线次数）：USB 由后台直接观察；WS 与蓝牙是独立 `serve`/`serve-ble` 进程，启动时加 `--backend-url http://127.0.0.1:8770` 即向后台上报连接/心跳（20 秒）/断线/注入失败（`POST /api/channels/<通道>`，上报失败不影响注入），未上报的通道如实显示「未上报」；上报通道心跳超过 75 秒未到，后台在下次读状态时判定断线（原因 `heartbeat timeout`）并记日志。连接/断线/注入失败均进环形日志（`channel-connected`/`channel-disconnect`/`channel-inject-failed`，带时间戳）。
 注入走与 WS/USB 相同的 `CommandExecutor`，未激活时拒绝注入。
 
 ## 真机验证清单（尚未执行）

@@ -407,28 +407,82 @@ class AoaDevice:
         self._registered = set()
 
     # -- discovery ------------------------------------------------------
+    @staticmethod
+    def _matches(dev, usb_util, serial=None, bus=None, address=None):
+        """Identity match for multi-device hosts: several phones in
+        accessory mode share 18d1:2d01, so serial (preferred) or
+        bus/address picks the intended one."""
+        if bus is not None and getattr(dev, "bus", None) != bus:
+            return False
+        if address is not None and getattr(dev, "address", None) != address:
+            return False
+        if serial:
+            index = getattr(dev, "iSerialNumber", 0)
+            value = None
+            if index:
+                try:
+                    value = usb_util.get_string(dev, index)
+                except Exception:
+                    value = None
+            if str(value or "") != str(serial):
+                return False
+        return True
+
     @classmethod
-    def find_accessory(cls, timeout_ms: int = 1000) -> "AoaDevice":
-        """Find a phone already in accessory mode (VID 0x18D1)."""
-        usb_core, _ = _import_pyusb()
-        for pid in ACCESSORY_PIDS:
-            dev = usb_core.find(idVendor=ACCESSORY_VID, idProduct=pid)
-            if dev is not None:
+    def find_accessory(cls, timeout_ms: int = 1000, serial=None,
+                       bus=None, address=None) -> "AoaDevice":
+        """Find a phone already in accessory mode (VID 0x18D1).
+
+        With serial/bus/address given, open that specific phone --
+        required when multiple accessory phones are attached."""
+        usb_core, usb_util = _import_pyusb()
+        for dev in usb_core.find(find_all=True, idVendor=ACCESSORY_VID):
+            if dev.idProduct not in ACCESSORY_PIDS:
+                continue
+            if cls._matches(dev, usb_util, serial, bus, address):
                 return cls(dev, timeout_ms=timeout_ms)
         raise AoaError(
-            "no AOA accessory device found (VID 0x18D1, PID 0x2D00/0x2D01); "
+            "no AOA accessory device found (VID 0x18D1, PID 0x2D00/0x2D01%s); "
             "check the USB cable, udev rules, and that start_accessory() "
-            "has switched the phone into accessory mode")
+            "has switched the phone into accessory mode"
+            % ((" serial=%s bus=%s address=%s" % (serial, bus, address))
+               if (serial or bus is not None or address is not None)
+               else ""))
 
     @classmethod
     def find_by_ids(cls, vid: int, pid: int,
-                    timeout_ms: int = 1000) -> "AoaDevice":
-        """Find a phone by its normal-mode VID/PID (before accessory switch)."""
-        usb_core, _ = _import_pyusb()
-        dev = usb_core.find(idVendor=vid, idProduct=pid)
-        if dev is None:
-            raise AoaError("no USB device %04x:%04x found" % (vid, pid))
-        return cls(dev, timeout_ms=timeout_ms)
+                    timeout_ms: int = 1000, serial=None,
+                    bus=None, address=None) -> "AoaDevice":
+        """Find a phone by normal-mode VID/PID (+ serial/bus/address
+        to disambiguate identical models) before accessory switch."""
+        usb_core, usb_util = _import_pyusb()
+        for dev in usb_core.find(find_all=True, idVendor=vid,
+                                 idProduct=pid):
+            if cls._matches(dev, usb_util, serial, bus, address):
+                return cls(dev, timeout_ms=timeout_ms)
+        raise AoaError("no USB device %04x:%04x found%s"
+                       % (vid, pid,
+                          (" serial=%s bus=%s address=%s"
+                           % (serial, bus, address))
+                          if (serial or bus is not None
+                              or address is not None) else ""))
+
+    @property
+    def identity(self) -> dict:
+        """{vid, pid, serial, bus, address} of the opened device."""
+        _, usb_util = _import_pyusb()
+        serial = None
+        index = getattr(self._dev, "iSerialNumber", 0)
+        if index:
+            try:
+                serial = usb_util.get_string(self._dev, index)
+            except Exception:
+                serial = None
+        return {"vid": "%04x" % self._dev.idVendor,
+                "pid": "%04x" % self._dev.idProduct,
+                "serial": serial,
+                "bus": getattr(self._dev, "bus", None),
+                "address": getattr(self._dev, "address", None)}
 
     # -- low-level control transfers ------------------------------------
     def _ctrl_out(self, request: int, value: int, index: int,
