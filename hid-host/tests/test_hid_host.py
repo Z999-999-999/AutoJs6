@@ -1680,3 +1680,25 @@ class TestAccessoryIdentityStable(unittest.TestCase):
         self.assertEqual(params["model"].default, "aoa-hid")
         self.assertEqual(params["serial"].default, "0001")
         self.assertEqual(params["uri"].default, "")
+
+
+class TestAppChannelRequest(unittest.TestCase):
+    def test_request_state_flow_until_hello(self):
+        manager = backend.DeviceManager(dry_run=True, screen_w=1080,
+                                        screen_h=2400)
+        manager.scan()
+        manager.register_hid(confirm=True)
+        manager.set_app_channel(False)
+        result = manager.request_app_channel()
+        self.assertTrue(result["requested"])
+        usb = manager.status()["devices"][0]["channels"]["usb"]
+        self.assertTrue(usb["appRequested"])
+        self.assertTrue(usb["appListening"])
+        self.assertTrue(usb["hidRegistered"])  # HID untouched
+        session = manager._first_session()
+        manager._note_usb_command(session, '{"type":"hello"}')
+        usb = manager.status()["devices"][0]["channels"]["usb"]
+        self.assertTrue(usb["bulkConnected"])
+        self.assertFalse(usb["appRequested"])
+        again = manager.request_app_channel()
+        self.assertTrue(again["alreadyConnected"])
