@@ -1850,7 +1850,7 @@ details{margin-top:10px}summary{cursor:pointer;font-size:13px;color:#475569}
    <button id="batchReset" class="danger" onclick="batch('reset')">批量重置（选中）</button>
    <button id="batchStop" onclick="batch('stopAll')">stopAll（选中）</button>
   </div>
-  <p class="hint">两个独立开关：①「注册 HID」是主控侧动作（切配件模式如需 + 注册虚拟触摸/键盘），<b>手机不弹窗</b>；②「App 通道」主控侧只是<b>开启监听等待手机 App 连接</b>，真正连接由手机脚本 hidEvent.init({transport:"usb"}) 发起、首次需在手机上点「允许」（勾默认后自动），<b>后台不能替手机点弹窗</b>。注销 HID 不关 App 通道，关 App 通道不影响 HID 注入；重置 = 两者都关。图例：<span class="pill on">HID 注入 已注册</span> <span class="pill blue">App 通道 已连接</span> <span class="pill warn">App 通道 等待连接</span> <span class="pill off">未开启</span></p>
+  <p class="hint">两个独立开关：①「注册 HID」是主控侧动作（切配件模式如需 + 注册虚拟触摸/键盘），<b>手机不弹窗</b>；②「App 通道」主控侧只是<b>开启监听等待手机 App 连接</b>，真正连接由手机脚本 hidEvent.init({transport:"usb"}) 发起、首次需在手机上点「允许」并勾「默认用于该 USB 配件」后，<b>重插免弹窗</b>（主控身份固定；换身份/重装 App/清数据需重勾一次），<b>后台不能替手机点弹窗</b>。注销 HID 不关 App 通道，关 App 通道不影响 HID 注入；重置 = 两者都关。图例：<span class="pill on">HID 注入 已注册</span> <span class="pill blue">App 通道 已连接</span> <span class="pill warn">App 通道 等待连接</span> <span class="pill off">未开启</span></p>
   <div id="devices"><div class="empty">正在自动扫描 USB 设备…</div></div>
   <details id="otherWrap" style="display:none"><summary id="otherSummary">其他 USB 设备</summary>
    <div id="otherDevices"></div>
