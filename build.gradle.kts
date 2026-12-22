@@ -201,10 +201,12 @@ tasks {
 
     register("assembleApkBuilderTemplateDistribution").configure {
         group = "build"
-        description = "Builds app release without built-in APK builder template and matching APK builder template plugin release."
+        description = "Builds app release with the built-in full-feature APK builder template (assets/runtime-kit/), " +
+            "verifies the template is inside the host APKs, and builds the matching APK builder template plugin release."
         dependsOn(
             ":app:generateRuntimeKit",
             ":app:packageAppRelease",
+            ":app:verifyAppReleaseBuiltInTemplate",
             ":plugins:apk-builder-template:packageRelease",
         )
     }

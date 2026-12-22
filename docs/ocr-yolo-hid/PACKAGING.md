@@ -82,6 +82,16 @@ CI 见 `.github/workflows/feature-templates.yml`：PR 与手动触发时
 蓝牙权限与勾选一致（勾选才有、未勾不得泄漏），包体写入 job summary。
 debug 包体用于模板间相对比较，release 包体仍以正式构建实测为准。
 
+本体内置模板（已落地，见 §8）：本体 APK 的 `assets/runtime-kit/` 内置
+**单个全功能 `ocr-yolo-hid` universal 模板**（含 dex-compiler 附加件与
+默认 keystore，与外置插件的 Runtime Kit 同布局），打包在本体进程内完成，
+不依赖外置插件。单模板覆盖全部 8 种勾选：勾选子集时产出包是超集
+（含未勾选功能与相应权限、包体更大），打包结果会明示这一警告，不静默；
+勾选超出模板（仅自定义部分模板构建会出现）时明确报错停打包，不产出
+缺功能包。需要精确裁剪包体时仍可装外置模板插件，或以
+`-Pfeature.ocr/yolo/hid` 显式构建部分模板的本体。内置多模板按
+templateId 精确选择为后续优化（8 模板合计体积过大，暂不内置）。
+
 ## 4. 权限差异清单
 
 基线权限（无障碍、悬浮窗、截图等）由上游模板决定，三功能在此之上
@@ -236,7 +246,25 @@ YOLO 降档/量化 > NCNN 算子裁剪与关 Vulkan > 代码裁剪。
    含取消勾选）；点「应用勾选并继续」把明确勾选手术式写回
    `project.json`（只替换 `features` 值域、其余字节不变，非法 JSON
    不写；写失败不阻塞打包），也可取消或按现状继续。
-3. 按 `templateId()` 选 CI 预构建 inrt 模板（离线模板随本体分发或按需下载）。
+3. 选模板：本体构建（`assemble` / `assembleApp*` / `packageApp*` /
+   `assembleApkBuilderTemplateDistribution`，即 CI 的本体产物）默认
+   `-Pfeature.*` 全开，`generateRuntimeKit` 产出的全功能 Runtime Kit
+   经 generated-assets 任务在同一次构建内嵌进本体
+   `assets/runtime-kit/`（依赖方向 app mergeAssets ← 内置任务 ←
+   generateRuntimeKit ← assembleInrtRelease，无循环）；打包页
+   `TemplateApkResolver` 优先内置模板，`BuiltInApkBuilder` 复用插件
+   builder 实现同进程打包（含产物签名/身份校验），keystore 创建/校验
+   同样同进程。仅当本体以
+   `-Pautojs.apkBuilder.includeBuiltInTemplate=false` 精简构建时才回退
+   外置插件。勾选与模板的覆盖关系由 `BuiltInTemplatePolicy` 判定
+   （勾选 ∪ 脚本扫描建议 ⊆ 模板才打包；超集明示警告，缺失明确报错）。
+   CI 的 distribution 任务依赖 `verifyAppReleaseBuiltInTemplate`
+   断言本体 APK 内含 `assets/runtime-kit/template.apk` 且
+   `featureTemplateId` 与构建选择一致（默认 `ocr-yolo-hid`，并校验
+   NCNN 库与 OCR 模型在模板内）。纯模板构建（`assembleInrt*`、单独
+   `generateRuntimeKit`、8 模板矩阵显式传参）默认仍为 `none` 模板，
+   inrt-slim 包体预算只量 `none` 模板：全功能模板被 size gate 显式
+   SKIP 并打印原因，`--update` 拒绝用全功能模板改写基线。
 4. 注入脚本；`embedModel` 时注入模型并写校验清单；改包名/应用名/图标；
    按 §4 校验最终 Manifest 权限与勾选一致（多权限即失败）。
 5. 签名输出单个 APK；记录模板 id、勾选、模型哈希到打包日志，
@@ -250,3 +278,6 @@ YOLO 降档/量化 > NCNN 算子裁剪与关 Vulkan > 代码裁剪。
 - 都不勾：调用三接口抛 `FEATURE_NOT_INCLUDED`，包体最小，无蓝牙权限。
 - 只勾 HID（usb/network）：无蓝牙权限；含 ble 时有蓝牙权限，蓝牙配对/注入真机验收待 biao 在场。
 - 8 模板 CI 构建全绿，包体增量与权限清单自动校验并回填 §7。
+- 本体不装外置插件即可打包：真机装本体（CI 本体产物）→ 打包页选项目
+  点打包不再报模板不可用 → 产出 APK 安装运行；全勾项目 OCR/YOLO/HID
+  可用，只勾子集时成功弹窗明示超集警告。

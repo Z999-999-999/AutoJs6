@@ -4,11 +4,9 @@ import android.content.Context
 import android.os.ParcelFileDescriptor
 import android.system.Os
 import android.system.OsConstants
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
 import org.autojs.plugin.apkbuilder.template.ApkKeyStoreRequest
 import org.autojs.plugin.apkbuilder.template.ApkKeyStoreResult
-import org.autojs.plugin.apkbuilder.template.ApkBuilderTemplatePluginIds
+import org.autojs.plugin.apkbuilder.template.impl.RemoteKeyStoreManager
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -86,16 +84,12 @@ object ApkBuilderKeyStoreClient {
         return runCatching {
             ParcelFileDescriptor.open(file, mode).use { descriptor ->
                 request.keyStoreFd = descriptor
-                runBlocking(Dispatchers.IO) {
-                    ApkBuilderTemplatePluginHost.manageKeyStore(
-                        context = context.applicationContext,
-                        request = request,
-                        preferredPackageName = ApkBuilderTemplatePluginIds.PACKAGE_NAME,
-                    )
-                } ?: ApkKeyStoreResult(
-                    status = ApkKeyStoreResult.STATUS_UNAVAILABLE,
-                    message = "The enabled official APK Builder plugin does not support keystore operations.",
-                )
+                // In-process: the host compiles the plugin's keystore
+                // manager (modules/apk-signer) directly, so creating or
+                // verifying a keystore needs no external plugin either.
+                // No plugin retry on failure: a half-written keystore file
+                // must not be written again through the same descriptor.
+                RemoteKeyStoreManager.execute(context.applicationContext, request)
             }
         }.getOrElse { error ->
             failed(error.message ?: error.toString())

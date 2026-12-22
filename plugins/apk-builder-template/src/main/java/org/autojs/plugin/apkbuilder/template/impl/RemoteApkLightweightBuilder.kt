@@ -287,7 +287,7 @@ class RemoteApkLightweightBuilder(
     private fun resolveSplashThemeReplacement(buildDir: File): Pair<Int, Int>? {
         return runCatching {
             val tableBlock = TableBlock.load(File(buildDir, "resources.arsc"))
-            val packageBlock = tableBlock.getOrCreatePackage(0x7f, BuildConfig.TEMPLATE_PACKAGE_NAME).also {
+            val packageBlock = tableBlock.getOrCreatePackage(0x7f, ApkBuilderTemplateAssets.TEMPLATE_PACKAGE_NAME).also {
                 tableBlock.currentPackage = it
             }
             val splashThemeId = packageBlock.getEntry("", "style", "AppTheme.Splash")?.resourceId ?: 0
@@ -387,7 +387,7 @@ class RemoteApkLightweightBuilder(
 
         val resourcesArsc = File(buildDir, "resources.arsc")
         val tableBlock = TableBlock.load(resourcesArsc)
-        val packageBlock = tableBlock.getOrCreatePackage(0x7f, BuildConfig.TEMPLATE_PACKAGE_NAME).also {
+        val packageBlock = tableBlock.getOrCreatePackage(0x7f, ApkBuilderTemplateAssets.TEMPLATE_PACKAGE_NAME).also {
             tableBlock.currentPackage = it
         }
         val iconPath = packageBlock
@@ -616,8 +616,8 @@ class RemoteApkLightweightBuilder(
 
     companion object {
         private const val BUFFER_SIZE = 256 * 1024
-        private const val TEMPLATE_APK_ASSET = ApkBuilderTemplateMetadata.TEMPLATE_APK_ASSET
-        private const val DEFAULT_KEY_STORE_ASSET = ApkBuilderTemplateMetadata.DEFAULT_KEY_STORE_ASSET
+        private const val TEMPLATE_APK_ASSET = ApkBuilderTemplateAssets.TEMPLATE_APK_ASSET
+        private const val DEFAULT_KEY_STORE_ASSET = ApkBuilderTemplateAssets.DEFAULT_KEY_STORE_ASSET
         private const val CONFIG_FILE_NAME = "project.json"
         private const val DEFAULT_MAIN_SCRIPT = "main.js"
         private const val DEFAULT_OUTPUT_APK = "remote-build.apk"

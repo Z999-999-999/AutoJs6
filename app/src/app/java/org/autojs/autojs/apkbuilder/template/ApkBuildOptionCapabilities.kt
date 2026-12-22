@@ -50,7 +50,12 @@ data class ApkBuildOptionCapabilities(
          * 会绑定插件, 不要在主线程调用.
          */
         @JvmStatic
-        fun resolveBlocking(context: Context): ApkBuildOptionCapabilities = runBlocking(Dispatchers.IO) {
+        fun resolveBlocking(context: Context): ApkBuildOptionCapabilities {
+            // With the built-in template the in-process builder runs, whose
+            // option support is this build's own (none of the three optional
+            // fields yet); do not bind an external plugin just to ask.
+            if (BuiltInApkBuilder.isAvailable(context)) return NONE
+            return runBlocking(Dispatchers.IO) {
             runCatching {
                 val resolved = ApkBuilderTemplatePluginHost.resolveRemoteBuilder(
                     context.applicationContext,
@@ -65,6 +70,7 @@ data class ApkBuildOptionCapabilities(
             }.onFailure {
                 Log.w(TAG, "resolving the APK Builder plugin capabilities failed", it)
             }.getOrDefault(NONE)
+            }
         }
 
         /** Same reading as the plugin host's other boolean capabilities. zh-CN: 与插件宿主读取其他布尔能力的方式相同. */

@@ -11,6 +11,7 @@ object ApkBuilderTemplateCapabilityKeys {
     const val TEMPLATE_SUPPORTED_ABIS = "apkBuilderTemplateSupportedAbis"
     const val TEMPLATE_PACKAGE_NAME = "apkBuilderTemplatePackageName"
     const val TEMPLATE_SHA256 = "apkBuilderTemplateSha256"
+    const val FEATURE_TEMPLATE_ID = "apkBuilderFeatureTemplateId"
     const val RUNTIME_KIT_ID = "runtimeKitId"
     const val RUNTIME_API_LEVEL = "runtimeApiLevel"
     const val RUNTIME_API_HASH = "runtimeApiHash"

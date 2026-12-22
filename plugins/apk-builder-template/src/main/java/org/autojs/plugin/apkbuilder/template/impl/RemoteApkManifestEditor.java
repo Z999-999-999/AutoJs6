@@ -144,7 +144,7 @@ class RemoteApkManifestEditor {
         if (!"authorities".equals(attr.name.data) || mPackageName == null || !(attr.value instanceof StringItem)) {
             return;
         }
-        ((StringItem) attr.value).data = ((StringItem) attr.value).data.replace(BuildConfig.TEMPLATE_PACKAGE_NAME, mPackageName);
+        ((StringItem) attr.value).data = ((StringItem) attr.value).data.replace(ApkBuilderTemplateAssets.TEMPLATE_PACKAGE_NAME, mPackageName);
     }
 
     private boolean shouldIgnoreComponentNode(String nodeName, String componentClassName) {
@@ -214,7 +214,7 @@ class RemoteApkManifestEditor {
                         && attr.value instanceof StringItem
                 ) {
                     String permissionName = ((StringItem) attr.value).data;
-                    if ((BuildConfig.TEMPLATE_PACKAGE_NAME + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION").equals(permissionName)) {
+                    if ((ApkBuilderTemplateAssets.TEMPLATE_PACKAGE_NAME + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION").equals(permissionName)) {
                         ((StringItem) attr.value).data = mPackageName + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION";
                         super.onAttr(attr);
                         return;

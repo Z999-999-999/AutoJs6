@@ -78,22 +78,39 @@ val buildConfigFieldNameIsInrt = "is${flavorNameInrt.uppercaseFirstChar()}"
 
 // Selectable feature packs (OCR / YOLO / HID). The host app flavor always
 // packages all three (本体开发全开); the inrt packaged-app template
-// packages none by default and only the ticked ones when a template build
-// passes them explicitly, e.g.
+// packages only the ticked ones when a template build passes them
+// explicitly, e.g.
 //   ./gradlew :app:assembleInrtRelease -Pfeature.ocr=true -Pfeature.hid=true
 // One source drives the inrt dependencies (below), the inrt BuildConfig
 // FEATURE_* fields and FeatureAppWiring's registry/providers, so the
-// three cannot drift apart. The default (none) template must stay within
-// the inrt-slim size budget (tools/size/inrt-size-budget.json): pulling
-// the engines + NCNN stub into every template is what the package gates
-// in Android CI reject.
+// three cannot drift apart.
+//
+// Default when no -Pfeature.* is passed: a host-packaging build (assemble /
+// assembleApp* / packageApp* / bundleApp* / the template distribution)
+// builds the FULL ocr-yolo-hid template, because that template is embedded
+// into the host APK (assets/runtime-kit/, see the built-in template block
+// below) and must cover every tick combination the build page can select;
+// a partial built-in template would silently ship packaged apps without a
+// ticked feature. A pure template build (assembleInrt*, generateRuntimeKit
+// alone, the 8-template matrix with explicit flags) keeps the none default,
+// which must stay within the inrt-slim size budget
+// (tools/size/inrt-size-budget.json).
+val apkBuilderTemplateDistributionTaskName = "assembleApkBuilderTemplateDistribution"
+val hostPackagingTaskRequested = gradle.startParameter.taskNames.any { taskName ->
+    val task = taskName.substringAfterLast(':')
+    task.equals(apkBuilderTemplateDistributionTaskName, ignoreCase = true) ||
+        task.equals("verifyAppReleaseBuiltInTemplate", ignoreCase = true) ||
+        task.equals("assemble", ignoreCase = true) ||
+        task.equals("build", ignoreCase = true) ||
+        Regex("(?i)^(assemble|package|bundle|install)App(Debug|Release)$").matches(task)
+}
 fun featureSelectionProperty(name: String): Boolean =
     providers.gradleProperty(name)
         .map { value ->
             value.trim().toBooleanStrictOrNull()
                 ?: throw GradleException("$name must be true or false; was '$value'")
         }
-        .orElse(false)
+        .orElse(hostPackagingTaskRequested)
         .get()
 val featureOcrInTemplate = featureSelectionProperty("feature.ocr")
 val featureYoloInTemplate = featureSelectionProperty("feature.yolo")
@@ -160,7 +177,6 @@ val supportedResourceLocales = setOf(
 )
 val apkFileExtension = utils.FILE_EXTENSION_APK
 val apkBuilderBuiltInTemplateAsset = "template.apk"
-val apkBuilderTemplateDistributionTaskName = "assembleApkBuilderTemplateDistribution"
 val imageQuantNativeLibraryFileName = "libpngquant_bridge.so"
 val openCvNativeLibraryFileName = "libopencv_java4.so"
 val openCvJavaApiAar = rootDir.resolve("libs/org-opencv-java-4_8_0/opencv-java-4.8.0.aar")
@@ -170,18 +186,18 @@ val apkBuilderTemplateDistributionRequested = providers.provider {
         taskName.substringAfterLast(':').equals(apkBuilderTemplateDistributionTaskName, ignoreCase = true)
     }
 }
-val apkBuilderIncludeBuiltInTemplateByProperty = providers.gradleProperty(apkBuilderIncludeBuiltInTemplateProperty)
+// Built-in template (docs/ocr-yolo-hid/PACKAGING.md section 8): the host APK
+// carries the inrt Runtime Kit under assets/runtime-kit/ and packages
+// standalone APKs in-process (BuiltInApkBuilder reuses the plugin builder
+// implementation), so the build page works with no external APK Builder
+// plugin installed. On by default, including the template distribution
+// build CI runs; -Pautojs.apkBuilder.includeBuiltInTemplate=false opts out
+// for a slim host that delegates packaging to the plugin.
+val apkBuilderIncludeBuiltInTemplate = providers.gradleProperty(apkBuilderIncludeBuiltInTemplateProperty)
     .map { value ->
         value.trim().lowercase().let { it !in setOf("false", "0", "no", "off") }
     }
-    .orElse(false)
-val apkBuilderIncludeBuiltInTemplate = providers.provider {
-    if (apkBuilderTemplateDistributionRequested.get()) {
-        false
-    } else {
-        apkBuilderIncludeBuiltInTemplateByProperty.get()
-    }
-}
+    .orElse(true)
 // LeakCanary is included in debug builds by default (docs/memory/ROADMAP.md D5 / T5); release builds never include it.
 // zh-CN: debug 构建默认包含 LeakCanary (docs/memory/ROADMAP.md D5 / T5); release 构建从不包含.
 val leakCanaryEnabled = providers.gradleProperty("autojs.leakcanary.enabled").orElse("true").get()
@@ -620,9 +636,10 @@ idea {
     }
 }
 
-if (apkBuilderIncludeBuiltInTemplate.get()) {
-    utils.registerTemplateApkCopy(project)
-}
+// The legacy registerTemplateApkCopy copied the inrt universal APK into
+// src/main/assets-app/template.apk after assembleInrtRelease, mutating the
+// source tree and only taking effect on the NEXT host build; the built-in
+// Runtime Kit below is a generated-assets task in the same build instead.
 
 ksp {
     // Room schema snapshots (every Room database has exportSchema = true) for migration regression tests and RoomDowngrade.
@@ -650,6 +667,70 @@ abstract class PackageRoomSchemasTask : DefaultTask() {
         val target = outputDirectory.get().asFile.resolve("db-schemas")
         target.deleteRecursively()
         schemaDirectory.get().asFile.copyRecursively(target)
+    }
+}
+
+// Built-in APK builder template (docs/ocr-yolo-hid/PACKAGING.md section 8):
+// the app flavor embeds the universal inrt Runtime Kit that
+// :app:generateRuntimeKit produces (template.apk + runtime-kit.json +
+// default_key_store.bks + dex-compiler add-on) under assets/runtime-kit/,
+// the exact layout the plugin builder reads, so BuiltInApkBuilder can run
+// the same builder implementation in-process. Dependency direction is
+// app mergeAssets <- this task <- generateRuntimeKit <- assembleInrtRelease:
+// the inrt flavor never depends on the app flavor, so there is no cycle.
+// The kit in a host-packaging build is the full ocr-yolo-hid template (the
+// feature defaults above); explicit -Pfeature.* flags make a partial
+// template, which the runtime policy reports instead of silently shipping
+// a packaged app without a ticked feature.
+abstract class PackageBuiltInRuntimeKitTask : DefaultTask() {
+
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val runtimeKitDirectory: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun copyRuntimeKit() {
+        val source = runtimeKitDirectory.get().asFile
+        listOf("template.apk", "runtime-kit.json", "default_key_store.bks").forEach { name ->
+            require(source.resolve(name).isFile) {
+                "Built-in Runtime Kit is missing $name under $source; " +
+                    "run :app:generateRuntimeKit or build without " +
+                    "-Pautojs.apkBuilder.includeBuiltInTemplate=false"
+            }
+        }
+        val target = outputDirectory.get().asFile.resolve("runtime-kit")
+        target.deleteRecursively()
+        source.copyRecursively(target)
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        // Only in host-packaging builds: a unit-test-only invocation must not
+        // drag assembleInrtRelease in through mergeAssets.
+        if (variant.flavorName == flavorNameApp && apkBuilderIncludeBuiltInTemplate.get() &&
+            hostPackagingTaskRequested
+        ) {
+            val packageBuiltInRuntimeKit = tasks.register<PackageBuiltInRuntimeKitTask>(
+                "package${variant.name.asGradleTaskNamePart()}BuiltInRuntimeKitAssets",
+            ) {
+                dependsOn("generateRuntimeKit")
+                runtimeKitDirectory.set(
+                    layout.buildDirectory.dir(
+                        "runtime-kit/autojs6-runtime-kit-v${normalizeRuntimeKitVersion(versions.appVersionName)}" +
+                            "+${versions.appVersionCode}-universal",
+                    ),
+                )
+                description = "Embeds the inrt Runtime Kit as assets/runtime-kit/ for in-process APK packaging"
+            }
+            variant.sources.assets?.addGeneratedSourceDirectory(
+                packageBuiltInRuntimeKit,
+                PackageBuiltInRuntimeKitTask::outputDirectory,
+            )
+        }
     }
 }
 
@@ -1640,6 +1721,12 @@ android {
             buildConfigField("boolean", "FEATURE_HID", "true")
             buildConfigField("String", "FEATURE_HID_TRANSPORTS", "\"ble,usb,network\"")
             buildConfigField("String", "FEATURE_TEMPLATE_ID", "\"ocr-yolo-hid\"")
+            // The inrt template embedded under assets/runtime-kit/ (empty when opted out).
+            buildConfigField(
+                "String",
+                "BUILT_IN_TEMPLATE_FEATURE_ID",
+                "\"${if (apkBuilderIncludeBuiltInTemplate.get()) featureTemplateId else ""}\"",
+            )
             val authorities = "org.autojs.autojs6.fileprovider"
             buildConfigField("String", buildConfigFieldNameFileProviderAuthority, "\"$authorities\"")
             manifestPlaceholders.putAll(
@@ -1676,6 +1763,7 @@ android {
                 "\"${if (featureHidInTemplate) featureHidTransportsInTemplate.joinToString(",") else ""}\"",
             )
             buildConfigField("String", "FEATURE_TEMPLATE_ID", "\"$featureTemplateId\"")
+            buildConfigField("String", "BUILT_IN_TEMPLATE_FEATURE_ID", "\"\"")
             val authorities = "org.autojs.autojs6.$flavorNameInrt.fileprovider"
             buildConfigField("String", buildConfigFieldNameFileProviderAuthority, "\"$authorities\"")
 
@@ -1735,6 +1823,20 @@ android {
         }
         getByName(flavorNameApp) {
             assets.directories.add("src/main/assets-$flavorNameApp")
+            // In-process APK builder (docs/ocr-yolo-hid/PACKAGING.md section 8): the host compiles the
+            // APK Builder template plugin's builder implementation directly, so packaging needs no
+            // external plugin. Only the builder/keystore subset is included; the plugin's AIDL services
+            // and metadata (its R / BuildConfig) stay plugin-only. The inrt flavor never sees these
+            // sources, so packaged apps do not grow by the builder.
+            java.directories.add("../plugins/apk-builder-template/src/main/java")
+            java.exclude(
+                "**/ApkBuilderTemplateInfoService.kt",
+                "**/ApkBuilderTemplateMetadata.kt",
+                "**/ApkBuilderTemplatePluginService.kt",
+                "**/RemoteApkBuildSession.kt",
+                "**/RemoteBuildRequestInputCloser.kt",
+                "**/RemoteBuildSessionRetentionPolicy.kt",
+            )
             // Host-only declarations (docs/inrt-slim/ROADMAP.md S1, P1.1): one app flavor manifest for every target SDK;
             // ACCESS_LOCAL_NETWORK comes from the variant API (androidComponents below), the same file the inrt flavor uses,
             // so src/appDebug and src/appRelease keep their default manifests (P4.3).
@@ -1968,6 +2070,18 @@ dependencies /* Flavored (after the android block, which creates the flavor conf
     // (PackagedAppFeature.APK_BUILDER).
     "appImplementation"(project(":plugin-api:apk-builder-template"))
     "appImplementation"(project(":modules:apk-verifier"))
+    // The in-process builder implementation compiled from the plugin sources
+    // above (manifest/arsc editing + signing), the same dependencies the
+    // plugin module declares. Host only: packaged inrt apps must not carry
+    // the signer or SpongyCastle. prov's POM drags junit in as a compile
+    // dependency; keep it out of the host APK (as modules/apk-signer does).
+    "appImplementation"(project(":modules:android-axml"))
+    "appImplementation"(project(":modules:android-arsc-editor"))
+    "appImplementation"(project(":modules:apk-signer"))
+    "appImplementation"(libs.arsclib)
+    "appImplementation"(libs.prov) {
+        exclude(group = "junit")
+    }
 
     // The compilation support (D39, P6.13): the clients of the TypeScript compiler, DEX compiler and R8 compiler plugins.
     // The registration point CompileSupport in the main source set keeps the packaged application's behavior: TypeScript is
@@ -2092,6 +2206,7 @@ androidComponents {
                         }
                         if (!isInrtVariant && !includeBuiltInTemplate) {
                             delete(outputDir.resolve(apkBuilderBuiltInTemplateAsset))
+                            delete(outputDir.resolve("runtime-kit"))
                         }
                     }
             }
@@ -2296,6 +2411,8 @@ tasks.register("generateRuntimeKit") {
     inputs.property("runtimeKitGitSha", runtimeKitGitSha)
     inputs.property("runtimeKitSourceRepository", runtimeKitSourceRepository)
     inputs.property("runtimeKitGithubRunId", runtimeKitGithubRunId)
+    inputs.property("feature.templateId", featureTemplateId)
+    inputs.property("feature.hid.transports", featureHidTransportsInTemplate.joinToString(","))
     inputs.files(runtimeKitTemplateApks.values)
     inputs.files(runtimeApiSourceRoots)
     inputs.file(projectDir.resolve("src/main/assets/default_key_store.bks"))
@@ -2524,6 +2641,8 @@ tasks.register("generateRuntimeKit") {
                     appendLine("    \"sha256\": ${templateSha256.toJsonLiteral()},")
                     appendLine("    \"sizeBytes\": ${templateOut.length()},")
                     appendLine("    \"variant\": ${variantName.toJsonLiteral()},")
+                    appendLine("    \"featureTemplateId\": ${featureTemplateId.toJsonLiteral()},")
+                    appendLine("    \"features\": {\"ocr\": $featureOcrInTemplate, \"yolo\": $featureYoloInTemplate, \"hid\": $featureHidInTemplate},")
                     appendLine("    \"supportedAbis\": $supportedAbisJson")
                     appendLine("  },")
                     appendLine("  \"defaultKeyStore\": {")
@@ -2708,6 +2827,75 @@ tasks {
             }
 
             doLast { println("Destination: ${file(dst)}") }
+        }
+    }
+}
+
+// CI assertion for the built-in template (the distribution task depends on
+// this; .github/workflows/android.yml needs no change): every host release
+// APK must carry assets/runtime-kit/template.apk whose runtime-kit.json
+// declares the feature template this build selected (ocr-yolo-hid in a
+// default host-packaging build), so a host artifact without a usable
+// in-process packaging template fails the build instead of the build page.
+tasks.register("verifyAppReleaseBuiltInTemplate") {
+    group = "verification"
+    description = "Verifies host release APKs embed the built-in inrt Runtime Kit template"
+    dependsOn("packageAppRelease")
+    val apkDirectory = layout.buildDirectory.dir("outputs/apk/app/release")
+    inputs.dir(apkDirectory)
+    inputs.property(apkBuilderIncludeBuiltInTemplateProperty, apkBuilderIncludeBuiltInTemplate.get())
+    inputs.property("feature.templateId", featureTemplateId)
+    doLast {
+        if (!apkBuilderIncludeBuiltInTemplate.get()) {
+            logger.lifecycle(
+                "verifyAppReleaseBuiltInTemplate: skipped, " +
+                    "$apkBuilderIncludeBuiltInTemplateProperty=false (slim host, plugin packaging)",
+            )
+            return@doLast
+        }
+        val apks = apkDirectory.get().asFile.walkTopDown()
+            .filter { it.isFile && it.extension.equals("apk", ignoreCase = true) }
+            .toList()
+        require(apks.isNotEmpty()) { "No host release APKs under ${apkDirectory.get().asFile}" }
+        apks.forEach { apk ->
+            ZipFile(apk).use { zip ->
+                val template = zip.getEntry("assets/runtime-kit/template.apk")
+                require(template != null && template.size != 0L) {
+                    "$apk does not embed assets/runtime-kit/template.apk"
+                }
+                require(zip.getEntry("assets/runtime-kit/default_key_store.bks") != null) {
+                    "$apk does not embed assets/runtime-kit/default_key_store.bks"
+                }
+                val kitJson = zip.getEntry("assets/runtime-kit/runtime-kit.json")
+                    ?: throw GradleException("$apk does not embed assets/runtime-kit/runtime-kit.json")
+                val kitText = zip.getInputStream(kitJson).use { it.readBytes().toString(Charsets.UTF_8) }
+                require(kitText.contains("\"featureTemplateId\": \"$featureTemplateId\"")) {
+                    "$apk built-in template featureTemplateId is not $featureTemplateId: $kitText"
+                }
+                // The embedded template itself must be a usable inrt APK, and a
+                // full-feature template must really carry NCNN + the OCR model.
+                val templateBytes = zip.getInputStream(template).use { it.readBytes() }
+                java.util.zip.ZipInputStream(templateBytes.inputStream()).use { inner ->
+                    val names = generateSequence { inner.nextEntry?.name }.toSet()
+                    listOf("AndroidManifest.xml", "classes.dex", "assets/init.js").forEach { entry ->
+                        require(entry in names) { "$apk built-in template.apk is missing $entry" }
+                    }
+                    if (featureOcrInTemplate || featureYoloInTemplate) {
+                        require(names.any { it.endsWith("libautojs_ncnn.so") }) {
+                            "$apk built-in template $featureTemplateId is missing libautojs_ncnn.so"
+                        }
+                    }
+                    if (featureOcrInTemplate) {
+                        require(names.any { it.startsWith("assets/models/ocr/") }) {
+                            "$apk built-in template $featureTemplateId is missing OCR model assets"
+                        }
+                    }
+                }
+                logger.lifecycle(
+                    "verifyAppReleaseBuiltInTemplate: ${apk.name} embeds runtime-kit/template.apk " +
+                        "(${template.size} bytes, featureTemplateId=$featureTemplateId)",
+                )
+            }
         }
     }
 }
