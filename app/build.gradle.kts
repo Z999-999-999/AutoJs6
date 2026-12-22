@@ -14,6 +14,7 @@ import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 plugins {
@@ -1829,7 +1830,7 @@ android {
             // and metadata (its R / BuildConfig) stay plugin-only. The inrt flavor never sees these
             // sources, so packaged apps do not grow by the builder.
             java.directories.add("../plugins/apk-builder-template/src/main/java")
-            java.exclude(
+            java.filter.exclude(
                 "**/ApkBuilderTemplateInfoService.kt",
                 "**/ApkBuilderTemplateMetadata.kt",
                 "**/ApkBuilderTemplatePluginService.kt",
@@ -2875,7 +2876,7 @@ tasks.register("verifyAppReleaseBuiltInTemplate") {
                 // The embedded template itself must be a usable inrt APK, and a
                 // full-feature template must really carry NCNN + the OCR model.
                 val templateBytes = zip.getInputStream(template).use { it.readBytes() }
-                java.util.zip.ZipInputStream(templateBytes.inputStream()).use { inner ->
+                ZipInputStream(templateBytes.inputStream()).use { inner ->
                     val names = generateSequence { inner.nextEntry?.name }.toSet()
                     listOf("AndroidManifest.xml", "classes.dex", "assets/init.js").forEach { entry ->
                         require(entry in names) { "$apk built-in template.apk is missing $entry" }
