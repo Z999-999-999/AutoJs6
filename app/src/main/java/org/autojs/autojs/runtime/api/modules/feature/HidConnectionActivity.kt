@@ -1,5 +1,8 @@
 package org.autojs.autojs.runtime.api.modules.feature
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.widget.ArrayAdapter
@@ -176,6 +179,18 @@ class HidConnectionActivity : AppCompatActivity() {
 
     private fun onConnectClicked() {
         val settings = currentSettings()
+        // BLE scan/connect are runtime permissions on Android 12+; the
+        // transport itself only fails readably, so ask here where there
+        // is an Activity. Granting resumes the connect automatically.
+        if (settings.transport == "ble" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val missing = listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+                .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+            if (missing.isNotEmpty()) {
+                requestPermissions(missing.toTypedArray(), REQUEST_BLE_PERMISSIONS)
+                Toast.makeText(this, "请先允许蓝牙扫描/连接权限", Toast.LENGTH_LONG).show()
+                return
+            }
+        }
         connectButton.isEnabled = false
         statusView.text = if (settings.transport == "usb") {
             "连接中…（等待手机确认配件权限弹窗）"
@@ -199,11 +214,29 @@ class HidConnectionActivity : AppCompatActivity() {
         }
     }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_BLE_PERMISSIONS) return
+        if (grantResults.isNotEmpty() && grantResults.all { it == PackageManager.PERMISSION_GRANTED }) {
+            onConnectClicked()
+        } else {
+            Toast.makeText(this, "蓝牙权限未允许，无法连接 BLE HID", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun refreshStatus() {
         statusView.text = "状态：${HidConnectionManager.statusText()}"
         if (::connectButton.isInitialized) {
             connectButton.visibility =
                 if (HidConnectionManager.isConnected()) View.GONE else View.VISIBLE
         }
+    }
+
+    private companion object {
+        const val REQUEST_BLE_PERMISSIONS = 1001
     }
 }

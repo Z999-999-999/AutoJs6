@@ -115,20 +115,28 @@ python3 cli.py serve --usb-vid 0x2717 --usb-pid 0xff40 \
     --screen-width 1080 --screen-height 2400
 ```
 
-可选 systemd 服务（`/etc/systemd/system/hid-host.service`）：
+开机自启（systemd，`/etc/systemd/system/hid-host.service`，仓库内
+模板 `hid-host.service` 同内容）：面板单进程（8770 面板 + 内置
+USB/WS 通道），状态文件固定路径使 WS token 与自动开关跨重启持久化。
 
 ```ini
 [Unit]
-Description=AOA HID host
+Description=AutoJs6 HID host panel (USB + WS channels)
 After=network.target
 [Service]
 WorkingDirectory=/opt/hid-host
-Environment=HID_HOST_TOKEN=change-me
-ExecStart=/usr/bin/python3 cli.py serve --port 8765 --screen-width 1080 --screen-height 2400
+Environment=HID_HOST_STATE_FILE=/var/lib/hid-host/panel-state.json
+ExecStart=/usr/bin/python3 cli.py serve-backend --host 0.0.0.0 --port 8770
 Restart=on-failure
+RestartSec=3
 [Install]
 WantedBy=multi-user.target
 ```
+
+安装：把 `hid-host/` 放到 `/opt/hid-host`（或改 WorkingDirectory），
+`mkdir -p /var/lib/hid-host`，复制 unit 后
+`systemctl daemon-reload && systemctl enable --now hid-host`。
+注意面板无鉴权，`--host 0.0.0.0` 仅限可信局域网、勿映射公网。
 
 注意：AOA accessory 模式与 ADB 共存取决于 PID（2d01 带 ADB）。
 

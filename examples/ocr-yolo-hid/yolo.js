@@ -19,6 +19,9 @@ function main() {
 
     // getDefaultConfig(modelName, inputSize, confThreshold, iouThreshold,
     //                  bindCpu, useVulkan, labels)
+    // 速度：FP32 权重 CPU 约 2.85s/帧（真机实测）。useVulkan 传 1 或
+    // "auto" 走 GPU、config["num_thread"] 调线程数，都需真机对比检出
+    // 与耗时后再定；换 FP16/INT8 权重或减小 inputSize 同理。
     let config = yolov8s.getDefaultConfig(
         "yolov8s-640", 640, 0.25, 0.35, "ALL", 0, LABELS
     );

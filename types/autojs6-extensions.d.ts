@@ -135,6 +135,8 @@ interface HidConfig {
   deviceName?: string;
   /** 网络主控地址，transport=network 时使用 */
   centerUrl?: string;
+  /** 面板 WS token（默认生成并持久化，关了 token 才可空） */
+  token?: string;
   timeout?: number;
 }
 
@@ -150,10 +152,15 @@ interface HidTouchPoint {
 }
 
 interface HidEventApi {
-  init(config: HidConfig): boolean;
+  /** 不传参时使用抽屉「HID 连接」保存的设置 / 打包预设 */
+  init(config?: HidConfig): boolean;
   isConnected(): boolean;
   close(): boolean;
   getErrorMsg(): string | null;
+  /** 坐标微调（像素偏移），连接中立即生效 */
+  setOffset(offsetX: number, offsetY: number): boolean;
+  /** 释放全部触摸点与按键 */
+  stopAll(): boolean;
 
   clickPoint(x: number, y: number): boolean;
   doubleClickPoint(x: number, y: number): boolean;

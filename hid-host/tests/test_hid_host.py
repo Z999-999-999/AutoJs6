@@ -1939,6 +1939,37 @@ class TestTwoAutoSwitches(unittest.TestCase):
             finally:
                 del os.environ["HID_HOST_STATE_FILE"]
 
+    def test_ws_token_persistence_round_trip(self):
+        # Regression: the state loader ran before ws_token existed, its
+        # AttributeError was swallowed, and every panel restart minted a
+        # new WS token (phones with the old token got 401).
+        import os, tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "state.json")
+            os.environ["HID_HOST_STATE_FILE"] = path
+            try:
+                m = backend.DeviceManager(dry_run=True, ws_enabled=False)
+                generated = m._resolve_ws_token_locked()
+                self.assertTrue(generated)
+                m2 = backend.DeviceManager(dry_run=True, ws_enabled=False)
+                self.assertEqual(m2.ws_token, generated)
+                self.assertEqual(m2._resolve_ws_token_locked(), generated)
+                # Explicitly set tokens persist too.
+                m2.set_ws_token(token="panel-token-1")
+                m3 = backend.DeviceManager(dry_run=True, ws_enabled=False)
+                self.assertEqual(m3.ws_token, "panel-token-1")
+                # Turning the token off persists across restarts.
+                m3.set_ws_token(no_token=True)
+                m4 = backend.DeviceManager(dry_run=True, ws_enabled=False)
+                self.assertTrue(m4.ws_no_token)
+                self.assertIsNone(m4._resolve_ws_token_locked())
+                # A constructor token still wins over the persisted choice.
+                m5 = backend.DeviceManager(dry_run=True, ws_enabled=False,
+                                           ws_token="cli-token")
+                self.assertEqual(m5._resolve_ws_token_locked(), "cli-token")
+            finally:
+                del os.environ["HID_HOST_STATE_FILE"]
+
 
 class TestBuiltInWsPanel(unittest.TestCase):
     """WS 远程整合进面板：hello 归属/身份合并/注入路由/token。"""

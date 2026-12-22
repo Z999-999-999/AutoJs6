@@ -1,6 +1,7 @@
 # 脚本 API 规范草案（OCR / YOLO / HID）
 
-> 状态：设计草案，未实现。
+> 状态：已实现（OCR/YOLO/HID/IME 均已落地并真机验证，蓝牙待真机配对）。
+> 示例见 `examples/ocr-yolo-hid/`，类型声明见 `types/autojs6-extensions.d.ts`。
 > 参考对象：EasyClick 安卓文档的 OCR、YOLO、HID、蓝牙 HID 写法。
 > 原则：借鉴其模块前缀、脚本端传参、初始化/调用/释放/错误查询的组织方式；
 > 不复制其闭源实现与文档原文。接口命名尽量熟悉，返回类型统一规范。
@@ -15,6 +16,8 @@
 | YOLO | `yolov8Api` | `yolov8Api.newYolov8()` 多实例 | YOLO |
 | HID（统一） | `hidEvent` | 单例连接 | HID |
 | 蓝牙 HID（兼容别名） | `bleEvent` | 单例连接，内部走 BLE transport | HID |
+| 功能预检 | `features` | `isAvailable()` / `hidTransports()` | 无 |
+| 输入法 | `ime` | 单例，脚本模式不弹键盘直输 | 无（默认内置） |
 
 - 全局对象永远存在。未勾选对应功能时，调用抛 `FEATURE_NOT_INCLUDED`，
   错误信息注明需要在本体开发设置或打包界面勾选哪个功能。
@@ -180,10 +183,11 @@ main();
 ```javascript
 function main() {
     let ok = hidEvent.init({
-        "transport": "ble",       // ble | usb | network
-        "deviceName": "",         // BLE 设备名，空表示用设置中保存的设备
+        "transport": "network",   // ble | usb | network，只改这一行切换
+        "centerUrl": "ws://192.168.1.10:8765", // 网络模式主控地址
+        "token": "",              // 面板 WS token（默认生成并持久化，关了才可空）
+        "deviceName": "",         // BLE 设备名/MAC，空表示默认名
         "timeout": 15000
-        // 网络模式: "centerUrl": "http://192.168.2.14:8988"
     });
     if (!ok) {
         log("HID初始化失败: " + hidEvent.getErrorMsg());
@@ -214,7 +218,7 @@ main();
 
 | 分类 | 方法 |
 |---|---|
-| 连接 | `init(config)`、`isConnected()`、`close()`、`getErrorMsg()` |
+| 连接 | `init(config?)`（不传参用抽屉「HID 连接」保存的设置/打包预设）、`isConnected()`、`close()`、`getErrorMsg()`、`setOffset(x, y)`（坐标微调）、`stopAll()` |
 | 触摸 | `clickPoint(x, y)`、`doubleClickPoint(x, y)`、`press(x, y, delay)`、`swipe(x1, y1, x2, y2, duration)`、`multiTouch(points, timeout)`、`touchDown(x, y)`、`touchMove(x, y)`、`touchUp(x, y)` |
 | 系统键 | `home()`、`back()`、`recents()`、`openNotification()` |
 | 键盘 | `keyPress(modifier, keyCode)`、`keyPressChar(modifier, char)` |

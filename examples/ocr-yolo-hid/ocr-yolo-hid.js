@@ -97,6 +97,7 @@ function main() {
     let ok = hidEvent.init({
         "transport": "network",
         "centerUrl": "ws://192.168.1.10:8765", // 改成你的主控地址
+        "token": "", // 填面板显示的 WS token（关了 token 才可空）
         "timeout": 15000
     });
     if (!ok) {

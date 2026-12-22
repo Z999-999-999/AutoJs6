@@ -8,7 +8,8 @@ import org.autojs.autojs.runtime.api.modules.ScriptModule
  * The `bleEvent` global: alias layer over the shared HID slot
  * (FeatureBridge's BleBridge, transport forced to "ble"). Forwards 1:1;
  * see HidEventModule for the binding conventions. Until a real BLE
- * transport is wired, calls report HID_BLE_NOT_IMPLEMENTED.
+ * transport (BleHidTransport, GATT client) is wired by the app factory;
+ * calls fail readably when BLE is unpackaged or permission is missing.
  */
 @ScriptModule(name = "bleEvent", dollarPrefix = false)
 class BleEventModule(private val runtime: ScriptRuntime) {

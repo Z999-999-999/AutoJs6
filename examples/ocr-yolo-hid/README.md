@@ -63,7 +63,7 @@ bindCpu, useVulkan, labels)` 的 `labels` 顺序必须与训练时一致，
 
 | `transport` | 形态 | 主控端启动 | 脚本配置 |
 |---|---|---|---|
-| `"network"` | 手机经 WebSocket 连主控（同局域网或公网） | `python3 cli.py serve --port 8765 ...`（见 `hid-host/README.md`） | `centerUrl: "ws://<主控IP>:8765"` |
+| `"network"` | 手机经 WebSocket 连主控（同局域网或公网） | `python3 cli.py serve-backend --host 0.0.0.0 --port 8770`（WS 内置面板进程 :8765，见 `hid-host/README.md`） | `centerUrl: "ws://<主控IP>:8765"` + `token: "<面板显示的 token>"` |
 | `"usb"` | Ubuntu 主机 USB 直连手机，accessory 数据通道 | `python3 cli.py serve-usb ...` | 无需地址，手机上点授权弹窗 |
 | `"ble"` | 手机作 GATT 客户端连 BLE HID 盒 / 主控蓝牙服务 | `python3 cli.py serve-ble`（需 `pip install bless`） | `deviceName: "autojs-hid-ble"`（或 MAC 地址） |
 
@@ -85,10 +85,11 @@ bindCpu, useVulkan, labels)` 的 `labels` 顺序必须与训练时一致，
 ## 验证状态（诚实口径）
 
 - OCR、YOLO：已真机验证（PP-OCRv6 small 识别、YOLOv8s 6 类检出）。
-- HID `network`：已同局域网 dry-run 联调通（指令到达主控并生成
-  HID 报告，未真注入）。
-- HID `usb` / `ble`：代码 + 单元测试完成，真机 AOA 激活/蓝牙配对
-  注入待人在场验证，示例按同一接口写、尚未真机跑过。
+- HID `network`：已真机验证（WS 远程真注入，click/swipe 落点生效）。
+- HID `usb`：已真机验证（USB 直连 init/滑动/点击全通，五点落点
+  偏差 <1 像素）。
+- HID `ble`：代码 + 单元测试完成，真机配对/注入待人在场验证；
+  首次连接先在抽屉「HID 连接」选蓝牙 BLE 点连接授予蓝牙权限。
 
 更完整的接口与打包说明见
 [`docs/ocr-yolo-hid/SCRIPT-API-SPEC.md`](../../docs/ocr-yolo-hid/SCRIPT-API-SPEC.md)、

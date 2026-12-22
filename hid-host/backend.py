@@ -226,7 +226,6 @@ class DeviceManager:
         self.auto_hid = auto_activate
         self.auto_app = auto_activate
         self.state_file = None
-        self._load_auto_state()
         self.auto_stable_seconds = 2.0
         self._auto_seen = {}
         self._auto_failures = {}
@@ -276,6 +275,13 @@ class DeviceManager:
         self.ws_error = None
         self._ws_clients = {}   # peer -> client entry
         self._ws_devices = {}   # identity key -> device entry
+        # Persisted panel state (auto switches + WS token) loads last:
+        # _load_auto_state reads self.ws_token, so it must run after the
+        # WS fields above exist. Loading earlier raised AttributeError,
+        # which the loader swallowed, and the panel generated a fresh
+        # WS token on every restart (phones then got 401).
+        self._load_auto_state(ws_token_explicit=bool(ws_token),
+                              ws_no_token_explicit=bool(ws_no_token))
 
     # Compat views (first session) for older callers/tests.
     @property
@@ -1200,7 +1206,8 @@ class DeviceManager:
                                "retryAfterSeconds": round(
                                    fail["next_ts"] - time.time(), 1)})
 
-    def _load_auto_state(self):
+    def _load_auto_state(self, ws_token_explicit=False,
+                         ws_no_token_explicit=False):
         import os
         path = os.environ.get("HID_HOST_STATE_FILE")
         if not path:
@@ -1214,6 +1221,11 @@ class DeviceManager:
             self.auto_insert = self.auto_hid
             if not self.ws_token and data.get("wsToken"):
                 self.ws_token = str(data["wsToken"])
+            # An explicit constructor token/no-token (CLI flags) wins
+            # over the persisted choice; otherwise both persist.
+            if not ws_token_explicit and not ws_no_token_explicit \
+                    and data.get("wsNoToken"):
+                self.ws_no_token = True
         except Exception:
             pass
 
@@ -1224,7 +1236,8 @@ class DeviceManager:
             with open(self.state_file, "w", encoding="utf-8") as fh:
                 json.dump({"autoHid": self.auto_hid,
                            "autoApp": self.auto_app,
-                           "wsToken": self.ws_token}, fh)
+                           "wsToken": self.ws_token,
+                           "wsNoToken": self.ws_no_token}, fh)
         except Exception:
             pass
 

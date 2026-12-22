@@ -2,7 +2,8 @@
 // 打包时需要勾选：HID
 // 三条通道共用同一套 hidEvent 接口，只改下面 transport 一个变量，
 // 后面的动作代码完全不用动：
-//   "network" 手机经 WebSocket 连主控（主控: python3 cli.py serve --port 8765）
+//   "network" 手机经 WebSocket 连主控（主控: python3 cli.py serve-backend --host 0.0.0.0 --port 8770，
+//             WS 通道内置面板进程 :8765，token 看面板「WS 远程连接」区）
 //   "usb"     Ubuntu 主机 USB 直连（主控: python3 cli.py serve-usb，手机点授权弹窗）
 //   "ble"     手机作 GATT 客户端连 BLE HID 盒/主控（主控: python3 cli.py serve-ble）
 // 注意：USB 切 accessory 模式可能断 ADB，手机不在手边时不要激活；
@@ -15,6 +16,7 @@ function hidConfig() {
         return {
             "transport": "network",
             "centerUrl": "ws://192.168.1.10:8765", // 改成你的主控地址
+            "token": "", // 填面板显示的 WS token（面板默认生成并持久化；关了 token 才可空）
             "timeout": 15000
         };
     }

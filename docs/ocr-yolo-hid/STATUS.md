@@ -1,11 +1,33 @@
 # OCR / YOLO / HID 完成度与真机调试清单
 
-> 更新：2026-12-21。口径：**代码/文档已写 ≠ 已验证**。未标注「已验证」的
+> 更新：2026-12-22。口径：**代码/文档已写 ≠ 已验证**。未标注「已验证」的
 > 一律按未验证处理；真机项在拿到手机与 Ubuntu 主控后逐项勾选并回填结果
 > （设备型号、Android 版本、数据、结论）。
 > 相关：[ARCHITECTURE.md](ARCHITECTURE.md) · [SCRIPT-API-SPEC.md](SCRIPT-API-SPEC.md) ·
 > [IMPLEMENTATION-PLAN.md](IMPLEMENTATION-PLAN.md) · [PACKAGING.md](PACKAGING.md) ·
 > [PHASE0-CHECKLIST.md](PHASE0-CHECKLIST.md)
+
+## 0. 2026-12-22 更新（取代下文旧口径）
+
+- HID `network`（WS 远程）与 `usb`（USB 直连）均已真机真注入验证：
+  WS click/swipe 落点生效；USB init/上下滑/点击全通，自动校准后
+  五点落点偏差 <1 像素。`ble` 仍未真机配对（等 biao 在场）。
+- 主控后台单进程（面板+USB+WS）已部署局域网 8770，多设备独立
+  会话；三通道状态/连接时长/心跳/断线可见。开机自启 unit 模板
+  已入仓（`hid-host/hid-host.service`），服务器部署待执行。
+- 双模式输入法已内置并真机验证（正常简单拼音 / 脚本模式
+  `ime.inputText` 直输不弹窗）；调试服务已源码同进程内置
+  （端口 8347 真机验证）；终端仍为外部插件（未内置，未装时
+  抽屉入口引导到插件中心）。
+- 打包：8 模板矩阵 CI 8/8 全绿、包体已回填 PACKAGING.md §7；
+  本体内置全功能模板，打包独立 APK 不再报模板不可用。
+- 插件中心下载已切到 Z999-999-999 的 62 个 fork（索引/矩阵从
+  fork 获取，索引内下载/图标/说明地址在解析时重写到 fork；
+  官方索引 303 个最新版资产与 fork Release 逐一核对齐全）。
+- WS token 持久化 bug 已修（状态加载顺序导致重启换 token、
+  旧 token 401），含回归单测。
+- YOLO 仍为 FP32 权重 CPU 约 2.85s/帧；提速选项（Vulkan、
+  线程数、FP16/INT8 权重、减小输入尺寸）待真机对比后拍板。
 
 ## 1. 完成度总览
 

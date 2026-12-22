@@ -744,9 +744,9 @@ class HidBridge(private val config: FeatureBridgeConfig) {
 
 /**
  * `bleEvent` global: alias layer over the shared [HidBridge] slot,
- * forcing transport=ble. Until a real BLE transport is wired, the
- * factory returns the stub and every call reports
- * HID_BLE_NOT_IMPLEMENTED (see BleHidTransportStub in feature-hid).
+ * forcing transport=ble. The app factory wires the real BLE transport
+ * (BleHidTransport, GATT client); builds without a BLE transport
+ * report HID_BLE_NOT_IMPLEMENTED instead.
  */
 class BleBridge(private val hid: HidBridge) {
 
