@@ -130,9 +130,14 @@ Restart=on-failure
 WantedBy=multi-user.target
 ```
 
-注意：AOA accessory 模式与 ADB 共存取决于 PID（2d01 带 ADB）；部分手机
-切换 accessory 后会弹授权/模式选择框，需在手机上确认。USB 断开重连后需
-重启服务重新注册 HID（当前版本未做自动重连，见遗留项）。
+注意：AOA accessory 模式与 ADB 共存取决于 PID（2d01 带 ADB）。
+
+**App 通道弹窗只需点一次**：主控 accessory 身份字符串是固定常量
+（manufacturer `hid-host` / model `aoa-hid` / description `AOA HID host` /
+version `1.0` / uri 空 / serial `0001`，见 aoa_hid.py）。安卓按 accessory
+身份记忆授权：首次弹窗勾选「默认用于该 USB 配件」并点确定后，之后重插、
+重启主控都免弹窗，App 通道自动打开。只有换主控身份字符串、重装手机 App
+或清除 App 数据后，才需重新勾一次。HID 注入本身从不弹窗。
 
 ## 测试
 
