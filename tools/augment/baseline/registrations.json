@@ -1306,6 +1306,17 @@
         "features"
       ],
       "callable": false
+    },
+    {
+      "module": "ime",
+      "class": "feature.ImeModule",
+      "source": "app/src/main/java/org/autojs/autojs/runtime/api/modules/feature/ImeModule.kt",
+      "operation": "module",
+      "target": "target",
+      "aliases": [
+        "ime"
+      ],
+      "callable": false
     }
   ],
   "records": [

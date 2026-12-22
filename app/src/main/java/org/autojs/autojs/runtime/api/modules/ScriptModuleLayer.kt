@@ -39,7 +39,7 @@ object ScriptModuleLayer {
         "speech", "speech.models", "speech.speaker", "speech.resident", "compose", "memory", "imgui", "alarms", "alarms.ringtones", "alarms.system",
         "alarms.timers", "alarms.stopwatch", "alarms.holidays", "camera", "video", "video.subtitles", "audio",
         "pdf", "xlsx", "debugging",
-        "yolov8Api", "hidEvent", "bleEvent", "features",
+        "yolov8Api", "hidEvent", "bleEvent", "features", "ime",
     )
 
     /** The top-level entries of [ORDER], the names `ScriptRuntime.augment()` mounts in turn. */
