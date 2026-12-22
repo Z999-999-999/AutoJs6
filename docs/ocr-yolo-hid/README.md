@@ -11,6 +11,7 @@ AutoJs6 二开项目：单机版安卓自动化，OCR、YOLO、HID 可勾选内�
 - [Phase 0 验证清单](PHASE0-CHECKLIST.md)
 - [YOLO 插件核查](YOLO-PLUGIN-AUDIT.md)
 - [YOLO API 草案](YOLO-API-DRAFT.md)
+- [官方接口文档覆盖核查](OFFICIAL-API-COVERAGE.md)：官方 `api/` 209 页全索引与实现注册表对照、差异清单
 
 ## 示例
 
