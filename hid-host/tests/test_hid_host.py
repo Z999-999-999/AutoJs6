@@ -1674,6 +1674,43 @@ class TestUsbTwoSwitches(unittest.TestCase):
         self.assertEqual(overview["hidRegisteredCount"], 1)
         self.assertEqual(overview["bulkConnectedCount"], 1)
 
+    def test_phone_cmd_hello_marks_bulk_connected(self):
+        # Regression (real device 2026-12-22): phone HidJson.hello
+        # frames use "cmd":"hello", not "type". The host ACKed hello
+        # (phone showed connected) but _note_usb_command only checked
+        # "type", so bulkConnected/lastHelloAt never set. Feed the
+        # exact phone frame through the built-in bulk channel.
+        manager = self._manager()
+        manager.activate(confirm=True)
+        session = manager._first_session()
+        deadline = time.time() + 5
+        while session.usb_channel_obj is None and time.time() < deadline:
+            time.sleep(0.05)
+        channel = session.usb_channel_obj
+        self.assertIsNotNone(channel)
+        channel.feed(json.dumps({
+            "id": 1, "cmd": "hello", "protocol": 1,
+            "screenWidth": 1080, "screenHeight": 2400,
+            "screenReal": True, "densityDpi": 480,
+            "statusBarHeight": 100, "navigationBarHeight": 120,
+            "rotation": 0, "orientation": 0,
+            "offsetX": 0, "offsetY": 0,
+            "deviceId": "RMO-AN00-abc123"}).encode() + b"\n")
+        deadline = time.time() + 5
+        usb = self._usb(manager)
+        while not usb["bulkConnected"] and time.time() < deadline:
+            time.sleep(0.05)
+            usb = self._usb(manager)
+        self.assertTrue(usb["bulkConnected"], usb)
+        self.assertFalse(usb["bulkWaiting"])
+        self.assertIsNotNone(usb["lastHelloAt"])
+        self.assertIsNotNone(usb["bulkConnectedSince"])
+        acks = [json.loads(b) for b in channel.outbox]
+        self.assertTrue(any(a["id"] == 1 and a["ok"] for a in acks), acks)
+        logs = manager.logs(50)["logs"]
+        self.assertTrue(any(e["event"] == "usb-hello" for e in logs))
+        manager.shutdown()
+
     def test_app_channel_only_no_hid_inject_blocked(self):
         manager = self._manager()
         manager.set_app_channel(True, confirm=True)
