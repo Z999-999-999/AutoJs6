@@ -210,3 +210,25 @@ declare const features: {
    */
   hidTransports(): Array<"ble" | "usb" | "network">;
 };
+
+/* ---------------- 内置双模式输入法（默认内置，无需勾选） ---------------- */
+
+interface ImeApi {
+  /** true = 脚本模式（不弹键盘），false = 正常模式（简单拼音键盘）。脚本停止自动恢复。 */
+  setScriptMode(enabled: boolean): boolean;
+  isScriptMode(): boolean;
+  /** AutoJs6 输入法是否为系统默认输入法（首次需开启并设为默认一次）。 */
+  isDefaultIme(): boolean;
+  /** 直接输入文本到焦点输入框（commitText，不走剪贴板）。 */
+  inputText(text: string): boolean;
+  /** 发送：优先编辑器动作（发送/搜索/完成），回退回车键。 */
+  pressEnter(): boolean;
+  pressDelete(): boolean;
+  pressBackspace(): boolean;
+  /** 通用按键（Android KeyEvent keyCode，如 66 回车、67 删除）。 */
+  pressKey(keyCode: number): boolean;
+  clearText(): boolean;
+  getErrorMsg(): string | null;
+}
+
+declare const ime: ImeApi;

@@ -13,6 +13,7 @@
 | [`yolo.js`](yolo.js) | 截屏 → YOLOv8s NCNN 检出并打印类别/置信度/框 | YOLO | 录屏权限；自备 NCNN 权重放脚本目录 |
 | [`hid.js`](hid.js) | HID 点击/双击/长按/滑动/多点触摸/系统键 | HID | 主控已启动（见下），改 `transport` 切换通道 |
 | [`ocr-yolo-hid.js`](ocr-yolo-hid.js) | 综合：OCR 找文字 → HID 点击其中心（找不到则 YOLO 找图标点击） | OCR + YOLO + HID | 上三者全部 |
+| [`ime.js`](ime.js) | 脚本模式不弹键盘 → 输入中文 → 回车发送 | 无需勾选（默认内置） | 抽屉「输入法」开启并设为默认（只需一次） |
 | [`wrapper-smoke.js`](wrapper-smoke.js) | 无模型冒烟：验证实例面、错误返回、释放幂等 | OCR + YOLO | 无（故意用不存在的模型路径测错误面） |
 
 ## 通用约定

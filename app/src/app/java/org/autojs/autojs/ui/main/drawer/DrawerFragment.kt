@@ -36,6 +36,7 @@ import org.autojs.autojs.ui.settings.McpServerSettingsLauncher
 import org.autojs.autojs.runtime.api.modules.feature.HidConnectionActivity
 import org.autojs.autojs.runtime.api.modules.feature.HidConnectionManager
 import org.autojs.autojs.runtime.api.modules.feature.HidConnectionSettingsStore
+import org.autojs.autojs.runtime.api.modules.feature.ImeSettingsActivity
 import kotlinx.coroutines.launch
 import org.autojs.autojs.app.tool.PointerLocationTool
 import org.autojs.autojs.app.tool.ScreenColorPickerTool
@@ -152,6 +153,7 @@ open class DrawerFragment : Fragment() {
     private var mMcpServerTool: McpServerTool? = null
     private lateinit var mDebugAdapterItem: DrawerMenuDisposableItem
     private lateinit var mHidConnectionItem: DrawerMenuToggleableItem
+    private lateinit var mImeItem: DrawerMenuToggleableItem
     private var mDebugAdapterTool: DebugAdapterTool? = null
     private lateinit var mNotificationPostItem: DrawerMenuToggleableItem
     private lateinit var mLocalNetworkPermissionItem: DrawerMenuToggleableItem
@@ -542,6 +544,43 @@ open class DrawerFragment : Fragment() {
             item.setOnLaunchManagerListener { dialog ->
                 dialog?.dismiss()
                 mActivity.startActivity(Intent(mActivity, HidConnectionActivity::class.java))
+            }
+        }
+
+        // Built-in dual-mode IME: switch toggles script mode (no keyboard
+        // popup), title opens the setup page (enable + set default once).
+        mImeItem = DrawerMenuToggleableItem(
+            helper = object : DrawerMenuItemCustomHelper(mContext) {
+                override val isActive get() = org.autojs.feature.ime.ImeController.isScriptMode()
+                override fun toggle(): Boolean {
+                    org.autojs.feature.ime.ImeController.setScriptMode(
+                        !org.autojs.feature.ime.ImeController.isScriptMode(),
+                    )
+                    mImeItem.sync()
+                    return true
+                }
+                override fun refreshSubtitle(aimState: Boolean) {
+                    val subtitle = org.autojs.feature.ime.ImeController.statusText(mContext)
+                    if (mImeItem.subtitle != subtitle) {
+                        mImeItem.subtitle = subtitle
+                        mImeItem.isChecked = mImeItem.isChecked
+                    }
+                }
+            },
+            icon = R.drawable.ic_keyboard_black_48dp,
+            title = R.string.text_ime,
+            descriptionRes = R.string.description_ime,
+            onTitleContainerClickListener = {
+                positiveText(R.string.text_settings)
+                onPositive { dialog, _ ->
+                    dialog.dismiss()
+                    mActivity.startActivity(Intent(mActivity, ImeSettingsActivity::class.java))
+                }
+            },
+        ).also { item ->
+            item.setOnLaunchManagerListener { dialog ->
+                dialog?.dismiss()
+                mActivity.startActivity(Intent(mActivity, ImeSettingsActivity::class.java))
             }
         }
 
@@ -1180,6 +1219,7 @@ open class DrawerFragment : Fragment() {
             mMcpServerItem,
             mDebugAdapterItem,
             mHidConnectionItem,
+            mImeItem,
             DrawerMenuGroup(R.string.text_permissions, R.drawable.ic_plugin_install_wizard, R.string.text_permission_wizard) {
                 SetupWizards.showPermissionWizard(mActivity)
             },

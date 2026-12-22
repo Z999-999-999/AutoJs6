@@ -10,6 +10,7 @@ import org.autojs.feature.bridge.HidInitConfig
 import org.autojs.feature.bridge.HidTouchPointInput
 import org.autojs.feature.bridge.HidTransportFactory
 import org.autojs.feature.bridge.HidTransportHandle
+import org.autojs.feature.bridge.ImeProvider
 import org.autojs.feature.bridge.OcrProvider
 import org.autojs.feature.bridge.YoloProvider
 import org.autojs.feature.hid.AndroidBleGattChannelOpener
@@ -103,10 +104,34 @@ object FeatureAppWiring {
                 hidTransports = BuildConfig.FEATURE_HID_TRANSPORTS
                     .split(",").filter { it.isNotEmpty() }.toSet(),
                 screenInfoProvider = { readDisplayGeometry() },
+                imeProvider = AppImeProvider,
                 installOcrGlobal = false,
             ),
         )
     }
+}
+
+/** Built-in dual-mode IME (feature-ime), always packaged. */
+private object AppImeProvider : ImeProvider {
+    private val context get() = ScriptRuntime.applicationContext
+    override fun setScriptMode(enabled: Boolean): Boolean =
+        org.autojs.feature.ime.ImeController.setScriptMode(enabled)
+    override fun isScriptMode(): Boolean =
+        org.autojs.feature.ime.ImeController.isScriptMode()
+    override fun isDefaultIme(): Boolean =
+        org.autojs.feature.ime.ImeController.isDefaultIme(context)
+    override fun inputText(text: String): Boolean =
+        org.autojs.feature.ime.ImeController.inputText(context, text)
+    override fun pressEnter(): Boolean =
+        org.autojs.feature.ime.ImeController.pressEnter(context)
+    override fun pressDelete(): Boolean =
+        org.autojs.feature.ime.ImeController.pressDelete(context)
+    override fun pressKey(keyCode: Int): Boolean =
+        org.autojs.feature.ime.ImeController.pressKey(context, keyCode)
+    override fun clearText(): Boolean =
+        org.autojs.feature.ime.ImeController.clearText(context)
+    override fun getErrorMsg(): String? =
+        org.autojs.feature.ime.ImeController.getErrorMsg()
 }
 
 /**

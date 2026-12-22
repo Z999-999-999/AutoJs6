@@ -12,6 +12,7 @@ import org.autojs.feature.api.FeatureRegistry
  *   hidEvent   -> [HidBridge]       (unified HID, transport in config)
  *   bleEvent   -> [BleBridge]       (BLE alias over the same HID slot)
  *   features   -> [FeaturesBridge]  (features.isAvailable("hid"))
+ *   ime        -> [ImeBridge]       (built-in dual-mode IME, always packaged)
  *
  * Packaging rule (the reason this module only depends on feature-api):
  * the bridge is always packaged so the globals always exist, while
@@ -131,8 +132,26 @@ fun interface HidTransportFactory {
     fun create(transport: String): HidTransportHandle?
 }
 
+/**
+ * Built-in dual-mode IME operations; implemented in the app layer over
+ * feature-ime's ImeController. The IME is always packaged (not a ticked
+ * feature), so a provider is expected in every build.
+ */
+interface ImeProvider {
+    fun setScriptMode(enabled: Boolean): Boolean
+    fun isScriptMode(): Boolean
+    fun isDefaultIme(): Boolean
+    fun inputText(text: String): Boolean
+    fun pressEnter(): Boolean
+    fun pressDelete(): Boolean
+    fun pressKey(keyCode: Int): Boolean
+    fun clearText(): Boolean
+    fun getErrorMsg(): String?
+}
+
 class FeatureBridgeConfig(
     val ocrProvider: OcrProvider? = null,
+    val imeProvider: ImeProvider? = null,
     val yoloProvider: YoloProvider? = null,
     val hidTransportFactory: HidTransportFactory? = null,
     /**
@@ -172,10 +191,16 @@ object FeatureBridge {
         val hidEvent = HidBridge(config)
         val bleEvent = BleBridge(hidEvent)
         val features = FeaturesBridge(config)
+        val ime = ImeBridge(config)
 
-        /** Script-stop cleanup: never leave a touch/key held on the host. */
+        /**
+         * Script-stop cleanup: never leave a touch/key held on the host,
+         * and restore the IME to normal mode if this script switched it
+         * to script mode (so the keyboard is never left suppressed).
+         */
         fun onScriptStop() {
             hidEvent.releaseForScriptStop()
+            ime.releaseForScriptStop()
         }
     }
 
@@ -190,6 +215,7 @@ object FeatureBridge {
         registrar.define("hidEvent", globals.hidEvent)
         registrar.define("bleEvent", globals.bleEvent)
         registrar.define("features", globals.features)
+        registrar.define("ime", globals.ime)
         return globals
     }
 }
@@ -259,6 +285,82 @@ class FeaturesBridge(private val config: FeatureBridgeConfig = FeatureBridgeConf
         } else {
             listOf("ble", "usb", "network").filter { it in config.hidTransports }
         }
+}
+
+/**
+ * `ime` global: built-in dual-mode input method.
+ *
+ * Normal mode is a simple pinyin keyboard for everyday typing; script
+ * mode shows no keyboard at all when an input field is tapped, and the
+ * script injects text directly:
+ *
+ *   ime.setScriptMode(true);
+ *   // tap the input field via HID / accessibility
+ *   ime.inputText("哈哈哈");
+ *   ime.pressEnter(); // editor action （发送） first, ENTER key fallback
+ *
+ * Script stop/exception restores normal mode automatically when this
+ * script enabled script mode. Requires the AutoJs6 IME enabled and set
+ * as default once in system settings; otherwise calls return false and
+ * [getErrorMsg] explains (IME_NOT_DEFAULT / IME_NO_INPUT_FOCUS).
+ */
+class ImeBridge(private val config: FeatureBridgeConfig) {
+
+    /** True when THIS script switched script mode on (restore on stop). */
+    @Volatile
+    private var scriptModeSetByScript = false
+
+    @Volatile
+    private var bridgeError: String? = null
+
+    private fun provider(): ImeProvider? {
+        val provider = config.imeProvider
+        if (provider == null) {
+            bridgeError = "IME_PROVIDER_MISSING: ime provider was not wired in this build"
+        }
+        return provider
+    }
+
+    fun setScriptMode(enabled: Boolean): Boolean {
+        val provider = provider() ?: return false
+        val ok = provider.setScriptMode(enabled)
+        if (ok) {
+            scriptModeSetByScript = enabled
+            bridgeError = null
+        }
+        return ok
+    }
+
+    fun isScriptMode(): Boolean = provider()?.isScriptMode() ?: false
+
+    /** True when the AutoJs6 IME is the system default input method. */
+    fun isDefaultIme(): Boolean = provider()?.isDefaultIme() ?: false
+
+    /** Commit text directly into the focused input field (no keyboard). */
+    fun inputText(text: String): Boolean = provider()?.inputText(text) ?: false
+
+    /** Editor action （发送/搜索/完成） first, ENTER key event fallback. */
+    fun pressEnter(): Boolean = provider()?.pressEnter() ?: false
+
+    fun pressDelete(): Boolean = provider()?.pressDelete() ?: false
+
+    /** Alias of [pressDelete]. */
+    fun pressBackspace(): Boolean = pressDelete()
+
+    /** Send a raw Android key code (android.view.KeyEvent.KEYCODE_*). */
+    fun pressKey(keyCode: Int): Boolean = provider()?.pressKey(keyCode) ?: false
+
+    /** Clear all text in the focused input field. */
+    fun clearText(): Boolean = provider()?.clearText() ?: false
+
+    fun getErrorMsg(): String? = config.imeProvider?.getErrorMsg() ?: bridgeError
+
+    internal fun releaseForScriptStop() {
+        if (scriptModeSetByScript) {
+            scriptModeSetByScript = false
+            runCatching { config.imeProvider?.setScriptMode(false) }
+        }
+    }
 }
 
 /**

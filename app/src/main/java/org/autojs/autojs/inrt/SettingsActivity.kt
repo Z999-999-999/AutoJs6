@@ -98,6 +98,20 @@ class SettingsActivity : AppCompatActivity() {
                     true
                 }
             }
+            findPreference<Preference>("inrt_ime")?.let { preference ->
+                // Built-in dual-mode IME is always packaged.
+                preference.summary =
+                    org.autojs.feature.ime.ImeController.statusText(requireContext())
+                preference.setOnPreferenceClickListener {
+                    startActivity(
+                        Intent(
+                            requireContext(),
+                            org.autojs.autojs.runtime.api.modules.feature.ImeSettingsActivity::class.java,
+                        ),
+                    )
+                    true
+                }
+            }
             findPreference<Preference>("inrt_run_script")?.setOnPreferenceClickListener {
                 startActivity(Intent(requireContext(), LogActivity::class.java).putExtra(LogActivity.EXTRA_LAUNCH_SCRIPT, true))
                 true
