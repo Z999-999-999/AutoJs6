@@ -40,6 +40,7 @@ receiver org.autojs.autojs.external.receiver.StaticBroadcastReceiver actions=and
 activity org.autojs.autojs.inrt.SplashActivity actions=android.intent.action.MAIN
 activity org.autojs.autojs.inrt.LogActivity
 activity org.autojs.autojs.inrt.SettingsActivity
+activity org.autojs.autojs.runtime.api.modules.feature.HidConnectionActivity # HID connection settings in packaged apps (hid ticked)
 receiver org.autojs.autojs.inrt.InrtBootCompletedReceiver actions=android.intent.action.BOOT_COMPLETED,android.intent.action.LOCKED_BOOT_COMPLETED,android.intent.action.USER_UNLOCKED
 receiver org.autojs.autojs.inrt.InrtPackageReplacedReceiver actions=android.intent.action.MY_PACKAGE_REPLACED
 
