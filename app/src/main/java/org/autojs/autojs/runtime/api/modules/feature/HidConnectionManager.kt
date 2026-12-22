@@ -39,6 +39,9 @@ object HidConnectionManager {
     /** "主控请求连接中/等待确认" while a host-triggered connect runs. */
     @Volatile var hostRequestState: String? = null
         private set
+    /** One connect attempt at a time (manual / auto / watchdog). */
+    private val connectInFlight =
+        java.util.concurrent.atomic.AtomicBoolean(false)
 
     fun status(): Map<String, Any?> = bridge.status()
 
@@ -79,6 +82,20 @@ object HidConnectionManager {
     }
 
     private fun doConnect(context: Context, settings: HidConnectionSettings): Boolean {
+        if (bridge.isConnected()) return true
+        if (!connectInFlight.compareAndSet(false, true)) {
+            // Another attempt (auto-connect / manual / watchdog) is
+            // already opening the channel; do not race openAccessory.
+            return bridge.isConnected()
+        }
+        try {
+            return doConnectLocked(context, settings)
+        } finally {
+            connectInFlight.set(false)
+        }
+    }
+
+    private fun doConnectLocked(context: Context, settings: HidConnectionSettings): Boolean {
         val map = settings.toConfigMap().toMutableMap()
         val offset = context.getSharedPreferences("hid_offset", Context.MODE_PRIVATE)
         map["offsetX"] = offset.getInt("offsetX", 0)

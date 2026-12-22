@@ -289,6 +289,15 @@ class HidBridge(private val config: FeatureBridgeConfig) {
         @Volatile var connectedAtMs: Long = 0
         @Volatile var lastDisconnectAtMs: Long = 0
         @Volatile var lastDisconnectReason: String? = null
+        /**
+         * Single-flight connect lock. The settings page, the
+         * accessory-attached auto-connect and the watchdog reconnect
+         * can all fire at once; concurrent USB connects race
+         * openAccessory (only one fd can open, the rest fail with
+         * "could not open /dev/usb_accessory") and leave the UI
+         * stuck on 连接中. Serialize every connect attempt.
+         */
+        val connectLock = Any()
     }
 
     private var transport: HidTransportHandle?
@@ -326,22 +335,26 @@ class HidBridge(private val config: FeatureBridgeConfig) {
     /** Connect from the in-app settings page (owner="app"). */
     fun connectFromApp(configMap: Map<String, Any?>): Boolean {
         requireProvider(Feature.HID, config.hidTransportFactory)
-        SharedSession.connecting = true
-        try {
-            val ok = connectWith(parseInitConfig(configMap))
-            if (ok) SharedSession.owner = "app"
-            return ok
-        } finally {
-            SharedSession.connecting = false
+        synchronized(SharedSession.connectLock) {
+            SharedSession.connecting = true
+            try {
+                val ok = connectWith(parseInitConfig(configMap))
+                if (ok) SharedSession.owner = "app"
+                return ok
+            } finally {
+                SharedSession.connecting = false
+            }
         }
     }
 
     fun init(configMap: Map<String, Any?>): Boolean {
         requireProvider(Feature.HID, config.hidTransportFactory)
         val parsed = parseInitConfig(configMap)
-        val ok = connectWith(parsed)
-        if (ok && SharedSession.owner == null) SharedSession.owner = "script"
-        return ok
+        synchronized(SharedSession.connectLock) {
+            val ok = connectWith(parsed)
+            if (ok && SharedSession.owner == null) SharedSession.owner = "script"
+            return ok
+        }
     }
 
     internal fun connectWith(parsed: HidInitConfig): Boolean {

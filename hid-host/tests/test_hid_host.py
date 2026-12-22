@@ -603,6 +603,96 @@ class TestUsbChannel(unittest.TestCase):
         self.assertIn("unknown command", acks[2]["error"])
 
 
+class _FakeUsbDev:
+    """pyusb-shaped fake for BulkChannel / open_bulk_channel tests."""
+
+    def __init__(self, reads=(), interfaces=()):
+        self._reads = list(reads)
+        self._interfaces = list(interfaces)
+        self.claimed = []
+        self.writes = []
+
+    def read(self, ep, size, timeout=None):
+        item = self._reads.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    def write(self, ep, data, timeout=None):
+        self.writes.append((ep, bytes(data), timeout))
+        return len(data)
+
+    def get_active_configuration(self):
+        return self._interfaces
+
+    def is_kernel_driver_active(self, number):
+        return False
+
+
+class _FakeEndpoint:
+    def __init__(self, address):
+        self.bEndpointAddress = address
+        self.bmAttributes = 2  # bulk
+
+
+class _FakeInterface:
+    def __init__(self, number, addresses):
+        self.bInterfaceNumber = number
+        self._eps = [_FakeEndpoint(a) for a in addresses]
+
+    def __iter__(self):
+        return iter(self._eps)
+
+
+class TestBulkChannelPolling(unittest.TestCase):
+    """Regression: panel bulk poll timeout must not close/reopen the
+    channel (claim/release churn broke phone openAccessory, hello
+    never arrived, settings page stuck on 连接中)."""
+
+    def test_read_timeout_exception_is_timeout_not_eof(self):
+        err = OSError(110, "Operation timed out")
+        dev = _FakeUsbDev(reads=[err])
+        channel = aoa_hid.BulkChannel(dev, 0x81, 0x01, 0, timeout_ms=500)
+        with self.assertRaises(TimeoutError):
+            channel.read(4096)
+
+    def test_read_empty_poll_is_timeout_not_eof(self):
+        dev = _FakeUsbDev(reads=[b""])
+        channel = aoa_hid.BulkChannel(dev, 0x81, 0x01, 0, timeout_ms=500)
+        with self.assertRaises(TimeoutError):
+            channel.read(4096)
+
+    def test_read_real_error_is_aoa_error(self):
+        dev = _FakeUsbDev(reads=[OSError(19, "No such device")])
+        channel = aoa_hid.BulkChannel(dev, 0x81, 0x01, 0, timeout_ms=500)
+        with self.assertRaises(aoa_hid.AoaError):
+            channel.read(4096)
+
+    def test_open_bulk_prefers_accessory_interface_over_adb(self):
+        # ADB interface listed first (0x82/0x02): must not claim it.
+        dev = _FakeUsbDev(interfaces=[
+            _FakeInterface(0, [0x82, 0x02]),
+            _FakeInterface(1, [0x81, 0x01]),
+        ])
+        claimed = []
+        fake_util = unittest.mock.Mock()
+        fake_util.ENDPOINT_IN = 0x80
+        fake_util.ENDPOINT_OUT = 0x00
+        fake_util.ENDPOINT_TYPE_BULK = 2
+        fake_util.endpoint_direction = lambda a: a & 0x80
+        fake_util.endpoint_type = lambda a: a & 0x03
+        fake_util.claim_interface = (
+            lambda d, n: claimed.append(n))
+        with unittest.mock.patch.object(
+                aoa_hid, "_import_pyusb",
+                return_value=(None, fake_util)):
+            channel = aoa_hid.AoaDevice(dev).open_bulk_channel(
+                timeout_ms=500)
+        self.assertEqual(claimed, [1])
+        self.assertEqual(channel._ep_in, 0x81)
+        self.assertEqual(channel._ep_out, 0x01)
+
+
 class TestBackendPanel(unittest.TestCase):
     def _manager(self):
         return backend.DeviceManager(dry_run=True, screen_w=1080,

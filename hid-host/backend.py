@@ -1357,7 +1357,12 @@ class DeviceManager:
                     continue
                 return str(exc)
             if not chunk:
-                return None
+                # Empty poll result is "no data yet", not EOF: keep
+                # the bulk interface claimed while waiting for the
+                # phone App. Closing/reopening here churned
+                # claim/release and broke phone openAccessory.
+                stop.wait(0.05)
+                continue
             try:
                 lines = decoder.feed(chunk)
             except ValueError as exc:

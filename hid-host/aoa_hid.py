@@ -608,6 +608,7 @@ class AoaDevice:
         """
         _, usb_util = _import_pyusb()
         cfg = self._dev.get_active_configuration()
+        candidates = []
         for interface in cfg:
             endpoints = list(interface)
             bulk_in = [e for e in endpoints
@@ -622,19 +623,32 @@ class AoaDevice:
                         == usb_util.ENDPOINT_TYPE_BULK]
             if not bulk_in or not bulk_out:
                 continue
-            try:
-                if self._dev.is_kernel_driver_active(interface.bInterfaceNumber):
-                    self._dev.detach_kernel_driver(interface.bInterfaceNumber)
-            except Exception:
-                pass  # not all backends support this; claim may still work
-            usb_util.claim_interface(self._dev, interface.bInterfaceNumber)
-            return BulkChannel(self._dev, bulk_in[0].bEndpointAddress,
-                               bulk_out[0].bEndpointAddress,
-                               interface.bInterfaceNumber,
-                               timeout_ms=timeout_ms)
-        raise AoaError(
-            "no bulk IN/OUT endpoint pair found; is the phone in AOA "
-            "accessory mode (18d1:2d00/2d01)?")
+            ep_in = bulk_in[0].bEndpointAddress
+            ep_out = bulk_out[0].bEndpointAddress
+            # AOA accessory interface uses bulk 0x81/0x01; the ADB
+            # interface on 2D01 uses 0x82/0x02 and must never be
+            # claimed here (claiming it kills adb and the App hello
+            # never arrives). Prefer the accessory pair explicitly,
+            # then the lowest interface number.
+            score = (0 if (ep_in, ep_out) == (0x81, 0x01) else
+                     2 if (ep_in, ep_out) == (0x82, 0x02) else 1,
+                     interface.bInterfaceNumber)
+            candidates.append((score, interface, ep_in, ep_out))
+        if not candidates:
+            raise AoaError(
+                "no bulk IN/OUT endpoint pair found; is the phone in AOA "
+                "accessory mode (18d1:2d00/2d01)?")
+        candidates.sort(key=lambda item: item[0])
+        _, interface, ep_in, ep_out = candidates[0]
+        try:
+            if self._dev.is_kernel_driver_active(interface.bInterfaceNumber):
+                self._dev.detach_kernel_driver(interface.bInterfaceNumber)
+        except Exception:
+            pass  # not all backends support this; claim may still work
+        usb_util.claim_interface(self._dev, interface.bInterfaceNumber)
+        return BulkChannel(self._dev, ep_in, ep_out,
+                           interface.bInterfaceNumber,
+                           timeout_ms=timeout_ms)
 
     def release_all(self) -> None:
         """Lift every finger, mouse button and key (stopAll / disconnect)."""
@@ -663,9 +677,14 @@ class AoaDevice:
 class BulkChannel:
     """NDJSON byte stream over the accessory bulk endpoints.
 
-    ``read`` returns b"" on timeout-as-EOF only when a timeout was set;
-    with the default blocking timeout it raises AoaError on USB errors
-    (cable pulled), which the serve loop treats as disconnect.
+    A read timeout (exception or empty transfer while a timeout is
+    set) raises TimeoutError, never EOF: the panel serve loop polls
+    with a short timeout and must keep the interface claimed while
+    waiting for the phone App to connect. Treating a timeout as EOF
+    closed/reopened the channel every poll interval, and the
+    claim/release churn broke the phone-side openAccessory
+    ("could not open /dev/usb_accessory") so hello never arrived.
+    Real USB errors (cable pulled) raise AoaError = disconnect.
     """
 
     def __init__(self, dev, endpoint_in: int, endpoint_out: int,
@@ -681,13 +700,30 @@ class BulkChannel:
             data = self._dev.read(self._ep_in, size,
                                   timeout=self.timeout_ms)  # 0 = libusb infinite; None uses pyusb default and kills the serve loop
         except Exception as exc:
+            if self._is_timeout(exc):
+                raise TimeoutError(
+                    "accessory bulk read timed out") from exc
             raise AoaError("accessory bulk read failed: %s" % exc) from exc
-        return bytes(data)
+        data = bytes(data)
+        if not data and self.timeout_ms:
+            # Empty transfer with a poll timeout set = no data yet,
+            # not EOF. Keep the claim; the caller polls again.
+            raise TimeoutError("accessory bulk read timed out (empty)")
+        return data
+
+    @staticmethod
+    def _is_timeout(exc) -> bool:
+        if getattr(exc, "errno", None) == 110:  # ETIMEDOUT (libusb)
+            return True
+        text = str(exc).lower()
+        return "timed out" in text or "timeout" in text
 
     def write(self, data: bytes) -> None:
+        # ACK writes get a real budget even when reads poll short.
+        write_timeout = max(self.timeout_ms, 5000) if self.timeout_ms else 0
         try:
             self._dev.write(self._ep_out, data,
-                            timeout=self.timeout_ms)  # 0 = libusb infinite; None uses pyusb default and kills the serve loop
+                            timeout=write_timeout)  # 0 = libusb infinite; None uses pyusb default and kills the serve loop
         except Exception as exc:
             raise AoaError("accessory bulk write failed: %s" % exc) from exc
 
