@@ -42,7 +42,7 @@ activity org.autojs.autojs.inrt.LogActivity
 activity org.autojs.autojs.inrt.SettingsActivity
 activity org.autojs.autojs.runtime.api.modules.feature.HidConnectionActivity # HID connection settings in packaged apps (hid ticked)
 activity org.autojs.autojs.runtime.api.modules.feature.ImeSettingsActivity # built-in dual-mode IME settings (always packaged)
-service org.autojs.feature.ime.AutoJsImeService # built-in dual-mode IME (always packaged)
+service org.autojs.feature.ime.AutoJsImeService actions=android.view.InputMethod # built-in dual-mode IME (always packaged)
 receiver org.autojs.autojs.inrt.InrtBootCompletedReceiver actions=android.intent.action.BOOT_COMPLETED,android.intent.action.LOCKED_BOOT_COMPLETED,android.intent.action.USER_UNLOCKED
 receiver org.autojs.autojs.inrt.InrtPackageReplacedReceiver actions=android.intent.action.MY_PACKAGE_REPLACED
 
