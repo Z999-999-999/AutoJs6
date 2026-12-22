@@ -20,15 +20,18 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Pure feature-template coverage logic (docs/ocr-yolo-hid/PACKAGING.md
- * section 8): a built-in template may package a project only when it
+ * sections 8-9): a built-in template may package a project only when it
  * contains every ticked (or script-scanned) feature. A superset template
- * (the default full ocr-yolo-hid) is usable for any tick combination but
- * must be reported, never silent, because the packaged app then carries
- * features the user did not tick.
+ * (the default full ocr-yolo-hid) is usable for any tick combination
+ * because the builder prunes it down to the selection at packaging time
+ * (unticked native libraries, model assets and HID permissions /
+ * components are removed, and the packaged app gates unticked calls
+ * with FEATURE_NOT_INCLUDED); the pruning is reported, never silent.
  *
  * zh-CN: 纯逻辑: 内置模板必须包含全部勾选 (或脚本扫描建议) 的功能才能
- * 打包; 全功能模板是任意勾选的超集、可用但必须明示, 不能静默产出带
- * 未勾选功能的包.
+ * 打包; 全功能模板是任意勾选的超集, 打包时按勾选裁剪 (删未勾选的
+ * native 库、模型 assets 与 HID 权限/组件, 运行时未勾选调用抛
+ * FEATURE_NOT_INCLUDED), 裁剪必须明示, 不能静默.
  */
 internal object BuiltInTemplatePolicy {
 
@@ -51,15 +54,21 @@ internal object BuiltInTemplatePolicy {
     fun covers(templateId: String, requested: Set<Feature>): Boolean =
         missingFeatures(templateId, requested).isEmpty()
 
-    /** Non-null when the template is a strict superset of the request. */
-    fun supersetWarning(templateId: String, requested: Set<Feature>): String? {
+    /**
+     * Non-null when a superset template was pruned down to the request:
+     * the success dialog states the output template id instead of
+     * warning about a superset package. An exact match (including the
+     * full ocr-yolo-hid tick) needs no notice.
+     */
+    fun pruningNotice(templateId: String, requested: Set<Feature>): String? {
         val included = featuresOf(templateId)
         if (included == requested || !covers(templateId, requested)) return null
-        return "Packaged with the built-in $templateId template: the project ticks " +
-            "${templateIdOf(requested)}, so the packaged app also contains " +
-            "${templateIdOf(included - requested)} (larger package, extra permissions). " +
-            "Install a matching APK Builder template plugin or rebuild the host with " +
-            "-Pfeature.* flags for an exact-size package."
+        return "Packaged with the built-in $templateId template, pruned to the " +
+            "ticked ${templateIdOf(requested)} selection (output template id: " +
+            "${templateIdOf(requested)}): unticked " +
+            "${templateIdOf(included - requested)} native libraries, model assets " +
+            "and permissions were removed, and calling an unticked feature in " +
+            "the packaged app fails with FEATURE_NOT_INCLUDED."
     }
 
     fun missingError(templateId: String, requested: Set<Feature>): String {
@@ -155,7 +164,7 @@ internal object BuiltInApkBuilder {
                 errors = listOf(BuiltInTemplatePolicy.missingError(info.featureTemplateId, requested)),
             )
         }
-        val supersetWarning = BuiltInTemplatePolicy.supersetWarning(info.featureTemplateId, requested)
+        val pruningNotice = BuiltInTemplatePolicy.pruningNotice(info.featureTemplateId, requested)
 
         progressListener?.onProgress(
             ApkBuildProgress(
@@ -224,14 +233,14 @@ internal object BuiltInApkBuilder {
                     detail = outApk.path,
                 ),
             )
-            val warnings = (prepared.warnings + output.warnings + listOfNotNull(supersetWarning))
+            val warnings = (prepared.warnings + output.warnings)
                 .filter { it.isNotBlank() }
                 .distinct()
             return RemoteApkBuildClient.BuildOutcome(
                 status = ApkBuildResult.STATUS_OK,
                 warnings = warnings,
                 updatedProjectConfigJson = output.updatedProjectConfigJson,
-                notices = prepared.notices + listOfNotNull(supersetWarning),
+                notices = prepared.notices + listOfNotNull(pruningNotice),
             )
         } catch (error: CancellationException) {
             throw error

@@ -45,6 +45,14 @@ class RemoteApkLightweightBuilder(
 
     fun build(): Output {
         val projectConfig = parseProjectConfig()
+        val featureSelection = parseFeatureSelection()
+        val pruningPlan = featureSelection?.let { selection ->
+            FeatureTemplatePruning.plan(
+                enabled = selection.enabled,
+                hidBleTransport = selection.hidBleTransport,
+                projectDeclaredPermissions = projectConfig.permissions.orEmpty(),
+            )
+        }
         val buildDir = File(workspace.root, "apk-workspace")
         val outputApk = File(workspace.root, sanitizeOutputFileName(request.outputFileName))
 
@@ -58,15 +66,19 @@ class RemoteApkLightweightBuilder(
 
         ensureActive()
         progress(ApkBuildProgress(ApkBuildProgress.STEP_BUILD, "Configuring AndroidManifest.xml", projectConfig.packageName))
-        configureManifest(buildDir, projectConfig)
+        configureManifest(buildDir, projectConfig, pruningPlan)
 
         ensureActive()
         progress(ApkBuildProgress(ApkBuildProgress.STEP_BUILD, "Pruning native libraries", null))
         pruneNativeLibrariesByAbiPolicy(buildDir, projectConfig.abis)
 
         ensureActive()
+        progress(ApkBuildProgress(ApkBuildProgress.STEP_BUILD, "Pruning unticked features", pruningPlan?.templateId))
+        pruneUntickedFeatures(buildDir, pruningPlan)
+
+        ensureActive()
         progress(ApkBuildProgress(ApkBuildProgress.STEP_BUILD, "Copying project files", workspace.sourcePath.path))
-        val updatedProjectConfigJson = updateProjectBuildInfo(projectConfig)
+        val updatedProjectConfigJson = updateProjectBuildInfo(projectConfig, featureSelection)
         copyProjectAssets(buildDir, projectConfig, updatedProjectConfigJson)
 
         ensureActive()
@@ -88,11 +100,20 @@ class RemoteApkLightweightBuilder(
             updatedProjectConfigJson = updatedProjectConfigJson,
             warnings = arrayListOf(
                 "Remote APK build currently uses a lightweight plugin-side builder.",
-            ),
+            ).apply {
+                pruningPlan?.takeIf { it.prunesAnything }?.let { plan ->
+                    add(
+                        "Template pruned to the ticked feature selection " +
+                            "(output template id: ${plan.templateId}); unticked native " +
+                            "libraries, model assets and HID permissions/components were removed.",
+                    )
+                }
+            },
             extras = Bundle().apply {
                 putString("builder", "lightweight")
                 putString("workspace", workspace.root.path)
                 putString("projectSource", workspace.sourcePath.path)
+                pruningPlan?.let { putString("featureTemplateId", it.templateId) }
             },
         )
     }
@@ -261,7 +282,11 @@ class RemoteApkLightweightBuilder(
         }
     }
 
-    private fun configureManifest(buildDir: File, projectConfig: RemoteProjectConfig) {
+    private fun configureManifest(
+        buildDir: File,
+        projectConfig: RemoteProjectConfig,
+        pruningPlan: FeatureTemplatePruning.Plan?,
+    ) {
         val manifestFile = File(buildDir, "AndroidManifest.xml")
         val editor = RemoteApkManifestEditor(FileInputStream(manifestFile))
             .setAppName(projectConfig.name)
@@ -269,6 +294,11 @@ class RemoteApkLightweightBuilder(
             .setVersionName(projectConfig.versionName)
             .setVersionCode(projectConfig.versionCode)
             .setPermissions(projectConfig.permissions)
+            .removeManifestEntries(
+                pruningPlan?.removePermissions,
+                pruningPlan?.removeUsesFeatures,
+                pruningPlan?.removeComponents,
+            )
 
         if (!projectConfig.splashVisible) {
             resolveSplashThemeReplacement(buildDir)?.let { (splashThemeId, noSplashThemeId) ->
@@ -302,7 +332,10 @@ class RemoteApkLightweightBuilder(
         }.getOrNull()
     }
 
-    private fun updateProjectBuildInfo(projectConfig: RemoteProjectConfig): String {
+    private fun updateProjectBuildInfo(
+        projectConfig: RemoteProjectConfig,
+        featureSelection: FeatureSelection?,
+    ): String {
         val build = projectConfig.json.optJSONObject(KEY_BUILD) ?: JSONObject().also {
             projectConfig.json.put(KEY_BUILD, it)
         }
@@ -316,6 +349,13 @@ class RemoteApkLightweightBuilder(
         build.put(KEY_BUILD_NUMBER, nextNumber)
         build.put(KEY_BUILD_TIME, buildTime)
         projectConfig.json.put(KEY_MAIN, projectConfig.mainScript)
+        // The packaged app gates OCR/YOLO/HID on this selection (assets/
+        // project/project.json, intersected with the template BuildConfig),
+        // and the HID preset is read from it too. The request config
+        // serialization does not carry the features object, so write the
+        // exact selection that was pruned to; without a selection extra
+        // (older host) the packaged config stays as it was.
+        featureSelection?.let { projectConfig.json.put(KEY_FEATURES, it.json) }
         return projectConfig.json.toString(2)
     }
 
@@ -355,6 +395,72 @@ class RemoteApkLightweightBuilder(
         val key = md5(projectConfig.packageName + projectConfig.versionName + projectConfig.mainScript)
         val initVector = md5(buildId + projectConfig.name).take(16)
         return RemoteScriptEncryptor(key, initVector)
+    }
+
+    /**
+     * The ticked OCR/YOLO/HID selection the host sent as the
+     * [ApkBuildRequestExtraKeys.FEATURE_SELECTION_JSON] extra (the
+     * project.json `features` object), or null when the host did not
+     * send one (older host: package the template exactly as before, no
+     * pruning and no features written into the packaged project.json).
+     * A malformed extra is a build error rather than a silent superset:
+     * shipping unticked native libraries/permissions unnoticed is the
+     * failure this selection exists to prevent.
+     */
+    private fun parseFeatureSelection(): FeatureSelection? {
+        val raw = request.extras
+            ?.getString(ApkBuildRequestExtraKeys.FEATURE_SELECTION_JSON)
+            ?.takeIf { it.isNotBlank() }
+            ?: return null
+        val json = try {
+            JSONObject(raw)
+        } catch (error: Exception) {
+            throw IOException("Invalid feature selection in build request: ${error.message}")
+        }
+        fun enabled(featureId: String): Boolean =
+            json.optJSONObject(featureId)?.optBoolean(KEY_ENABLED, false) ?: false
+        val transports = json.optJSONObject(FeatureTemplatePruning.HID)
+            ?.optJSONArray(KEY_TRANSPORTS)
+            ?.let { array -> (0 until array.length()).map { array.optString(it) } }
+            .orEmpty()
+        return FeatureSelection(
+            json = json,
+            enabled = FeatureTemplatePruning.FEATURE_IDS.filter { enabled(it) },
+            // No transports list means the default selection (ble included),
+            // matching ProjectFeaturesParser.
+            hidBleTransport = transports.isEmpty() || "ble" in transports,
+        )
+    }
+
+    /**
+     * Removes the unticked features' bulky / permission-bearing parts
+     * from the unpacked template (docs/ocr-yolo-hid/PACKAGING.md
+     * section 9): the shared NCNN library when neither OCR nor YOLO is
+     * ticked, and the OCR model assets whenever OCR is unticked.
+     * Manifest entries are removed in [configureManifest]. Runs before
+     * the project assets are copied in, so project files (including a
+     * project-supplied model under assets/project/) are never pruned.
+     * Repackaging (with its existing alignment) and signing afterwards
+     * are unchanged.
+     */
+    private fun pruneUntickedFeatures(buildDir: File, plan: FeatureTemplatePruning.Plan?) {
+        plan ?: return
+        if (plan.removeNcnnLibrary) {
+            File(buildDir, "lib").listFiles()?.forEach { abiDir ->
+                ensureActive()
+                val library = File(abiDir, FeatureTemplatePruning.NCNN_LIBRARY)
+                if (library.isFile && !library.delete()) {
+                    throw IOException("Failed to prune unticked native library: ${library.path}")
+                }
+            }
+        }
+        if (plan.removeOcrModelAssets) {
+            ensureActive()
+            val modelDir = File(buildDir, FeatureTemplatePruning.OCR_MODEL_ASSETS_DIR)
+            if (modelDir.exists() && !modelDir.deleteRecursively()) {
+                throw IOException("Failed to prune unticked OCR model assets: ${modelDir.path}")
+            }
+        }
     }
 
     private fun pruneNativeLibrariesByAbiPolicy(buildDir: File, abis: List<String>?) {
@@ -607,6 +713,12 @@ class RemoteApkLightweightBuilder(
         val splashVisible: Boolean,
     )
 
+    private data class FeatureSelection(
+        val json: JSONObject,
+        val enabled: List<String>,
+        val hidBleTransport: Boolean,
+    )
+
     private data class SigningConfig(
         val keyStoreFile: File,
         val password: String,
@@ -640,6 +752,9 @@ class RemoteApkLightweightBuilder(
         private const val KEY_SIGNATURE_SCHEME = "signatureScheme"
         private const val KEY_LAUNCH_CONFIG = "launchConfig"
         private const val KEY_SPLASH_VISIBLE = "splashVisible"
+        private const val KEY_FEATURES = "features"
+        private const val KEY_ENABLED = "enabled"
+        private const val KEY_TRANSPORTS = "transports"
         private const val KEY_BUILD = "build"
         private const val KEY_BUILD_ID = "id"
         private const val KEY_BUILD_NUMBER = "number"

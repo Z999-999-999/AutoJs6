@@ -729,6 +729,7 @@ abstract class CopyBuiltInBuilderSourcesTask : DefaultTask() {
         val impl = "org/autojs/plugin/apkbuilder/template/impl"
         val included = listOf(
             "ApkBuilderTemplateAssets.kt",
+            "FeatureTemplatePruning.kt",
             "RemoteApkBuildUnsupportedException.kt",
             "RemoteApkBuildWorkspace.kt",
             "RemoteApkLightweightBuilder.kt",

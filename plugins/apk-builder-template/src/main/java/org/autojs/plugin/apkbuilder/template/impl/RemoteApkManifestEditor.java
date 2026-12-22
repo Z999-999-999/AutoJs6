@@ -29,6 +29,9 @@ class RemoteApkManifestEditor {
     private String mAppName;
     private String mPackageName;
     private Set<String> mPermissions;
+    private Set<String> mRemovedPermissions;
+    private Set<String> mRemovedUsesFeatures;
+    private Set<String> mRemovedComponents;
     private byte[] mManifestData;
     private boolean mShouldAddEmbeddedNodeScriptService;
     private boolean mShouldAddEmbeddedNodeForegroundServicePermissions;
@@ -63,6 +66,26 @@ class RemoteApkManifestEditor {
 
     RemoteApkManifestEditor setPermissions(Collection<String> permissions) {
         mPermissions = permissions == null ? null : new HashSet<>(permissions);
+        return this;
+    }
+
+    /**
+     * Feature pruning (docs/ocr-yolo-hid/PACKAGING.md section 9): drop
+     * these uses-permission / uses-feature entries and component
+     * declarations (activity / receiver / service class names) from the
+     * output manifest, e.g. the Bluetooth declarations and HID
+     * components of a superset template when HID is not ticked. The
+     * caller computes the lists (project-declared permissions are
+     * already excluded there); null or empty removes nothing.
+     */
+    RemoteApkManifestEditor removeManifestEntries(
+            Collection<String> permissions,
+            Collection<String> usesFeatures,
+            Collection<String> components
+    ) {
+        mRemovedPermissions = permissions == null ? null : new HashSet<>(permissions);
+        mRemovedUsesFeatures = usesFeatures == null ? null : new HashSet<>(usesFeatures);
+        mRemovedComponents = components == null ? null : new HashSet<>(components);
         return this;
     }
 
@@ -151,6 +174,15 @@ class RemoteApkManifestEditor {
         if ("meta-data".equals(nodeName) && "android.app.shortcuts".equals(componentClassName)) {
             return true;
         }
+        if (mRemovedComponents != null && mRemovedComponents.contains(componentClassName)) {
+            return true;
+        }
+        if ("uses-feature".equals(nodeName)
+                && mRemovedUsesFeatures != null
+                && mRemovedUsesFeatures.contains(componentClassName)
+        ) {
+            return true;
+        }
         return "org.autojs.autojs.external.open.EditIntentActivity".equals(componentClassName)
                 || "org.autojs.autojs.external.open.RunIntentActivity".equals(componentClassName)
                 || "org.autojs.autojs.external.open.ImportIntentActivity".equals(componentClassName)
@@ -234,7 +266,8 @@ class RemoteApkManifestEditor {
                     } else if (FOREGROUND_SERVICE_SPECIAL_USE_PERMISSION.equals(permissionName)) {
                         mHasForegroundServiceSpecialUsePermission = true;
                     }
-                    this.ignore = !isPermissionRequired(permissionName);
+                    this.ignore = (mRemovedPermissions != null && mRemovedPermissions.contains(permissionName))
+                            || !isPermissionRequired(permissionName);
                     if (this.ignore) {
                         return;
                     }

@@ -265,6 +265,16 @@ data class FeatureConfigIssue(val path: String, val message: String)
 data class ProjectFeaturesParseResult(
     val features: ProjectFeatures,
     val issues: List<FeatureConfigIssue> = emptyList(),
+    /**
+     * Whether the document actually carried a `features` key. The
+     * packaging UI treats a missing key as "nothing selected", but the
+     * packaged-app runtime gate must tell the two apart: a packaged
+     * project.json without the key (built by an older builder from an
+     * exact-match template) means "no selection recorded, trust
+     * BuildConfig", while a present key with everything off means the
+     * user ticked nothing and every feature is gated off.
+     */
+    val hasFeaturesKey: Boolean = false,
 ) {
     val isClean: Boolean get() = issues.isEmpty()
 }
@@ -293,7 +303,7 @@ object ProjectFeaturesParser {
             )
         val featuresNode = rootObj["features"]
             ?: return ProjectFeaturesParseResult(ProjectFeatures.NONE)
-        return parseFeaturesNode(featuresNode, "features")
+        return parseFeaturesNode(featuresNode, "features").copy(hasFeaturesKey = true)
     }
 
     /** Parses just the `features` object JSON text. */
@@ -304,9 +314,10 @@ object ProjectFeaturesParser {
             return ProjectFeaturesParseResult(
                 ProjectFeatures.NONE,
                 listOf(FeatureConfigIssue("features", "invalid JSON: ${e.message}")),
+                hasFeaturesKey = true,
             )
         }
-        return parseFeaturesNode(node, "features")
+        return parseFeaturesNode(node, "features").copy(hasFeaturesKey = true)
     }
 
     private fun parseFeaturesNode(

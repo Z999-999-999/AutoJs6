@@ -37,16 +37,21 @@ class BuiltInTemplatePolicyTest {
     }
 
     @Test
-    fun supersetTemplateWarnsInsteadOfStayingSilent() {
-        val warning = BuiltInTemplatePolicy.supersetWarning("ocr-yolo-hid", setOf(Feature.HID))
-        assertTrue(warning!!.contains("ocr-yolo-hid"))
-        assertTrue(warning.contains("hid"))
+    fun supersetTemplateReportsPruningWithOutputTemplateId() {
+        val notice = BuiltInTemplatePolicy.pruningNotice("ocr-yolo-hid", setOf(Feature.HID))
+        assertTrue(notice!!.contains("pruned"))
+        assertTrue(notice.contains("output template id: hid"))
+        assertTrue(notice.contains("FEATURE_NOT_INCLUDED"))
+        // Full tick and exact templates need no notice.
         assertNull(
-            BuiltInTemplatePolicy.supersetWarning(
+            BuiltInTemplatePolicy.pruningNotice(
                 "ocr-yolo-hid",
                 setOf(Feature.OCR, Feature.YOLO, Feature.HID),
             ),
         )
-        assertNull(BuiltInTemplatePolicy.supersetWarning("ocr", setOf(Feature.OCR, Feature.HID)))
+        assertNull(BuiltInTemplatePolicy.pruningNotice("hid", setOf(Feature.HID)))
+        assertNull(BuiltInTemplatePolicy.pruningNotice("none", emptySet()))
+        // A template that does not cover the request errors instead.
+        assertNull(BuiltInTemplatePolicy.pruningNotice("ocr", setOf(Feature.OCR, Feature.HID)))
     }
 }

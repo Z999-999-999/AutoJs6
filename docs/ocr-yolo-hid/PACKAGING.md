@@ -85,12 +85,14 @@ debug 包体用于模板间相对比较，release 包体仍以正式构建实测
 本体内置模板（已落地，见 §8）：本体 APK 的 `assets/runtime-kit/` 内置
 **单个全功能 `ocr-yolo-hid` universal 模板**（含 dex-compiler 附加件与
 默认 keystore，与外置插件的 Runtime Kit 同布局），打包在本体进程内完成，
-不依赖外置插件。单模板覆盖全部 8 种勾选：勾选子集时产出包是超集
-（含未勾选功能与相应权限、包体更大），打包结果会明示这一警告，不静默；
-勾选超出模板（仅自定义部分模板构建会出现）时明确报错停打包，不产出
-缺功能包。需要精确裁剪包体时仍可装外置模板插件，或以
-`-Pfeature.ocr/yolo/hid` 显式构建部分模板的本体。内置多模板按
-templateId 精确选择为后续优化（8 模板合计体积过大，暂不内置）。
+不依赖外置插件。单模板覆盖全部 8 种勾选：勾选子集时打包器按勾选
+**裁剪**全功能模板（§9，删未勾选的 native 库、模型 assets 与 HID
+权限/组件），产出包只带勾选功能的大体积与权限部分，成功提示明示
+产出模板 id；勾选超出模板（仅自定义部分模板构建会出现）时明确报错
+停打包，不产出缺功能包。外置模板插件收到同一勾选时同样裁剪其
+超集模板。内置多模板按 templateId 精确选择为后续优化（8 模板合计
+体积过大，暂不内置；裁剪后与精确模板的体积差只剩未勾选功能的
+dex 代码，约 0.3 MiB 量级）。
 
 ## 4. 权限差异清单
 
@@ -257,7 +259,8 @@ YOLO 降档/量化 > NCNN 算子裁剪与关 Vulkan > 代码裁剪。
    同样同进程。仅当本体以
    `-Pautojs.apkBuilder.includeBuiltInTemplate=false` 精简构建时才回退
    外置插件。勾选与模板的覆盖关系由 `BuiltInTemplatePolicy` 判定
-   （勾选 ∪ 脚本扫描建议 ⊆ 模板才打包；超集明示警告，缺失明确报错）。
+   （勾选 ∪ 脚本扫描建议 ⊆ 模板才打包；超集按勾选裁剪并明示产出
+   模板 id，见 §9，缺失明确报错）。
    CI 的 distribution 任务依赖 `verifyAppReleaseBuiltInTemplate`
    断言本体 APK 内含 `assets/runtime-kit/template.apk` 且
    `featureTemplateId` 与构建选择一致（默认 `ocr-yolo-hid`，并校验
@@ -270,7 +273,73 @@ YOLO 降档/量化 > NCNN 算子裁剪与关 Vulkan > 代码裁剪。
 5. 签名输出单个 APK；记录模板 id、勾选、模型哈希到打包日志，
    便于复现与排障。
 
-## 9. 验收（打包相关）
+## 9. 全功能模板按勾选裁剪（打包时）
+
+本体只内置全功能模板（§3），外置插件的模板也可能含多于勾选的
+功能，因此裁剪发生在**打包时**、由 builder
+（`RemoteApkLightweightBuilder`，本体同进程与外置插件共用同一份
+实现）对解包后的模板执行，之后走既有重打包（对齐）+ 签名流程，
+不改签名/对齐方式。勾选来源是打包页的合并选择（`project.json`
+的 `features` ∪ 脚本扫描建议，即 `FeaturePackagingPrecheck.merged`），
+经请求 extras 的 `featureSelectionJson`（`features` 对象 JSON）
+传给 builder；旧版外置插件忽略未知 extras、按原模板打包，不破坏
+远程打包协议。builder 同时把同一勾选写回产出包的
+`assets/project/project.json`（请求配置的序列化不带 `features`
+对象，不写回则运行时无从门控、HID preset 也会丢）。
+
+裁剪清单（模块 → 文件/声明映射，纯逻辑
+`FeatureTemplatePruning.plan`，8 组合单测覆盖）：
+
+| 未勾选 | 删除 |
+|---|---|
+| OCR 且 YOLO（两者都未勾） | `lib/<abi>/libautojs_ncnn.so`（所有 ABI，OCR/YOLO 共用一份） |
+| OCR（只勾 YOLO 也删） | `assets/models/ocr/` 整目录（det/rec/keys/model.json） |
+| 只勾 OCR | 保留 NCNN + OCR 模型；YOLO 无内置资产（权重外置/项目自带），体积与全勾接近 |
+| HID | 蓝牙权限 `BLUETOOTH_SCAN/CONNECT/ADVERTISE` + 旧 `BLUETOOTH/BLUETOOTH_ADMIN`、`uses-feature android.hardware.bluetooth_le`、组件 `HidConnectionActivity` 与 USB accessory receiver `HidAccessoryReceiver` |
+| HID 勾了但不含 `ble` transport | 同上删蓝牙权限与 uses-feature（与 8 模板矩阵「无 ble 无蓝牙权限」一致），保留 HID 组件 |
+
+例外与边界：
+
+- 项目在 `project.json` 的 `permissions` 里**自己声明**的蓝牙权限
+  不删（脚本可能用上游蓝牙 API 而不勾 HID）；`INTERNET` 等通用
+  权限从不在删除清单里。
+- 未勾选功能的 dex 代码保留（HID 约 0.05 MiB、OCR 约 0.26 MiB、
+  YOLO 约 0.02 MiB，见 §7 增量拆解），这是裁剪包与精确模板的
+  全部体积差；代码裁剪到模块粒度不在本节范围。
+- 裁剪在注入项目文件之前执行，项目自带文件（含放在
+  `assets/project/` 下的自带模型）永不被裁。
+- `embedModel: false` 时 OCR 模型仍随模板内嵌（裁剪只按勾选，
+  不按内嵌开关），与 §5 的内嵌/外置选择正交，后续再细化。
+
+运行时门控（只删文件不够：模板 dex 里
+`BuildConfig.FEATURE_OCR/YOLO/HID` 全开）：打包应用运行时读
+`assets/project/project.json` 的 `features` 勾选，与 BuildConfig
+取交集注册（`FeatureGate` + `FeatureAppWiring`），HID transport
+同样取交集。未勾选功能不注册 provider，`features.isAvailable`
+为 false，调用抛 `FEATURE_NOT_INCLUDED`，不会因缺 so/模型崩溃。
+本体开发模式没有打包 `project.json`、不记录勾选，门控不生效、
+全开；旧 builder 用精确模板打的包（无 `features` 键）同理只看
+BuildConfig。`features` 键存在但全关 = 都不勾，三功能全关。
+
+8 组合预期体积（debug 口径估算：全功能模板 46.53 MiB 减去被裁
+部分的 APK 内压缩体积——OCR 模型约 11.69 MiB、NCNN 约 4.34 MiB，
+见 §7；未计项目脚本与签名差异，真机/CI 实测后回填）：
+
+| 勾选（产出模板 id） | 裁掉 | 预期包体 | 精确模板实测（§7） |
+|---|---|---|---|
+| `none` | NCNN + OCR 模型 + 蓝牙/HID 组件 | 约 30.50 MiB | 30.17 MiB |
+| `ocr` | 蓝牙/HID 组件 | 约 46.53 MiB | 46.46 MiB |
+| `yolo` | OCR 模型 + 蓝牙/HID 组件 | 约 34.84 MiB | 34.53 MiB |
+| `hid` | NCNN + OCR 模型 | 约 30.50 MiB | 30.22 MiB |
+| `ocr-yolo` | 蓝牙/HID 组件 | 约 46.53 MiB | 46.48 MiB |
+| `ocr-hid` | 无（蓝牙保留） | 约 46.53 MiB | 46.51 MiB |
+| `yolo-hid` | OCR 模型 | 约 34.84 MiB | 34.58 MiB |
+| `ocr-yolo-hid` | 无 | 46.53 MiB | 46.53 MiB |
+
+成功提示：勾选子集时成功弹窗明示「已按勾选裁剪 + 产出模板
+id」，不再是超集警告；全勾（或与模板恰好一致）无提示。
+
+## 10. 验收（打包相关）
 
 - 只勾 YOLO：含 YOLO 代码与模型，不含 OCR 模型与蓝牙权限，
   独立安装可检出示例类别。
@@ -280,4 +349,6 @@ YOLO 降档/量化 > NCNN 算子裁剪与关 Vulkan > 代码裁剪。
 - 8 模板 CI 构建全绿，包体增量与权限清单自动校验并回填 §7。
 - 本体不装外置插件即可打包：真机装本体（CI 本体产物）→ 打包页选项目
   点打包不再报模板不可用 → 产出 APK 安装运行；全勾项目 OCR/YOLO/HID
-  可用，只勾子集时成功弹窗明示超集警告。
+  可用，只勾子集时成功弹窗明示已按勾选裁剪与产出模板 id，产出包
+  体积接近 §9 预期、未勾选调用抛 `FEATURE_NOT_INCLUDED`、未勾 HID
+  的包无蓝牙权限。

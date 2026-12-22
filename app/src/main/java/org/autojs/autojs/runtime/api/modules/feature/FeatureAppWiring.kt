@@ -3,7 +3,9 @@ package org.autojs.autojs.runtime.api.modules.feature
 import org.autojs.autojs.runtime.ScriptRuntime
 import org.autojs.autojs6.BuildConfig
 import org.autojs.feature.api.Feature
+import org.autojs.feature.api.FeatureGate
 import org.autojs.feature.api.FeatureRegistry
+import org.autojs.feature.api.ProjectFeatures
 import org.autojs.feature.bridge.FeatureBridge
 import org.autojs.feature.bridge.FeatureBridgeConfig
 import org.autojs.feature.bridge.HidInitConfig
@@ -32,14 +34,24 @@ import org.autojs.feature.yolo.YoloEngine
 /**
  * App-layer wiring of the selectable feature packs into one script runtime.
  *
- * The selection comes from BuildConfig.FEATURE_OCR/YOLO/HID, generated
- * from the same source that switches the Gradle dependencies: the host
- * app flavor packages all three (本体开发全开), the inrt packaged-app
- * template packages only the ticked ones (-Pfeature.* at template build
- * time, default none) and compiles against the rest. Registry, providers
- * and dependencies therefore always agree, and `features.isAvailable(...)`
- * tells the truth in every build: an unpackaged feature has no provider
- * wired and the bridge throws FEATURE_NOT_INCLUDED on first use.
+ * The build selection comes from BuildConfig.FEATURE_OCR/YOLO/HID,
+ * generated from the same source that switches the Gradle
+ * dependencies: the host app flavor packages all three (本体开发全开),
+ * an inrt template built for one tick combination packages only the
+ * ticked ones (-Pfeature.* at template build time, default none) and
+ * compiles against the rest.
+ *
+ * A packaged app built from a superset template (the built-in
+ * ocr-yolo-hid template pruned at packaging time, PACKAGING.md
+ * section 9) has every BuildConfig flag on but the unticked native
+ * libraries / model assets / permissions removed, so availability is
+ * additionally gated on the selection recorded in the packaged
+ * assets/project/project.json: effective = BuildConfig ∩ ticked
+ * ([FeatureGate]). The host app records no selection and is
+ * unaffected. Registry, providers and dependencies therefore always
+ * agree, and `features.isAvailable(...)` tells the truth in every
+ * build: an unticked or unpackaged feature has no provider wired and
+ * the bridge throws FEATURE_NOT_INCLUDED on first use.
  *
  * installOcrGlobal = false: upstream already owns the `ocr` global;
  * `ocr.newOcr()` is added to the upstream OcrModule and forwards to
@@ -53,23 +65,53 @@ object FeatureAppWiring {
      * so app-side and script-side status always agree.
      */
     fun createHidBridge(): org.autojs.feature.bridge.HidBridge {
-        if (BuildConfig.FEATURE_HID) FeatureRegistry.register(Feature.HID)
+        val selection = packagedSelection()
+        val effective = effectiveFeatures(selection)
+        if (Feature.HID in effective) FeatureRegistry.register(Feature.HID)
         return org.autojs.feature.bridge.HidBridge(
             FeatureBridgeConfig(
-                hidTransportFactory = if (BuildConfig.FEATURE_HID) AppHidTransportFactory else null,
-                hidTransports = BuildConfig.FEATURE_HID_TRANSPORTS
-                    .split(",").filter { it.isNotEmpty() }.toSet(),
+                hidTransportFactory = if (Feature.HID in effective) AppHidTransportFactory else null,
+                hidTransports = effectiveHidTransports(selection, Feature.HID in effective),
                 screenInfoProvider = { readDisplayGeometry() },
                 installOcrGlobal = false,
             ),
         )
     }
 
+    /** Features this build was compiled with (template / host selection). */
+    private fun buildIncludedFeatures(): Set<Feature> = buildSet {
+        if (BuildConfig.FEATURE_OCR) add(Feature.OCR)
+        if (BuildConfig.FEATURE_YOLO) add(Feature.YOLO)
+        if (BuildConfig.FEATURE_HID) add(Feature.HID)
+    }
+
+    /**
+     * Selection recorded in the packaged project.json, or null in the
+     * host app / legacy packaged apps (no gate). Never throws: without
+     * an application context yet there is nothing to gate on.
+     */
+    private fun packagedSelection(): ProjectFeatures? = runCatching {
+        PackagedFeatureSelection.load(ScriptRuntime.applicationContext)
+    }.getOrNull()
+
+    private fun effectiveFeatures(selection: ProjectFeatures?): Set<Feature> =
+        FeatureGate.effectiveFeatures(buildIncludedFeatures(), selection)
+
+    private fun effectiveHidTransports(
+        selection: ProjectFeatures?,
+        hidEffective: Boolean,
+    ): Set<String> = FeatureGate.effectiveHidTransports(
+        buildTransports = BuildConfig.FEATURE_HID_TRANSPORTS
+            .split(",").filter { it.isNotEmpty() }.toSet(),
+        packagedSelection = selection,
+        hidEffective = hidEffective,
+    )
+
     /** One Globals per ScriptRuntime; HID state is therefore per-script. */
     fun createGlobals(runtime: ScriptRuntime): FeatureBridge.Globals {
-        if (BuildConfig.FEATURE_OCR) FeatureRegistry.register(Feature.OCR)
-        if (BuildConfig.FEATURE_YOLO) FeatureRegistry.register(Feature.YOLO)
-        if (BuildConfig.FEATURE_HID) FeatureRegistry.register(Feature.HID)
+        val selection = packagedSelection()
+        val effective = effectiveFeatures(selection)
+        effective.forEach { FeatureRegistry.register(it) }
         // Script-facing instance wrappers (Rhino reflection cannot drive
         // the raw engines: NativeObject config, images-result Bitmap,
         // config map vs YoloConfig, List<result> shape, missing instance
@@ -78,31 +120,33 @@ object FeatureAppWiring {
         val instances = FeatureScriptInstances.registryFor(runtime)
         return FeatureBridge.Globals(
             FeatureBridgeConfig(
-                // Unpackaged: provider stays null and the engine class is
-                // compileOnly in this flavor, i.e. absent from the APK;
-                // the branch is a BuildConfig constant, so it is never
-                // taken at runtime.
-                ocrProvider = if (BuildConfig.FEATURE_OCR) {
+                // Unpackaged or unticked (pruned superset template):
+                // provider stays null. Unpackaged also means the engine
+                // class is compileOnly in this flavor, i.e. absent from
+                // the APK; the BuildConfig half of the gate keeps that
+                // branch from ever being taken at runtime.
+                ocrProvider = if (Feature.OCR in effective) {
                     OcrProvider {
                         instances.track(OcrScriptInstance(OcrEngine(ScriptRuntime.applicationContext)))
                     }
                 } else {
                     null
                 },
-                yoloProvider = if (BuildConfig.FEATURE_YOLO) {
+                yoloProvider = if (Feature.YOLO in effective) {
                     YoloProvider { instances.track(YoloScriptInstance(YoloEngine())) }
                 } else {
                     null
                 },
-                hidTransportFactory = if (BuildConfig.FEATURE_HID) {
+                hidTransportFactory = if (Feature.HID in effective) {
                     AppHidTransportFactory
                 } else {
                     null
                 },
                 // Same -Pfeature.hid.transports selection that trimmed
-                // the manifest permissions; empty when HID is unpackaged.
-                hidTransports = BuildConfig.FEATURE_HID_TRANSPORTS
-                    .split(",").filter { it.isNotEmpty() }.toSet(),
+                // the manifest permissions, intersected with the ticked
+                // transports of a pruned superset template; empty when
+                // HID is unpackaged or unticked.
+                hidTransports = effectiveHidTransports(selection, Feature.HID in effective),
                 screenInfoProvider = { readDisplayGeometry() },
                 imeProvider = AppImeProvider,
                 installOcrGlobal = false,
