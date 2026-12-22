@@ -2041,6 +2041,10 @@ androidComponents {
         tasks.matching { it.name == mergeAssetsTaskName }.configureEach {
             val includeBuiltInTemplate = apkBuilderIncludeBuiltInTemplate.get()
             inputs.property(apkBuilderIncludeBuiltInTemplateProperty, includeBuiltInTemplate)
+            // The prune below keeps models/ocr/** only when OCR is ticked;
+            // declare it so the build cache cannot restore a merged-assets
+            // output pruned for a different feature selection.
+            inputs.property("feature.ocr", featureOcrInTemplate)
 
             doLast {
                 val includes = if (isInrtVariant) {
@@ -2065,6 +2069,17 @@ androidComponents {
                             delete(
                                 fileTree(outputDir) {
                                     include(includes)
+                                    // inrtMergedAssetPruneIncludes drops
+                                    // models/** (upstream bundled models),
+                                    // but the ticked-OCR template's
+                                    // PP-OCRv6 small lives under
+                                    // models/ocr/small/ and must ship;
+                                    // without this the 8-template matrix
+                                    // OCR templates built fine yet shipped
+                                    // without the model (run 50947679718).
+                                    if (isInrtVariant && featureOcrInTemplate) {
+                                        exclude("models/ocr/**/*")
+                                    }
                                 }
                             )
                         }

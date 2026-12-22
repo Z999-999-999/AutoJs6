@@ -12,7 +12,7 @@ function main() {
     log("yolo instance: " + yolov8s + " initialized=" + yolov8s.isInitialized());
 
     let config = yolov8s.getDefaultConfig(
-        "yolov8s-640", 640, 0.25, 0.35, "ALL", 0, ["aixin", "pinglun"]
+        "yolov8s-640", 640, 0.25, 0.35, "ALL", 0, ["aixin", "pinglun", "2", "3", "4", "share"]
     );
     log("config typeof=" + typeof config + " json=" + JSON.stringify(config));
     config["num_thread"] = 2; // 规格示例的改法应被 init 认
@@ -31,8 +31,9 @@ function main() {
         "modelTier": "small",
         "numThread": 2,
         "padding": 32,
-        "maxSideLen": 640,
-        "backend": "auto",
+        "maxSideLen": 768,
+        "backend": "cpu",
+        "useFp16": false,
         "modelsDir": "/sdcard/nope-ocr-models/"
     });
     log("initOcr(missing dir) ok=" + ok + " err=" + paddleOcr.getErrorMsg());

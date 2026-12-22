@@ -1,41 +1,67 @@
-// YOLO 示例：现有 YOLOv8s NCNN 权重，脚本端传参
-// 打包时需要勾选：YOLO
+// YOLO 示例：截屏 -> YOLOv8s NCNN 检出并打印类别/置信度/框
+// 打包时需要勾选：YOLO（权重不内置，脚本端传参加载自备 NCNN 权重）
+// 运行前：把 model.ncnn.param + model.ncnn.bin 放到 MODEL_DIR，
+//         并把目标界面切到前台（示例模型是抖音界面专用训练，
+//         停在抖音视频界面才有检出；换自己的模型改 LABELS 与阈值）。
+
+const MODEL_DIR = "/sdcard/脚本/";
+// 类别顺序必须与训练时一致，类别数写错检出恒为 0。
+// 这组是示例模型的真实 6 类：点赞/评论/收藏/转发/关注/分享。
+const LABELS = ["aixin", "pinglun", "2", "3", "4", "share"];
 
 function main() {
-    let yolov8s = yolov8Api.newYolov8();
-
-    let config = yolov8s.getDefaultConfig(
-        "yolov8s-640", 640, 0.25, 0.35, "ALL", 0,
-        ["aixin", "pinglun"]
-    );
-
-    let ok = yolov8s.initYoloModel(
-        config,
-        "/sdcard/model.ncnn.param",
-        "/sdcard/model.ncnn.bin"
-    );
-    if (!ok) {
-        log("初始化yolov8s失败: " + yolov8s.getErrorMsg());
+    if (!features.isAvailable("yolo")) {
+        log("YOLO 未勾选打包：请在打包页勾选 YOLO 后重新打包");
         return;
     }
 
+    let yolov8s = yolov8Api.newYolov8();
+
+    // getDefaultConfig(modelName, inputSize, confThreshold, iouThreshold,
+    //                  bindCpu, useVulkan, labels)
+    let config = yolov8s.getDefaultConfig(
+        "yolov8s-640", 640, 0.25, 0.35, "ALL", 0, LABELS
+    );
+    // 预处理默认 letterbox + rgb（真机验证最佳）。检出为 0 且怀疑
+    // 训练口径不同时，可改下面两行后重新 init 对比：
+    // config["preprocess"] = "stretch";   // 或保持 "letterbox"
+    // config["channelOrder"] = "bgr";     // 或保持 "rgb"
+
+    let ok = yolov8s.initYoloModel(
+        config,
+        MODEL_DIR + "model.ncnn.param",
+        MODEL_DIR + "model.ncnn.bin"
+    );
+    if (!ok) {
+        log("初始化 yolov8s 失败: " + yolov8s.getErrorMsg());
+        return;
+    }
+
+    if (!images.requestScreenCapture(false)) {
+        log("录屏授权未通过，无法截屏");
+        yolov8s.release();
+        return;
+    }
     let bitmap = images.captureScreen();
-    // 只取 pinglun 类；传 [] 或不传表示不过滤
-    let result = yolov8s.detectBitmap(bitmap, ["pinglun"]);
-    // dets=0 时看原始输出诊断：shape/逐通道范围/top 分数。
-    // 若模型是按拉伸整屏或 BGR 导出，改 config 后重新 init 再测：
-    //   config["preprocess"] = "stretch";  // 或保持 "letterbox"
-    //   config["channelOrder"] = "bgr";    // 或保持 "rgb"
-    log("typeof instance getLastRawStats=" + typeof yolov8s.getLastRawStats +
-        " global=" + typeof yolov8Api.getLastRawStats);
-    log(typeof yolov8s.getLastRawStats === "function"
-        ? yolov8s.getLastRawStats()
-        : yolov8Api.getLastRawStats());
+    log("captureScreen ok, " + bitmap.getWidth() + "x" + bitmap.getHeight());
+
+    let t0 = Date.now();
+    // 只取 pinglun 类传 ["pinglun"]；传 [] 表示不过滤、全部返回
+    let result = yolov8s.detectBitmap(bitmap, []);
+    log("yolo dets=" + result.length + " 耗时ms=" + (Date.now() - t0));
     result.forEach(function (item) {
+        // item: { name, confidence, left, top, right, bottom }
         log(item.name + " confidence=" + item.confidence +
-            " left=" + item.left + " top=" + item.top +
-            " right=" + item.right + " bottom=" + item.bottom);
+            " [" + item.left + "," + item.top + "," +
+            item.right + "," + item.bottom + "]" +
+            " center=(" + Math.round((item.left + item.right) / 2) +
+            "," + Math.round((item.top + item.bottom) / 2) + ")");
     });
+    if (result.length === 0) {
+        // dets=0 时看原始输出诊断：shape/逐通道范围/top 分数，
+        // 先确认类别数与预处理口径，再动阈值。
+        log("rawStats:\n" + yolov8s.getLastRawStats());
+    }
     bitmap.recycle();
 
     yolov8s.release();
