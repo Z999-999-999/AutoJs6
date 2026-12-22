@@ -58,6 +58,13 @@ ACCESSORY_MANUFACTURER = "hid-host"
 ACCESSORY_MODEL = "aoa-hid"
 ACCESSORY_DESCRIPTION = "AOA HID host"
 ACCESSORY_VERSION = "1.0"
+ACCESSORY_URI = ""
+ACCESSORY_SERIAL = "0001"
+# IMPORTANT: keep every identity string a fixed constant.  Android
+# remembers the "use by default for this USB accessory" grant per
+# accessory identity; a stable identity means ticking that box once
+# makes re-plug popup-free.  Changing any string (or reinstalling /
+# clearing the phone App data) forces one more manual grant.
 
 # HID device ids registered with the phone (arbitrary, host-chosen).
 HID_ID_KEYBOARD = 1
@@ -524,8 +531,8 @@ class AoaDevice:
                         model: str = ACCESSORY_MODEL,
                         description: str = ACCESSORY_DESCRIPTION,
                         version: str = ACCESSORY_VERSION,
-                        uri: str = "",
-                        serial: str = "0001") -> None:
+                        uri: str = ACCESSORY_URI,
+                        serial: str = ACCESSORY_SERIAL) -> None:
         """Identify as an accessory and ask the phone to switch modes.
 
         After this the phone disconnects and re-enumerates as 18d1:2d00
