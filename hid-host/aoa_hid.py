@@ -604,7 +604,7 @@ class BulkChannel:
     def read(self, size: int) -> bytes:
         try:
             data = self._dev.read(self._ep_in, size,
-                                  timeout=self.timeout_ms or None)
+                                  timeout=self.timeout_ms)  # 0 = libusb infinite; None uses pyusb default and kills the serve loop
         except Exception as exc:
             raise AoaError("accessory bulk read failed: %s" % exc) from exc
         return bytes(data)
@@ -612,7 +612,7 @@ class BulkChannel:
     def write(self, data: bytes) -> None:
         try:
             self._dev.write(self._ep_out, data,
-                            timeout=self.timeout_ms or None)
+                            timeout=self.timeout_ms)  # 0 = libusb infinite; None uses pyusb default and kills the serve loop
         except Exception as exc:
             raise AoaError("accessory bulk write failed: %s" % exc) from exc
 
