@@ -263,17 +263,24 @@ private fun readDisplayGeometry(): org.autojs.feature.bridge.HidScreenInfo? {
     val wm = context.getSystemService(android.content.Context.WINDOW_SERVICE)
         as? android.view.WindowManager ?: return null
     val metrics = context.resources.displayMetrics
-    val (realW, realH, rotation) = if (android.os.Build.VERSION.SDK_INT >= 30) {
+    // Rotation via DisplayManager: applicationContext is not a visual
+    // context, so context.display throws UnsupportedOperationException
+    // on API 30+, which the bridge swallowed and hello reported 0x0.
+    val rotation = runCatching {
+        val dm = context.getSystemService(android.content.Context.DISPLAY_SERVICE)
+            as? android.hardware.display.DisplayManager
+        dm?.getDisplay(android.view.Display.DEFAULT_DISPLAY)?.rotation ?: 0
+    }.getOrDefault(0)
+    val (realW, realH) = if (android.os.Build.VERSION.SDK_INT >= 30) {
         val bounds = wm.maximumWindowMetrics.bounds
-        Triple(bounds.width(), bounds.height(), context.display?.rotation ?: 0)
+        bounds.width() to bounds.height()
     } else {
         @Suppress("DEPRECATION")
         val display = wm.defaultDisplay
         val size = android.graphics.Point()
         @Suppress("DEPRECATION")
         display.getRealSize(size)
-        @Suppress("DEPRECATION")
-        Triple(size.x, size.y, display.rotation)
+        size.x to size.y
     }
     if (realW <= 1 || realH <= 1) return null
     fun dimen(name: String): Int {

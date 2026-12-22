@@ -175,7 +175,8 @@ class TestCommandParsing(unittest.TestCase):
             {"type": "click", "x": 1, "y": 2},                       # no id
             {"id": "1", "type": "teleport"},                         # bad type
             {"id": "1", "type": "click", "x": 1},                    # missing y
-            {"id": "1", "type": "click", "x": 1, "y": 2},            # no screen
+            # no screen size is NOT invalid: falls back to 1080x2400
+            # until a valid hello report recalibrates (see hello tests).
             {"id": "1", "type": "click", "x": "a", "y": 2,
              "screenWidth": 100, "screenHeight": 100},
             {"id": "1", "type": "swipe", "x1": 0, "y1": 0, "x2": 1, "y2": 1,
@@ -324,6 +325,53 @@ class TestExecutorAndStopAll(unittest.TestCase):
         executor.execute(hello)
         self.assertEqual((executor.default_screen_w,
                           executor.default_screen_h), (1080, 2400))
+
+    def test_hello_zero_report_no_manual_falls_back(self):
+        # Real-device regression: phone geometry read failed, hello
+        # reported 0x0 and host without --screen-width rejected init
+        # with "screenWidth must be > 1".
+        executor = CommandExecutor(self.device, sleep_fn=lambda s: None)
+        result = executor.execute(executor.parse({
+            "id": "h", "cmd": "hello", "screenWidth": 0,
+            "screenHeight": 0, "screenReal": True}))
+        self.assertEqual(result["source"], "default")
+        self.assertEqual((executor.default_screen_w,
+                          executor.default_screen_h), (1080, 2400))
+        click = executor.parse({"id": "c", "type": "click", "x": 540,
+                                "y": 1200, "durationMs": 0})
+        out = executor.execute(click)
+        self.assertAlmostEqual(out["xAbs"], 16384, delta=16)
+
+    def test_hello_no_report_no_manual_falls_back(self):
+        executor = CommandExecutor(self.device, sleep_fn=lambda s: None)
+        result = executor.execute(
+            executor.parse({"id": "h", "cmd": "hello"}))
+        self.assertEqual(result["source"], "default")
+        self.assertEqual((result["screenWidth"], result["screenHeight"]),
+                         (1080, 2400))
+
+    def test_hello_zero_report_manual_override_kept(self):
+        executor = CommandExecutor(
+            self.device, default_screen_w=720, default_screen_h=1600,
+            sleep_fn=lambda s: None, manual_screen=True)
+        result = executor.execute(executor.parse({
+            "id": "h", "cmd": "hello", "screenWidth": 0,
+            "screenHeight": 0, "screenReal": True}))
+        self.assertEqual(result["source"], "manual")
+        self.assertEqual((executor.default_screen_w,
+                          executor.default_screen_h), (720, 1600))
+
+    def test_valid_report_after_fallback_recalibrates(self):
+        executor = CommandExecutor(self.device, sleep_fn=lambda s: None)
+        executor.execute(executor.parse({
+            "id": "h1", "cmd": "hello", "screenWidth": 0,
+            "screenHeight": 0}))
+        result = executor.execute(executor.parse({
+            "id": "h2", "cmd": "hello", "screenWidth": 1440,
+            "screenHeight": 3200, "screenReal": True}))
+        self.assertEqual(result["source"], "phone")
+        self.assertEqual((executor.default_screen_w,
+                          executor.default_screen_h), (1440, 3200))
 
     def test_different_resolution_click_mapping(self):
         executor = CommandExecutor(self.device, sleep_fn=lambda s: None)

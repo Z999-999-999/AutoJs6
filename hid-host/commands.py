@@ -41,6 +41,11 @@ COMMAND_TYPES = ("hello", "screen", "setOffset", "ping", "click", "doubleClick",
 MAX_DURATION_MS = 60_000
 MAX_PATH_POINTS = 1_000
 MAX_COORD = 100_000
+# Used only when neither the operator (--screen-width/height) nor the
+# phone hello report provides a usable size; never a reason to reject
+# hello, auto-calibration replaces it on the next valid report.
+FALLBACK_SCREEN_W = 1080
+FALLBACK_SCREEN_H = 2400
 
 
 class CommandError(ValueError):
@@ -185,12 +190,18 @@ def _duration(obj: dict, default: int) -> int:
 def _screen(obj: dict, default_w, default_h, required: bool):
     w = _int(obj, "screenWidth", required=False, default=default_w)
     h = _int(obj, "screenHeight", required=False, default=default_h)
-    if required and (w is None or h is None):
-        raise CommandError(
-            "screenWidth/screenHeight required (per command or server default)")
-    for name, v in (("screenWidth", w), ("screenHeight", h)):
-        if v is not None and v <= 1:
-            raise CommandError("%s must be > 1" % name)
+    # A missing/invalid size (e.g. phone hello reporting 0 when its
+    # display-geometry read failed) must not reject the command: treat
+    # it as "no report" and fall back, a later valid hello recalibrates.
+    if w is not None and w <= 1:
+        w = None
+    if h is not None and h <= 1:
+        h = None
+    if required:
+        if w is None:
+            w = FALLBACK_SCREEN_W
+        if h is None:
+            h = FALLBACK_SCREEN_H
     return w, h
 
 
@@ -219,8 +230,14 @@ def parse_command(raw, default_screen_w: Optional[int] = None,
     cmd = Command(id=cmd_id, type=ctype)
     needs_screen = ctype in ("click", "doubleClick", "press", "swipe",
                              "multiTouch", "touchDown", "touchMove", "touchUp")
-    cmd.screen_w, cmd.screen_h = _screen(
-        raw, default_screen_w, default_screen_h, required=needs_screen)
+    # hello/screen carry the phone's own report only: do not substitute
+    # executor defaults, or a report-less hello would look like a valid
+    # phone calibration and pin the fallback size.
+    if ctype in ("hello", "screen"):
+        cmd.screen_w, cmd.screen_h = _screen(raw, None, None, required=False)
+    else:
+        cmd.screen_w, cmd.screen_h = _screen(
+            raw, default_screen_w, default_screen_h, required=needs_screen)
     if ctype in ("hello", "screen"):
         cmd.density_dpi = _int(raw, "densityDpi", required=False)
         cmd.status_bar_h = _int(raw, "statusBarHeight", required=False,
@@ -513,6 +530,10 @@ class CommandExecutor:
             adopted = True
         if cmd.offset_x or cmd.offset_y:
             self.offset_x, self.offset_y = cmd.offset_x, cmd.offset_y
+        if not self.default_screen_w or self.default_screen_w <= 1:
+            self.default_screen_w = FALLBACK_SCREEN_W
+        if not self.default_screen_h or self.default_screen_h <= 1:
+            self.default_screen_h = FALLBACK_SCREEN_H
         self.calibration = {
             "screenWidth": self.default_screen_w,
             "screenHeight": self.default_screen_h,
