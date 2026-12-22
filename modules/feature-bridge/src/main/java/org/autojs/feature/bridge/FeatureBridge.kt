@@ -285,6 +285,10 @@ class HidBridge(private val config: FeatureBridgeConfig) {
         /** "app" when connected from the settings page, "script" otherwise. */
         @Volatile var owner: String? = null
         @Volatile var connecting: Boolean = false
+        @Volatile var peer: String = ""
+        @Volatile var connectedAtMs: Long = 0
+        @Volatile var lastDisconnectAtMs: Long = 0
+        @Volatile var lastDisconnectReason: String? = null
     }
 
     private var transport: HidTransportHandle?
@@ -312,6 +316,10 @@ class HidBridge(private val config: FeatureBridgeConfig) {
         "connecting" to SharedSession.connecting,
         "transport" to transportName,
         "owner" to SharedSession.owner,
+        "peer" to SharedSession.peer,
+        "connectedAtMs" to SharedSession.connectedAtMs,
+        "lastDisconnectAtMs" to SharedSession.lastDisconnectAtMs,
+        "lastDisconnectReason" to SharedSession.lastDisconnectReason,
         "error" to getErrorMsg(),
     )
 
@@ -409,7 +417,14 @@ class HidBridge(private val config: FeatureBridgeConfig) {
         }
         val ok = created.connect(withScreen)
         bridgeError = if (ok) null else created.lastError
-        if (!ok) {
+        if (ok) {
+            SharedSession.peer = when (parsed.transport) {
+                "network" -> parsed.centerUrl
+                "ble" -> parsed.deviceName
+                else -> "USB 配件通道"
+            }
+            SharedSession.connectedAtMs = System.currentTimeMillis()
+        } else {
             transport = null
             transportName = null
         }
@@ -431,7 +446,27 @@ class HidBridge(private val config: FeatureBridgeConfig) {
         return ok
     }
 
-    fun isConnected(): Boolean = transport?.isConnected == true
+    fun isConnected(): Boolean {
+        val current = transport ?: return false
+        if (current.isConnected) return true
+        // Transport dropped underneath us (cable pulled, WS timeout,
+        // BLE disconnect): record when/why for the settings page and
+        // clear the slot so reconnect can create a fresh transport.
+        if (SharedSession.connectedAtMs > 0) {
+            SharedSession.lastDisconnectAtMs = System.currentTimeMillis()
+            SharedSession.lastDisconnectReason = current.lastError
+                ?: when (transportName) {
+                    "usb" -> "HID_USB_DISCONNECTED: USB 通道断开（线材/配件）"
+                    "network" -> "HID_WS_DISCONNECTED: WS 连接断开"
+                    "ble" -> "HID_BLE_DISCONNECTED: 蓝牙断开"
+                    else -> "HID_DISCONNECTED"
+                }
+            SharedSession.connectedAtMs = 0
+        }
+        transport = null
+        transportName = null
+        return false
+    }
 
     fun getErrorMsg(): String? = transport?.lastError ?: bridgeError
 

@@ -118,10 +118,18 @@ class HidConnectionActivity : AppCompatActivity() {
             }
         })
 
+        root.addView(label("本机设备名（上报主控区分设备，可空=型号+标识）"))
+        val deviceLabelInput = input(HidConnectionManager.deviceIdentity(this)).apply {
+            setText(HidConnectionManager.deviceLabel(this@HidConnectionActivity))
+        }
+        root.addView(deviceLabelInput)
+
         root.addView(Button(this).apply {
             text = "保存设置"
             setOnClickListener {
                 HidConnectionSettingsStore.saveUser(this@HidConnectionActivity, currentSettings())
+                HidConnectionManager.setDeviceLabel(
+                    this@HidConnectionActivity, deviceLabelInput.text.toString())
                 Toast.makeText(this@HidConnectionActivity, "已保存", Toast.LENGTH_SHORT).show()
                 refreshStatus()
             }
@@ -131,9 +139,23 @@ class HidConnectionActivity : AppCompatActivity() {
         refreshStatus()
     }
 
+    private val refreshHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val refreshRunnable = object : Runnable {
+        override fun run() {
+            if (HidConnectionManager.isIncluded) refreshStatus()
+            refreshHandler.postDelayed(this, 1_000)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         if (::statusView.isInitialized && HidConnectionManager.isIncluded) refreshStatus()
+        refreshHandler.postDelayed(refreshRunnable, 1_000)
+    }
+
+    override fun onPause() {
+        refreshHandler.removeCallbacks(refreshRunnable)
+        super.onPause()
     }
 
     private fun currentSettings(): HidConnectionSettings = HidConnectionSettings(
