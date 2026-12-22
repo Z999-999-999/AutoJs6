@@ -31,10 +31,15 @@ as NDJSON chunked over the NUS GATT service; needs pip install bless):
     python3 cli.py serve-ble --screen-width 1080 --screen-height 2400
     python3 cli.py serve-ble --dry-run   # chunked NDJSON on stdin/stdout
 
-Host backend panel (scan / activate / reset / test-inject, no auth):
+Host backend panel (ONE process: panel + built-in USB channel):
 
-    python3 cli.py serve-backend --dry-run --screen-width 1080 --screen-height 2400
+    python3 cli.py serve-backend --host 0.0.0.0 --port 8770
     # open http://127.0.0.1:8770/ ; --host 0.0.0.0 = trusted LAN only
+    # The panel itself owns the AOA device and serves the USB direct
+    # channel (phone script transport:"usb"); no serve-usb needed.
+    # A phone already in accessory mode is auto-taken-over on start
+    # (--no-auto-activate disables); normal-mode phones still need
+    # the panel activate click + confirm.
 """
 
 from __future__ import annotations
@@ -359,17 +364,20 @@ def cmd_serve_ble(args) -> int:
 
 
 def cmd_serve_backend(args) -> int:
-    """Control panel: overview / devices / manual inject / calibration / logs.
+    """Control panel + built-in USB channel in one process.
 
     No authentication (test-stage decision); default bind is loopback.
-    Activation still needs the panel confirm checkbox because switching
-    to accessory mode can drop ADB.
+    Switching a normal-mode phone to accessory still needs the panel
+    confirm because it can drop ADB; an already-accessory phone is
+    auto-taken-over unless --no-auto-activate.
     """
     server, manager = serve_backend(
         args.host, args.port, dry_run=args.dry_run,
-        screen_w=args.screen_width, screen_h=args.screen_height)
+        screen_w=args.screen_width, screen_h=args.screen_height,
+        auto_activate=not args.no_auto_activate)
     print("hid-host backend on http://%s:%d/ (dry-run=%s, no auth; "
-          "Ctrl-C to stop)" % (args.host, args.port, args.dry_run))
+          "USB channel built in, no serve-usb needed; Ctrl-C to stop)"
+          % (args.host, args.port, args.dry_run))
     if args.host not in ("127.0.0.1", "localhost", "::1"):
         print("warning: non-loopback bind without authentication; "
               "trusted LAN only", file=sys.stderr)
@@ -378,7 +386,7 @@ def cmd_serve_backend(args) -> int:
     except KeyboardInterrupt:
         print("\nstopping...")
     finally:
-        manager.reset()
+        manager.shutdown()
         server.shutdown()
         server.server_close()
     return 0
@@ -492,8 +500,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "serve-backend",
-        help="host panel: overview/devices/manual inject/calibration/logs (no auth)")
+        help="host panel + built-in USB channel, one process (no auth)")
     common(p)
+    p.add_argument("--no-auto-activate", action="store_true",
+                   help="do not auto-take-over a phone already in "
+                        "accessory mode on panel start")
     p.set_defaults(func=cmd_serve_backend, port=8770)
 
     p = sub.add_parser("click")

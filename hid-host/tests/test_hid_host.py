@@ -10,7 +10,9 @@ import os
 import struct
 import sys
 import threading
+import time
 import unittest
+import unittest.mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -847,7 +849,9 @@ class TestBackendPanelUpgrade(unittest.TestCase):
         self.assertEqual(seqs, sorted(seqs))
         manager.inject({"type": "click", "x": 1, "y": 2})
         newer = manager.logs(limit=50, since=first["nextSeq"])
-        self.assertEqual([e["event"] for e in newer["logs"]], ["inject"])
+        events = [e["event"] for e in newer["logs"]
+                  if e["event"] != "usb-channel-open"]
+        self.assertEqual(events, ["inject"])
         self.assertGreater(newer["nextSeq"], first["nextSeq"])
         cleared = manager.clear_logs()
         self.assertGreater(cleared["cleared"], 0)
@@ -894,16 +898,16 @@ class TestBackendPanelUpgrade(unittest.TestCase):
         with self.assertRaises(backend.BackendError):
             manager.five_point_test(hold_ms=10)
 
-    def test_external_serve_usb_conflict_is_readable(self):
+    def test_external_serve_usb_is_banner_not_page_disable(self):
+        # Panel has the USB channel built in now; a legacy serve-usb
+        # reporting in is surfaced, but does not disable the page.
         manager = backend.DeviceManager(dry_run=False, screen_w=1080,
                                         screen_h=2400)
         manager.report_channel("usb", "connected", peer="aoa-bulk")
         self.assertTrue(manager.status()["overview"]["usbExternal"])
         with self.assertRaises(backend.BackendError) as ctx:
             manager.inject({"type": "click", "x": 1, "y": 2})
-        self.assertIn("serve-usb", str(ctx.exception))
-        with self.assertRaises(backend.BackendError):
-            manager.activate(confirm=True)
+        self.assertIn("activate", str(ctx.exception))
         manager.report_channel("usb", "disconnected",
                                reason="serve-usb stopped")
         self.assertFalse(manager.status()["overview"]["usbExternal"])
@@ -1086,7 +1090,13 @@ class TestBackendRowActionsAndSelection(unittest.TestCase):
     def test_row_actions_by_kind(self):
         manager = self._manager_with(
             [dict(self._PHONE), dict(self._ACCESSORY), dict(self._HUB)])
-        rows = {r["vid"]: r for r in manager.status()["devices"]}
+        status = manager.status()
+        rows = {r["vid"]: r for r in status["devices"]}
+        self.assertNotIn("05e3", rows)  # hub folded out of main list
+        rows.update({r["vid"]: r for r in status["otherDevices"]})
+        self.assertEqual(status["otherCount"], 1)
+        self.assertEqual(status["overview"]["deviceCount"], 2)
+        self.assertEqual(status["overview"]["otherCount"], 1)
         phone = rows["339b"]
         self.assertEqual(phone["kind"], "phone")
         self.assertEqual(phone["id"], "339b:107d:S1")
@@ -1116,18 +1126,16 @@ class TestBackendRowActionsAndSelection(unittest.TestCase):
         self.assertEqual(row["action"]["type"], "reset")
         self.assertTrue(row["action"]["enabled"])
 
-    def test_external_serve_usb_disables_row_action_up_front(self):
+    def test_external_serve_usb_row_action_is_takeover(self):
         manager = self._manager_with([dict(self._ACCESSORY)])
         manager.report_channel("usb", "connected", peer="aoa-bulk")
         status = manager.status()
         self.assertTrue(status["usbExternal"])
         row = status["devices"][0]
-        self.assertFalse(row["action"]["enabled"])
-        self.assertIn("占用", row["action"]["label"])
+        # Not a dead page: row stays usable as a take-over attempt.
+        self.assertTrue(row["action"]["enabled"])
+        self.assertIn("接管", row["action"]["label"])
         self.assertIn("serve-usb", row["action"]["reason"])
-        with self.assertRaises(backend.BackendError):
-            manager.activate(confirm=True,
-                             device={"vid": "18d1", "pid": "2d01"})
 
     def test_activate_with_row_vid_pid_and_device_target(self):
         # Bare hex row ids parse; non-phone target is refused before
@@ -1175,7 +1183,8 @@ class TestBackendRowActionsAndSelection(unittest.TestCase):
         page = backend._PANEL_HTML
         for marker in ("已选", "batchActivate", "rowAction",
                        "toggleAll", "need-active", "need-selected",
-                       "USB 通道进程（serve-usb）占用中",
+                       "检测到外部 serve-usb", "其他 USB 设备（",
+                       "单进程内置 USB 通道",
                        "正在自动扫描", "autoScanned",
                        "高级：手动填写 VID/PID"):
             self.assertIn(marker, page)
@@ -1240,3 +1249,118 @@ class TestPerDeviceChannels(unittest.TestCase):
         for marker in ("<th>通道</th>", "chanCell", "未上报",
                        "已连接", "断过"):
             self.assertIn(marker, page)
+
+
+class TestSingleProcessPanel(unittest.TestCase):
+    """One process: panel + built-in USB channel + auto-takeover."""
+
+    _PHONE = {"vid": "339b", "pid": "107d", "accessory": False,
+              "product": "Phone", "serial": "S1",
+              "interfaceClasses": ["ff"]}
+    _ACCESSORY = {"vid": "18d1", "pid": "2d01", "accessory": True,
+                  "product": "Phone", "serial": "S1",
+                  "interfaceClasses": ["ff"]}
+    _HUB = {"vid": "05e3", "pid": "0610", "accessory": False,
+            "product": "USB Hub", "serial": None,
+            "deviceClass": "09", "interfaceClasses": ["09"]}
+
+    def _wait(self, predicate, timeout=3.0):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if predicate():
+                return True
+            time.sleep(0.05)
+        return predicate()
+
+    def test_builtin_channel_shares_executor_with_panel(self):
+        manager = backend.DeviceManager(dry_run=True, screen_w=1080,
+                                        screen_h=2400)
+        manager.scan()
+        result = manager.activate(confirm=True)
+        self.assertEqual(result["usbChannel"], "built-in")
+        self.assertTrue(self._wait(
+            lambda: manager._usb_channel_obj is not None))
+        channel = manager._usb_channel_obj
+        # Phone script hello + click over the built-in bulk channel.
+        channel.feed(json.dumps(
+            {"id": "1", "type": "hello", "screenWidth": 1080,
+             "screenHeight": 2400, "screenReal": True}).encode()
+            + b"\n")
+        channel.feed(json.dumps(
+            {"id": "2", "type": "click", "x": 540, "y": 1200}).encode()
+            + b"\n")
+        self.assertTrue(self._wait(lambda: len(channel.outbox) >= 2))
+        acks = [json.loads(b) for b in channel.outbox[:2]]
+        self.assertTrue(all(a["ok"] for a in acks), acks)
+        # Panel inject uses the very same executor/session.
+        self.assertTrue(manager.inject(
+            {"type": "click", "x": 100, "y": 200})["ok"])
+        status = manager.status()
+        self.assertTrue(status["channels"]["usb"]["connected"])
+        self.assertTrue(status["channels"]["usb"]["builtIn"])
+        self.assertEqual(status["channels"]["usb"]["peer"],
+                         "aoa-bulk (built-in)")
+        manager.shutdown()
+
+    def test_device_filter_phones_only_main_list(self):
+        manager = backend.DeviceManager(dry_run=False, screen_w=1080,
+                                        screen_h=2400)
+        manager._devices = [dict(self._HUB), dict(self._PHONE),
+                            dict(self._HUB, vid="1d6b", pid="0003")]
+        manager._scanned = True
+        manager._state = "scanned"
+        status = manager.status()
+        self.assertEqual([d["vid"] for d in status["devices"]],
+                         ["339b"])
+        self.assertEqual(status["otherCount"], 2)
+        self.assertEqual(status["overview"]["deviceCount"], 1)
+        self.assertEqual(status["overview"]["otherCount"], 2)
+
+    def test_auto_takeover_accessory_on_start(self):
+        manager = backend.DeviceManager(dry_run=True, screen_w=1080,
+                                        screen_h=2400)
+        manager.start()
+        try:
+            # Dry-run scan yields an accessory phone: panel start
+            # takes it over, manual ops usable immediately.
+            self.assertEqual(manager.status()["state"], "active")
+            self.assertTrue(manager.inject(
+                {"type": "click", "x": 1, "y": 2})["ok"])
+            # Manual reset disarms takeover: no instant re-activate.
+            manager.reset()
+            time.sleep(0.3)
+            self.assertNotEqual(manager.status()["state"], "active")
+            # ...but manual re-activate works.
+            manager.activate(confirm=True)
+            self.assertEqual(manager.status()["state"], "active")
+        finally:
+            manager.shutdown()
+
+    def test_no_auto_switch_normal_mode_phone(self):
+        manager = backend.DeviceManager(dry_run=False, screen_w=1080,
+                                        screen_h=2400)
+        manager._devices = [dict(self._PHONE), dict(self._HUB)]
+        manager._scanned = True
+        manager._state = "scanned"
+        # Watcher path: normal-mode phone must never be switched
+        # without the operator's activate click + confirm.
+        with unittest.mock.patch.object(
+                backend, "scan_usb_devices",
+                return_value=[dict(self._PHONE), dict(self._HUB)]):
+            manager._maybe_auto_takeover()
+        self.assertNotEqual(manager.status()["state"], "active")
+        self.assertIsNone(manager._executor)
+        # Row action is ready for the one-click manual path.
+        row = manager.status()["devices"][0]
+        self.assertEqual(row["action"]["type"], "activate")
+        self.assertTrue(row["action"]["enabled"])
+
+    def test_no_auto_activate_flag(self):
+        manager = backend.DeviceManager(dry_run=True, screen_w=1080,
+                                        screen_h=2400,
+                                        auto_activate=False)
+        manager.start()
+        try:
+            self.assertNotEqual(manager.status()["state"], "active")
+        finally:
+            manager.shutdown()

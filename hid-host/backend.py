@@ -4,8 +4,17 @@ activate / reset / manual inject / coordinate calibration / live logs,
 no authentication (test-stage decision 2026-12-21;
 a SaaS cloud-control backend may replace this later).
 
-    python3 cli.py serve-backend --dry-run --screen-width 1080 --screen-height 2400
     python3 cli.py serve-backend --host 0.0.0.0 --port 8770   # trusted LAN only
+
+ONE process does everything: the panel process itself owns the AOA
+device, registers HID and serves the USB direct NDJSON channel
+(phone script transport:"usb") on a background thread, sharing one
+AoaDevice session + CommandExecutor with panel manual inject.  No
+separate serve-usb process is needed (it remains for headless use);
+serve / serve-ble may still report in via --backend-url.  On start
+the panel scans and auto-takes-over a phone already in accessory
+mode (--no-auto-activate disables); a normal-mode phone is never
+switched without the operator clicking activate + confirm.
 
 Open http://127.0.0.1:8770/ for the panel, or use the JSON API:
 
@@ -40,10 +49,10 @@ Open http://127.0.0.1:8770/ for the panel, or use the JSON API:
     POST /api/logs/clear -> empty the ring buffer
     POST /api/scan      -> {devices: [{vid, pid, accessory, kind, id,
                             action: {type, label, enabled, reason}, ...}]}
-                           kind is accessory|phone|other so the panel can
-                           put activate/register/reset buttons on each row
-                           and disable them (with the reason) for non-phone
-                           USB gear or while serve-usb owns the device.
+                           kind is accessory|phone|other; ``devices``
+                           holds phone-class rows only, hubs/controllers
+                           go to ``otherDevices`` so the phone is not
+                           buried among USB infrastructure.
     POST /api/activate  -> {vid, pid, confirm: true} switch/register HID;
                            or {device: {vid, pid, serial}, confirm: true}
                            to act on the row the operator selected
@@ -70,10 +79,10 @@ Open http://127.0.0.1:8770/ for the panel, or use the JSON API:
                            (corners + centre) so the operator can read
                            the landing spots with pointer-location on
 
-    If a serve-usb process already owns the AOA device (it reports the
-    usb channel connected while this panel has no active session),
-    activate/inject return a readable conflict error instead of
-    fighting over the bulk endpoints.
+    A legacy external serve-usb reporting in is surfaced as
+    usbExternal with a banner telling the operator to stop it (the
+    panel has the channel built in now); row actions stay enabled as
+    a take-over attempt instead of disabling the whole page.
 
 Safety: activation switches the phone into AOA accessory mode, which can
 drop ADB.  It therefore requires an explicit ``confirm: true`` (the panel
@@ -86,6 +95,7 @@ from __future__ import annotations
 
 import collections
 import json
+import queue
 import threading
 import time
 import uuid
@@ -94,20 +104,70 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from aoa_hid import (ACCESSORY_PIDS, ACCESSORY_VID, AoaDevice, AoaError,
                      RecordingDevice, scan_usb_devices)
 from commands import CommandError, CommandExecutor
+from usb_channel import NdjsonDecoder, encode_message, handle_line
 
 
 class BackendError(RuntimeError):
     """Client-safe backend error (bad state, missing confirm, ...)."""
 
 
+class _MemoryBulkChannel:
+    """In-memory bulk stream for dry-run / tests: feed() injects phone
+    NDJSON lines, written ACKs collect in ``outbox``.  read() raises
+    TimeoutError on poll timeout (like a pyusb bulk timeout) and
+    returns b"" once closed, so the channel loop treats both the
+    same as the real BulkChannel."""
+
+    def __init__(self):
+        self._inbox = queue.Queue()
+        self.outbox = []
+        self._closed = False
+
+    def feed(self, data: bytes) -> None:
+        self._inbox.put(data)
+
+    def read(self, size: int) -> bytes:
+        if self._closed and self._inbox.empty():
+            return b""
+        try:
+            return self._inbox.get(timeout=0.2)
+        except queue.Empty:
+            if self._closed:
+                return b""
+            raise TimeoutError("bulk read timed out")
+
+    def write(self, data: bytes) -> None:
+        self.outbox.append(data)
+
+    def close(self) -> None:
+        self._closed = True
+
+
 class DeviceManager:
     """Owns the one phone session: idle -> scanned -> active -> reset."""
 
-    def __init__(self, dry_run: bool = False, screen_w=None, screen_h=None):
+    def __init__(self, dry_run: bool = False, screen_w=None, screen_h=None,
+                 auto_activate: bool = True):
         self.dry_run = dry_run
         self.screen_w = screen_w
         self.screen_h = screen_h
-        self._lock = threading.Lock()
+        self.auto_activate = auto_activate
+        self._lock = threading.RLock()
+        # Serializes executor use between panel inject (HTTP threads)
+        # and the built-in USB channel thread: one AoaDevice, one
+        # executor, commands never interleave HID reports.
+        self._exec_lock = threading.Lock()
+        # Built-in USB direct channel (serve-usb folded into panel).
+        self._usb_thread = None
+        self._usb_channel_obj = None
+        self._usb_stop = threading.Event()
+        self._session_gen = 0
+        # Watcher: auto-take-over an already-accessory phone at start
+        # and after an unexpected drop; disarmed by manual reset so
+        # reset does not instantly re-activate behind the operator.
+        self._watcher_thread = None
+        self._watcher_stop = threading.Event()
+        self._auto_armed = True
         self._state = "idle"
         self._scanned = False
         self._devices = []
@@ -276,6 +336,9 @@ class DeviceManager:
                 "disconnectCount": ch["disconnect_count"],
                 "calibration": ch.get("calibration"),
                 "device": ch.get("device"),
+                # usb is served by this very process now; network/ble
+                # still report in from their own serve processes.
+                "builtIn": name == "usb",
             }
         return out
 
@@ -311,8 +374,9 @@ class DeviceManager:
                         "0x", ""),
                     "serial": device.get("serial") or None}
             if name == "usb" and self._state != "active":
-                # An external serve-usb owns the AOA device while the
-                # panel has no session of its own.
+                # A legacy external serve-usb still running alongside
+                # the panel (which now has the channel built in).
+                # Surfaced as a banner; it does not disable the page.
                 self._usb_external = event in ("connected", "heartbeat")
             if event == "connected":
                 if not ch["connected"]:
@@ -412,13 +476,18 @@ class DeviceManager:
                           "enabled": True,
                           "reason": "HID 已注册，重置将 stopAll 并注销"}
             elif usb_external:
+                # Panel has the USB channel built in; an external
+                # serve-usb report means a legacy process is still
+                # running.  Keep the row usable as a take-over
+                # attempt (bulk claim fails readably if it truly
+                # owns the device) instead of disabling the page.
                 action = {"type": "activate" if item["kind"] == "phone"
                           else "register",
-                          "label": "USB 通道进程占用中",
-                          "enabled": False,
-                          "reason": "serve-usb 进程正在占用 AOA 设备；"
-                                    "先停掉它再从面板激活，或继续用 "
-                                    "USB 通道注入"}
+                          "label": "接管激活（停掉 serve-usb）",
+                          "enabled": True,
+                          "reason": "检测到外部 serve-usb 进程上报；"
+                                    "新版面板已内置 USB 通道，请停掉 "
+                                    "serve-usb 后点此接管激活"}
             elif hid_registered:
                 action = {"type": "none", "label": "已有会话",
                           "enabled": False,
@@ -559,12 +628,23 @@ class DeviceManager:
                         "calibration": None, "device": None}
             row["channels"] = per
 
+    def _split_devices_locked(self):
+        """(phones, others) classified rows with channel state.
+
+        The main list is phones only (accessory + activatable normal
+        phones); hubs/xHCI controllers/storage fold into otherDevices
+        so the phone is never buried among USB infrastructure."""
+        hid = self._state == "active"
+        rows = self._classify(self._devices, hid, self._usb_external)
+        self._device_channels_locked(rows)
+        phones = [r for r in rows if r["kind"] != "other"]
+        others = [r for r in rows if r["kind"] == "other"]
+        return phones, others
+
     def status(self) -> dict:
         with self._lock:
             hid = self._state == "active"
-            devices = self._classify(self._devices, hid,
-                                 self._usb_external)
-            self._device_channels_locked(devices)
+            devices, other_devices = self._split_devices_locked()
             return {
                 "state": self._state,
                 "scanned": self._scanned,
@@ -572,6 +652,8 @@ class DeviceManager:
                 "dryRun": self.dry_run,
                 "device": self._active_info,
                 "devices": devices,
+                "otherDevices": other_devices,
+                "otherCount": len(other_devices),
                 "modes": {
                     "usb": ("accessory" if any(d["accessory"]
                                                for d in devices)
@@ -624,9 +706,13 @@ class DeviceManager:
                 "calibration": calib}
 
     def _overview_locked(self, devices) -> dict:
+        # devices here is the phone-class list; other USB gear is
+        # counted separately and never inflates the phone total.
         channels = self._channels_locked()
         return {
             "deviceCount": len(devices),
+            "otherCount": sum(1 for d in self._devices
+                              if self._device_kind(d) == "other"),
             "usbOnline": sum(1 for d in devices if d.get("accessory")),
             "channelsOnline": sum(1 for c in channels.values()
                                   if c["connected"]),
@@ -642,8 +728,242 @@ class DeviceManager:
                     "uptimeSeconds": round(
                         time.time() - self._started_at, 1)}
 
+    # -- lifecycle: one process owns panel + USB channel -----------------
+    def start(self) -> None:
+        """Scan once and (unless --no-auto-activate) auto-take-over a
+        phone already in accessory mode, then keep watching for it
+        to (re)appear.  Normal-mode phones are never auto-switched."""
+        with self._lock:
+            if self._watcher_thread is not None:
+                return
+            self._watcher_stop.clear()
+            thread = threading.Thread(target=self._watcher_loop,
+                                      name="hid-panel-watcher",
+                                      daemon=True)
+            self._watcher_thread = thread
+        try:
+            self.scan()
+        except Exception:
+            pass
+        self._maybe_auto_takeover()
+        thread.start()
+
+    def shutdown(self) -> None:
+        self._watcher_stop.set()
+        with self._lock:
+            self._auto_armed = False
+            parts = self._teardown_session_locked("panel shutdown",
+                                                  rearm=False)
+        self._close_session_parts(parts)
+
+    def _watcher_loop(self) -> None:
+        while not self._watcher_stop.wait(1.5):
+            try:
+                self._maybe_auto_takeover()
+            except Exception:
+                pass  # watcher must never die on a USB hiccup
+
+    def _maybe_auto_takeover(self) -> None:
+        if not self.auto_activate:
+            return
+        with self._lock:
+            if (not self._auto_armed or self._state == "active"
+                    or self._usb_external):
+                return
+        self.scan(_quiet=True)
+        with self._lock:
+            accessory = any(d.get("accessory") for d in self._devices)
+            if (not accessory or self._state == "active"
+                    or not self._auto_armed or self._usb_external):
+                return
+        # Already accessory: registering HID + opening bulk needs no
+        # mode switch, so no confirm gate (that gate exists for the
+        # normal->accessory switch which can drop ADB).
+        try:
+            result = self.activate(confirm=True, _auto=True)
+            with self._lock:
+                self._log("auto-takeover", result.get("device"))
+        except BackendError as exc:
+            with self._lock:
+                self._last_error = str(exc)
+                self._log("auto-takeover-failed", str(exc))
+
+    def _teardown_session_locked(self, reason, rearm):
+        """Detach the active session; caller closes the parts via
+        _close_session_parts (joining the channel thread must not
+        happen while it might need this lock -- it checks the stop
+        event first, so a bounded join is safe either way)."""
+        device, executor = self._device, self._executor
+        channel, thread = self._usb_channel_obj, self._usb_thread
+        self._session_gen += 1
+        self._usb_stop.set()
+        self._usb_channel_obj = None
+        self._usb_thread = None
+        self._mark_disconnected_locked(reason)
+        self._device = None
+        self._executor = None
+        self._active_info = None
+        if self._state == "active":
+            self._state = "scanned" if self._devices else "idle"
+        self._auto_armed = bool(rearm)
+        return device, executor, channel, thread
+
+    @staticmethod
+    def _close_session_parts(parts) -> None:
+        device, executor, channel, thread = parts
+        if channel is not None:
+            try:
+                channel.close()
+            except Exception:
+                pass
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=2.0)
+        if executor is not None:
+            try:
+                executor.stop_all()
+            except Exception:
+                pass
+        if device is not None:
+            try:
+                device.close()
+            except Exception:
+                pass
+
+    def _start_usb_channel_locked(self, device, executor, gen) -> None:
+        """Built-in USB direct channel thread: same executor as panel
+        inject, so phone-script commands and manual operations share
+        one session and one coordinate calibration."""
+        self._usb_stop = threading.Event()
+        stop = self._usb_stop
+        thread = threading.Thread(
+            target=self._usb_channel_loop,
+            args=(device, executor, gen, stop),
+            name="hid-panel-usb-channel", daemon=True)
+        self._usb_thread = thread
+        thread.start()
+
+    def _open_bulk(self, device):
+        if self.dry_run or not hasattr(device, "open_bulk_channel"):
+            channel = _MemoryBulkChannel()
+            with self._lock:
+                self._usb_channel_obj = channel
+            return channel
+        # 500ms read timeout so the loop can notice stop/reset;
+        # timeouts are poll ticks, not disconnects.
+        channel = device.open_bulk_channel(timeout_ms=500)
+        with self._lock:
+            self._usb_channel_obj = channel
+        return channel
+
+    def _usb_channel_loop(self, device, executor, gen, stop) -> None:
+        while not stop.is_set():
+            try:
+                channel = self._open_bulk(device)
+            except Exception as exc:
+                if stop.is_set():
+                    return
+                with self._lock:
+                    self._log("usb-channel-open-failed", str(exc))
+                    self._last_error = str(exc)
+                if self._session_gone(gen, stop):
+                    return
+                stop.wait(1.0)
+                continue
+            with self._lock:
+                self._log("usb-channel-open",
+                          {"peer": "aoa-bulk (built-in)"})
+            error = self._serve_bulk(channel, executor, gen, stop)
+            try:
+                channel.close()
+            except Exception:
+                pass
+            if stop.is_set():
+                return
+            # Bulk stream ended unexpectedly.  If the phone is still
+            # in accessory mode, reopen and wait for its next hello
+            # (app restarted / stream reopened); if it vanished from
+            # USB, tear the session down and let the watcher take
+            # over when it reappears in accessory mode.
+            with self._lock:
+                self._log("usb-channel-closed", {"error": error})
+            if self._session_gone(gen, stop):
+                return
+            stop.wait(0.5)
+
+    def _session_gone(self, gen, stop) -> bool:
+        """True when this channel loop should exit: session replaced,
+        or phone no longer in accessory mode (tears session down)."""
+        if stop.is_set():
+            return True
+        with self._lock:
+            if gen != self._session_gen or self._state != "active":
+                return True
+        if self.dry_run:
+            return False
+        self.scan(_quiet=True)
+        with self._lock:
+            if gen != self._session_gen or self._state != "active":
+                return True
+            if any(d.get("accessory") for d in self._devices):
+                return False
+            parts = self._teardown_session_locked(
+                "usb device disappeared (bulk channel closed)",
+                rearm=True)
+        self._close_session_parts(parts)
+        return True
+
+    def _serve_bulk(self, channel, executor, gen, stop):
+        """NDJSON loop; returns error string or None on clean EOF."""
+        decoder = NdjsonDecoder()
+        while not stop.is_set():
+            try:
+                chunk = channel.read(4096)
+            except TimeoutError:
+                continue
+            except Exception as exc:
+                if "timed out" in str(exc) or "timeout" in str(exc):
+                    continue  # pyusb poll timeout, not a disconnect
+                return str(exc)
+            if not chunk:
+                return None
+            try:
+                lines = decoder.feed(chunk)
+            except ValueError as exc:
+                return "protocol error: %s" % exc
+            for line in lines:
+                if stop.is_set():
+                    return None
+                with self._exec_lock:
+                    ack = handle_line(executor, line)
+                try:
+                    channel.write(encode_message(ack))
+                except Exception as exc:
+                    return str(exc)
+                self._note_usb_command(line, executor)
+        return None
+
+    def _note_usb_command(self, line, executor) -> None:
+        """Surface phone hello/calibration in panel state + logs."""
+        try:
+            raw = json.loads(line)
+        except ValueError:
+            return
+        if not isinstance(raw, dict):
+            return
+        with self._lock:
+            usb = self._channels["usb"]
+            usb["reported"] = True
+            usb["connected"] = True
+            usb["last_seen_at"] = time.time()
+            calib = getattr(executor, "calibration", None)
+            if calib:
+                usb["calibration"] = dict(calib)
+            if raw.get("type") in ("hello", "screen"):
+                self._log("usb-" + str(raw.get("type")),
+                          {"calibration": calib})
+
     # -- scan --------------------------------------------------------------
-    def scan(self) -> dict:
+    def scan(self, _quiet: bool = False) -> dict:
         with self._lock:
             if self.dry_run:
                 self._devices = [{
@@ -659,30 +979,40 @@ class DeviceManager:
                 except AoaError as exc:
                     self._devices = []
                     error = str(exc)
+            parts = None
             if self._state == "active" and not self.dry_run and not any(
                     d.get("accessory") for d in self._devices):
                 # The accessory device vanished from USB while a session
                 # was active: that is a disconnect, not a stale "active".
-                self._mark_disconnected_locked(
-                    "usb device disappeared on scan")
+                # Rearm auto-takeover for when it reappears accessory.
+                parts = self._teardown_session_locked(
+                    "usb device disappeared on scan", rearm=True)
             if self._state != "active":
                 self._state = "scanned"
             self._scanned = True
-            self._last_error = error
-            self._log("scan", {"count": len(self._devices),
-                               "error": error})
-            devices = self._classify(self._devices,
-                                     self._state == "active",
-                                     self._usb_external)
-            self._device_channels_locked(devices)
-            return {"devices": devices,
-                    "error": error, "state": self._state,
-                    "usbExternal": self._usb_external}
+            if error:
+                self._last_error = error
+            if not _quiet:
+                self._log("scan", {"count": len(self._devices),
+                                   "error": error})
+            devices, other_devices = self._split_devices_locked()
+            result = {"devices": devices,
+                      "otherDevices": other_devices,
+                      "otherCount": len(other_devices),
+                      "error": error, "state": self._state,
+                      "usbExternal": self._usb_external}
+            if parts is not None:
+                # Joining the channel thread under the lock is safe:
+                # it checks the stop event before needing the lock.
+                self._close_session_parts(parts)
+            return result
 
     # -- activate ------------------------------------------------------------
     def activate(self, vid=None, pid=None, confirm: bool = False,
-                 device=None) -> dict:
-        """Switch (if needed) + register HID.  Requires confirm=True."""
+                 device=None, _auto: bool = False) -> dict:
+        """Switch (if needed) + register HID + open built-in USB
+        channel.  Requires confirm=True; _auto is the watcher
+        take-over of an already-accessory phone (no mode switch)."""
         if not confirm:
             with self._lock:
                 self._log("activate-refused", "confirm missing")
@@ -695,11 +1025,11 @@ class DeviceManager:
             if self._state == "active":
                 return {"state": "active", "device": self._active_info,
                         "alreadyActive": True}
-            if self._usb_external and not self.dry_run:
+            if _auto and not self.dry_run and not any(
+                    d.get("accessory") for d in self._devices):
                 raise BackendError(
-                    "AOA device is owned by a running serve-usb process "
-                    "(usb channel reported connected); stop it first or "
-                    "inject through that channel instead of the panel")
+                    "auto-takeover only applies to a phone already in "
+                    "accessory mode")
             try:
                 if self.dry_run:
                     device = RecordingDevice(echo=True)
@@ -721,18 +1051,27 @@ class DeviceManager:
             self._active_info = info
             self._state = "active"
             self._connected_at = time.time()
+            self._usb_external = False
+            self._auto_armed = True
             usb = self._channels["usb"]
             usb.update(reported=True, connected=True,
                        connected_at=self._connected_at,
                        last_seen_at=self._connected_at,
-                       peer=info.get("product") or "aoa-accessory",
+                       peer="aoa-bulk (built-in)",
                        device=({"vid": _matched.get("vid"),
                                 "pid": _matched.get("pid"),
                                 "serial": _matched.get("serial")}
                                if _matched else None))
             self._last_error = None
+            self._session_gen += 1
+            gen = self._session_gen
             self._log("activate", info)
+            # Fold serve-usb into this process: phone scripts using
+            # transport:"usb" talk to this thread, panel inject uses
+            # the same executor above.
+            self._start_usb_channel_locked(device, self._executor, gen)
             return {"state": "active", "device": info,
+                    "usbChannel": "built-in",
                     "connection": self._connection_locked()}
 
     def _activate_real(self, vid, pid):
@@ -766,31 +1105,20 @@ class DeviceManager:
 
     # -- reset ---------------------------------------------------------------
     def reset(self, device=None) -> dict:
-        """stopAll, unregister HID, close; session back to scanned/idle."""
+        """stopAll, close built-in channel, unregister HID, close;
+        session back to scanned/idle and auto-takeover disarmed so
+        the operator can re-activate manually when ready."""
         with self._lock:
             self._check_session_target_locked(device, "重置")
-            errors = []
-            if self._executor is not None:
-                try:
-                    self._executor.stop_all()
-                except Exception as exc:  # release best-effort
-                    errors.append(str(exc))
-            if self._device is not None:
-                try:
-                    self._device.close()
-                except Exception as exc:
-                    errors.append(str(exc))
             was_active = self._state == "active"
-            self._mark_disconnected_locked("reset")
-            self._device = None
-            self._executor = None
-            self._active_info = None
+            parts = self._teardown_session_locked("reset", rearm=False)
             self._state = "scanned" if self._devices else "idle"
-            self._last_error = "; ".join(errors) or None
-            self._log("reset", {"state": self._state, "errors": errors,
+            self._close_session_parts(parts)
+            self._last_error = None
+            self._log("reset", {"state": self._state, "errors": [],
                                 "wasActive": was_active,
                                 "lastDisconnect": self._last_disconnect})
-            return {"state": self._state, "errors": errors,
+            return {"state": self._state, "errors": [],
                     "connection": self._connection_locked()}
 
     # -- offset / calibration ---------------------------------------------
@@ -895,15 +1223,10 @@ class DeviceManager:
         with self._lock:
             self._check_session_target_locked(device, "手动操作")
             if self._state != "active" or self._executor is None:
-                if self._usb_external and not self.dry_run:
-                    raise BackendError(
-                        "AOA device is owned by a running serve-usb "
-                        "process; panel inject would fight it for the "
-                        "bulk endpoints. Stop serve-usb and activate "
-                        "from the panel, or inject via the usb channel")
                 raise BackendError(
-                    "device is not active (state=%s); scan and activate "
-                    "first" % self._state)
+                    "device is not active (state=%s); scan and click "
+                    "activate/register on the phone row first"
+                    % self._state)
             results = []
             last_id = None
             for item in expanded:
@@ -911,8 +1234,9 @@ class DeviceManager:
                 item.setdefault("id", uuid.uuid4().hex[:8])
                 last_id = item["id"]
                 try:
-                    results.append(self._executor.execute(
-                        self._executor.parse(item)))
+                    with self._exec_lock:
+                        results.append(self._executor.execute(
+                            self._executor.parse(item)))
                 except CommandError as exc:
                     self._log("inject-failed",
                               {"type": item.get("type"),
@@ -923,8 +1247,10 @@ class DeviceManager:
                     # USB link dropped; surface it as a disconnect with
                     # the session duration instead of a bare error.
                     self._last_error = str(exc)
-                    self._mark_disconnected_locked(
-                        "inject transport failure: %s" % exc)
+                    parts = self._teardown_session_locked(
+                        "inject transport failure: %s" % exc,
+                        rearm=True)
+                    self._close_session_parts(parts)
                     raise BackendError(
                         "USB link lost during inject: %s" % exc) from exc
             if (command.get("type") or command.get("cmd")) == "setOffset":
@@ -986,14 +1312,14 @@ details{margin-top:10px}summary{cursor:pointer;font-size:13px;color:#475569}
 @media(max-width:760px){.grid2{grid-template-columns:1fr}main{padding:10px}table{font-size:12px}}
 </style></head><body>
 <header>
- <div><h1>hid-host 主控后台</h1><div class="sub">OTG / AOA HID · USB · WS · BLE 三通道 · 无鉴权（测试阶段，仅可信局域网）</div></div>
+ <div><h1>hid-host 主控后台</h1><div class="sub">OTG / AOA HID · 单进程内置 USB 通道 · WS/BLE 上报 · 无鉴权（测试阶段，仅可信局域网）</div></div>
  <div><span class="badge" id="stateBadge">状态 …</span> <span class="badge" id="clock">—</span></div>
 </header>
 <main>
  <div class="cards" id="cards"></div>
 
  <section><h2>设备</h2>
-  <div class="banner" id="extBanner">⚠ USB 通道进程（serve-usb）占用中：面板激活/注入已禁用。先停掉 serve-usb 再从面板操作，或继续通过 USB 通道注入。</div>
+  <div class="banner" id="extBanner">⚠ 检测到外部 serve-usb 进程还在上报：新版面板已内置 USB 通道，只需启动 serve-backend 一个进程，请停掉 serve-usb 后点行内「接管激活」。</div>
   <div class="row">
    <button class="primary" onclick="scan()">扫描 USB 设备</button>
    <span class="hint" id="selInfo">已选 0 台</span>
@@ -1002,6 +1328,9 @@ details{margin-top:10px}summary{cursor:pointer;font-size:13px;color:#475569}
    <button id="batchStop" onclick="batch('stopAll')">stopAll（选中）</button>
   </div>
   <div id="devices"><div class="empty">正在自动扫描 USB 设备…</div></div>
+  <details id="otherWrap" style="display:none"><summary id="otherSummary">其他 USB 设备</summary>
+   <div id="otherDevices"></div>
+  </details>
   <p class="hint" id="modes"></p>
   <details><summary>高级：手动填写 VID/PID 激活</summary>
    <div class="row">
@@ -1061,7 +1390,7 @@ details{margin-top:10px}summary{cursor:pointer;font-size:13px;color:#475569}
 <div id="toast"></div>
 <script>
 const $=id=>document.getElementById(id);
-let lastSeq=0, screenW=1080, screenH=2400, devices=[], status={}, busy=false, autoScanned=false;
+let lastSeq=0, screenW=1080, screenH=2400, devices=[], otherDevices=[], status={}, busy=false, autoScanned=false;
 const selected=new Set();
 function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',4200)}
@@ -1117,9 +1446,16 @@ function chanCell(v){const c=v.channels||{};
 function kindPill(v){if(v.kind==='accessory')return '<span class="pill on">配件 accessory</span>';
  if(v.kind==='phone')return '<span class="pill warn">普通 normal</span>';
  return '<span class="pill off">其他 USB</span>'}
+function renderOther(){
+ const wrap=$('otherWrap');
+ wrap.style.display=otherDevices.length?'block':'none';
+ $('otherSummary').textContent='其他 USB 设备（'+otherDevices.length+'）· hub/控制器等，非手机';
+ $('otherDevices').innerHTML=otherDevices.length?'<div class="tablewrap"><table><tr><th>VID:PID</th><th>产品</th><th>序列号</th><th>说明</th></tr>'+
+  otherDevices.map(v=>'<tr><td class="mono">'+esc(v.vid)+':'+esc(v.pid)+'</td><td>'+esc(devName(v))+'</td><td class="mono">'+esc(v.serial||'-')+'</td><td class="hint">'+esc((v.action||{}).reason||'非手机 USB 设备')+'</td></tr>').join('')+'</table></div>':''}
 function renderDevices(){
+ renderOther();
  const el=$('devices');
- if(!devices.length){el.innerHTML='<div class="empty">暂无设备。插好 USB 线后点「扫描 USB 设备」纳管本机。</div>';return}
+ if(!devices.length){el.innerHTML='<div class="empty">暂无手机设备。插好 USB 线后点「扫描 USB 设备」；hub/控制器等其他 USB 设备在下方折叠区。</div>';return}
  const allSel=devices.every(v=>selected.has(v.id));
  el.innerHTML='<div class="tablewrap"><table><tr><th><input type="checkbox" '+(allSel?'checked':'')+' onchange="toggleAll(this.checked)" title="全选"></th><th>VID:PID</th><th>类型</th><th>产品</th><th>序列号</th><th>adb</th><th>HID</th><th>通道</th><th>操作</th></tr>'+
   devices.map(v=>{const a=v.action||{label:'-',enabled:false,reason:''};
@@ -1135,17 +1471,17 @@ function updateControls(){
  const sel=selectedDevices(),t=target(),ext=!!status.usbExternal,active=status.state==='active';
  $('selInfo').textContent='已选 '+sel.length+' 台'+(t?' · 目标 '+devLabel(t):sel.length>1?' · 手动/校准需只选 1 台':'');
  $('extBanner').style.display=ext?'block':'none';
- $('batchActivate').disabled=busy||!sel.length||ext;
- $('batchActivate').title=ext?'USB 通道进程占用中，先停 serve-usb':sel.length?'':'先勾选设备';
+ $('batchActivate').disabled=busy||!sel.length;
+ $('batchActivate').title=sel.length?'':'先勾选设备';
  $('batchReset').disabled=busy||!sel.length;
  $('batchStop').disabled=busy||!sel.length||!active;
- $('manualActivate').disabled=busy||ext;
+ $('manualActivate').disabled=busy;
  const label=t?'· 目标：'+devLabel(t):'· 未选目标设备';
  $('targetLabel1').textContent=label;$('targetLabel2').textContent=label;
- $('manualHint').textContent=ext?'USB 通道进程占用中，面板手动操作已禁用。':
-  !t?'先在设备列表勾选一台目标设备。':!active?'目标设备尚未激活，先点行内「激活 / 注册 HID」。':'操作将下发到目标设备。';
- document.querySelectorAll('.need-active').forEach(b=>{b.disabled=busy||!t||!active||ext;
-  b.title=ext?'USB 通道进程占用中':!t?'先勾选目标设备':!active?'先激活目标设备':''});
+ $('manualHint').textContent=
+  !t?'先在设备列表勾选一台目标设备。':!active?'目标设备尚未激活，先点行内「激活 / 注册 HID」。':'操作将下发到目标设备（与手机脚本 USB 通道共用会话）。';
+ document.querySelectorAll('.need-active').forEach(b=>{b.disabled=busy||!t||!active;
+  b.title=!t?'先勾选目标设备':!active?'先激活目标设备':''});
  document.querySelectorAll('.need-selected').forEach(b=>{b.disabled=busy||!t;
   b.title=t?'':'先勾选目标设备'})}
 function chanCard(name,ch){const st=ch.connected?('已连接 '+fmtDur(ch.durationSeconds)):ch.reported?'未连接':'未上报';
@@ -1161,13 +1497,15 @@ async function refresh(){try{const r=await fetch('/api/status');status=await r.j
  $('clock').textContent=(status.serverTime||'')+' · 运行 '+fmtDur(status.uptimeSeconds);
  const o=status.overview||{},ch=status.channels||{};
  $('cards').innerHTML=
-  '<div class="card"><div class="num">'+(o.deviceCount??0)+'</div><div class="lab">总设备（已扫描）</div><div class="extra">USB accessory 在线 '+(o.usbOnline??0)+' 台</div></div>'+
-  chanCard('USB 通道',ch.usb||{})+chanCard('WS network 通道',ch.network||{})+chanCard('BLE 通道',ch.ble||{})+
-  '<div class="card"><div class="num">'+(o.disconnectTotal??0)+'</div><div class="lab">累计断线次数</div><div class="extra">'+(o.usbExternal?'serve-usb 进程占用 AOA，面板注入已禁用':'面板可激活注入')+'</div></div>';
- devices=status.devices||[];
+  '<div class="card"><div class="num">'+(o.deviceCount??0)+'</div><div class="lab">手机设备</div><div class="extra">accessory 在线 '+(o.usbOnline??0)+' 台 · 其他 USB '+(o.otherCount??0)+' 台（已折叠）</div></div>'+
+  chanCard('USB 通道（内置）',ch.usb||{})+chanCard('WS network 通道',ch.network||{})+chanCard('BLE 通道',ch.ble||{})+
+  '<div class="card"><div class="num">'+(o.disconnectTotal??0)+'</div><div class="lab">累计断线次数</div><div class="extra">'+(o.usbExternal?'外部 serve-usb 还在上报，请停掉它':'单进程运行，面板可直接激活注入')+'</div></div>';
+ devices=status.devices||[];otherDevices=status.otherDevices||[];
  const ids=new Set(devices.map(v=>v.id));
  [...selected].forEach(id=>{if(!ids.has(id))selected.delete(id)});
- if(!selected.size&&devices.length===1)selected.add(devices[0].id);
+ if(!selected.size&&devices.length){
+  const acc=devices.find(v=>v.kind==='accessory');
+  selected.add((acc||devices[0]).id)}
  renderDevices();updateControls();
  $('modes').textContent='模式：'+JSON.stringify(status.modes||{})+(status.lastError?' · 最近错误：'+status.lastError:'');
  const s=status.screen||{};
@@ -1280,7 +1618,13 @@ def make_backend_server(host: str, port: int, manager: DeviceManager):
 
 
 def serve_backend(host: str, port: int, dry_run: bool = False,
-                  screen_w=None, screen_h=None):
+                  screen_w=None, screen_h=None,
+                  auto_activate: bool = True):
     manager = DeviceManager(dry_run=dry_run, screen_w=screen_w,
-                            screen_h=screen_h)
-    return make_backend_server(host, port, manager), manager
+                            screen_h=screen_h,
+                            auto_activate=auto_activate)
+    server = make_backend_server(host, port, manager)
+    # One process: scan + auto-take-over accessory phone + built-in
+    # USB channel, so opening the panel is immediately usable.
+    manager.start()
+    return server, manager
