@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.os.Bundle
 import android.os.IBinder
+import android.os.Process
 import android.os.RemoteException
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
@@ -19,6 +20,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.autojs.autojs.AutoJs
+import org.autojs.autojs.app.tool.DebugAdapterInspector
 import org.autojs.autojs.core.debug.DebugCore
 import org.autojs.autojs.core.debug.DebugServerHost
 import org.autojs.autojs.core.plugin.AidlPluginHost
@@ -443,10 +445,35 @@ class DebugAdapterSessionController(
          * Installed, enabled and not force-stopped. The install wizard's inspector (P2.3) can replace this.
          * zh-CN: 已安装, 已启用且未被强行停止. 安装向导的检查器 (P2.3) 可以替换它.
          */
-        fun isPluginRunnable(context: Context): Boolean = runCatching {
-            val info = context.packageManager.getApplicationInfo(DebugAdapterIds.DEFAULT_PACKAGE_NAME, 0)
-            info.enabled && info.flags and ApplicationInfo.FLAG_STOPPED == 0
-        }.getOrDefault(false)
+        fun isPluginRunnable(context: Context): Boolean {
+            // The built-in debugger lives in this app: always runnable, and
+            // its process death is a host process death, not a plugin stop.
+            // zh-CN: 内置调试器就在本应用内: 始终可运行, 其进程死亡即宿主
+            // 进程死亡, 不是插件被停止.
+            if (DebugAdapterInspector.usesBuiltIn(context)) return true
+            return runCatching {
+                val info = context.packageManager.getApplicationInfo(DebugAdapterIds.DEFAULT_PACKAGE_NAME, 0)
+                info.enabled && info.flags and ApplicationInfo.FLAG_STOPPED == 0
+            }.getOrDefault(false)
+        }
+
+        /**
+         * The UID allowed to call the host broker: the built-in debugger
+         * runs in this app's own UID, an external plugin in its package UID.
+         * The plugin package is only looked up when it actually serves, so
+         * opening the built-in debugger never requires it to be installed.
+         * zh-CN: 允许调用宿主 broker 的 UID: 内置调试器运行在本应用自身
+         * UID 下, 外置插件运行在其包 UID 下. 只有外置插件真正提供服务时
+         * 才查它的包, 打开内置调试器不要求它已安装.
+         */
+        internal fun resolveCallerUid(usesBuiltIn: Boolean, hostUid: Int, pluginUid: () -> Int): Int =
+            if (usesBuiltIn) hostUid else pluginUid()
+
+        internal fun callerUid(context: Context): Int = resolveCallerUid(
+            usesBuiltIn = DebugAdapterInspector.usesBuiltIn(context),
+            hostUid = Process.myUid(),
+            pluginUid = { context.packageManager.getApplicationInfo(DebugAdapterIds.DEFAULT_PACKAGE_NAME, 0).uid },
+        )
 
         /**
          * The broker of the real debug core, callable only by [callerUid] (the installed plugin's UID; the conformance test
@@ -457,7 +484,7 @@ class DebugAdapterSessionController(
         fun defaultBroker(
             context: Context,
             relayPort: () -> Int,
-            callerUid: Int = context.packageManager.getApplicationInfo(DebugAdapterIds.DEFAULT_PACKAGE_NAME, 0).uid,
+            callerUid: Int = callerUid(context),
         ): DebugHostBrokerStub {
             val backend = CoreDebugBrokerBackend(
                 core = DebugCore.instance,
