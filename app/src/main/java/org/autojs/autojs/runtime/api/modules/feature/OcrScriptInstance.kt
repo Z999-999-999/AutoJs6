@@ -99,7 +99,13 @@ class OcrScriptInstance(
             }
         }
         val timeout = FeatureScriptValues.longValue(timeoutMs, OcrEngine.DEFAULT_TIMEOUT_MS)
-        val results = engine.ocrBitmap(bitmap, timeout, OcrExtra.fromMap(extraMap))
+        val parsedExtra = try {
+            OcrExtra.fromMap(extraMap)
+        } catch (e: IllegalArgumentException) {
+            wrapperError = e.message
+            return FeatureScriptValues.jsValue(emptyList<Any?>())
+        }
+        val results = engine.ocrBitmap(bitmap, timeout, parsedExtra)
         return FeatureScriptValues.jsValue(results.map(::resultMap))
     }
 
@@ -109,10 +115,10 @@ class OcrScriptInstance(
     fun isInitialized(): Boolean = engine.isInitialized()
 
     /** Releases det + rec. Safe to call repeatedly; returns true. */
-    fun releaseAll(): Boolean = engine.releaseAll()
+    fun releaseAll(): Boolean { wrapperError = null; return engine.releaseAll() }
 
     /** Alias of [releaseAll] (YOLO spelling, for symmetric scripts). */
-    fun release(): Boolean = engine.release()
+    fun release(): Boolean { wrapperError = null; return engine.release() }
 
     override fun close() {
         runCatching { engine.releaseAll() }

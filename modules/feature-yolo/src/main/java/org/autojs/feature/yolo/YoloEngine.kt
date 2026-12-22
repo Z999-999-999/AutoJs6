@@ -238,11 +238,12 @@ class YoloEngine(
     @Synchronized
     fun release() {
         releaseLocked()
+        lastError = ""
     }
 
     /** Human-readable description of the most recent failure, or "". */
     @Synchronized
-    fun getErrorMsg(): String = lastError.ifBlank { runtime.lastError() }
+    fun getErrorMsg(): String = lastError
 
     /**
      * Diagnostic summary of the most recent raw model output (shape,

@@ -88,6 +88,20 @@ object ImeController {
         return true
     }
 
+    /**
+     * Script entry point: enabling script mode requires this IME to be
+     * the system default, otherwise the flag would silently do nothing.
+     * Disabling always succeeds (restore path).
+     */
+    fun setScriptMode(context: Context, enabled: Boolean): Boolean {
+        if (enabled && !isDefaultIme(context)) {
+            lastError = "IME_NOT_DEFAULT: AutoJs6 输入法不是当前默认输入法，" +
+                "请在抽屉「输入法」里按引导开启并设为默认（只需一次）"
+            return false
+        }
+        return setScriptMode(enabled)
+    }
+
     fun isScriptMode(): Boolean = scriptMode
 
     fun getErrorMsg(): String? = lastError

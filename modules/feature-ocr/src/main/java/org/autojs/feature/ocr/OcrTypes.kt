@@ -11,7 +11,7 @@ package org.autojs.feature.ocr
  *     "numThread": 2,
  *     "padding": 32,              // white border added around the image
  *     "maxSideLen": 768,          // long-side resize, 0 = no resize
- *     "backend": "auto"           // auto | cpu | vulkan
+ *     "backend": "cpu"            // cpu | vulkan | auto, default cpu
  * });
  * let result = paddleOcr.ocrImage(img, 20 * 1000, {});
  * // result item: { label, confidence, x, y, width, height, center: {x, y} }
@@ -31,8 +31,9 @@ enum class OcrModelTier(val id: String) {
     MEDIUM("medium");
 
     companion object {
-        fun fromId(id: String?): OcrModelTier =
-            entries.firstOrNull { it.id == id?.trim()?.lowercase() } ?: SMALL
+        /** Null when [id] is null/blank (use default) or not a known tier. */
+        fun fromId(id: String?): OcrModelTier? =
+            entries.firstOrNull { it.id == id?.trim()?.lowercase() }
     }
 }
 
@@ -43,8 +44,9 @@ enum class OcrBackend(val id: String) {
     VULKAN("vulkan");
 
     companion object {
-        fun fromId(id: String?): OcrBackend =
-            entries.firstOrNull { it.id == id?.trim()?.lowercase() } ?: AUTO
+        /** Null when [id] is null/blank (use default) or not a known backend. */
+        fun fromId(id: String?): OcrBackend? =
+            entries.firstOrNull { it.id == id?.trim()?.lowercase() }
     }
 }
 
@@ -155,13 +157,25 @@ data class OcrConfig(
                 keys.firstNotNullOfOrNull { map[it] as? Boolean }
 
             val d = OcrConfig()
+            val tierRaw = str("modelTier", "model_tier")
+            val modelTier = tierRaw?.let {
+                OcrModelTier.fromId(it) ?: throw IllegalArgumentException(
+                    "OCR_INVALID_CONFIG: modelTier \"$it\" is not one of tiny|small|medium"
+                )
+            } ?: d.modelTier
+            val backendRaw = str("backend")
+            val backend = backendRaw?.let {
+                OcrBackend.fromId(it) ?: throw IllegalArgumentException(
+                    "OCR_INVALID_CONFIG: backend \"$it\" is not one of cpu|vulkan|auto"
+                )
+            } ?: d.backend
             return d.copy(
                 type = str("type") ?: d.type,
-                modelTier = OcrModelTier.fromId(str("modelTier", "model_tier")),
+                modelTier = modelTier,
                 numThread = int("numThread", "num_thread", "numThreads") ?: d.numThread,
                 padding = int("padding") ?: d.padding,
                 maxSideLen = int("maxSideLen", "max_side_len") ?: d.maxSideLen,
-                backend = OcrBackend.fromId(str("backend")),
+                backend = backend,
                 modelsDir = str("modelsDir", "models_dir", "modelDir"),
                 detName = str("detName", "det_name") ?: d.detName,
                 recName = str("recName", "rec_name") ?: d.recName,
@@ -207,10 +221,27 @@ data class OcrExtra(
         @Suppress("UNCHECKED_CAST")
         fun fromMap(map: Map<String, Any?>?): OcrExtra {
             if (map.isNullOrEmpty()) return OcrExtra()
-            return OcrExtra(
-                region = (map["region"] as? Map<String, Any?>)?.let(OcrRegion::fromMap),
-                minConfidence = (map["minConfidence"] as? Number)?.toFloat(),
-            )
+            val regionRaw = map["region"]
+            val region = if (regionRaw == null) {
+                null
+            } else {
+                @Suppress("UNCHECKED_CAST")
+                (regionRaw as? Map<String, Any?>)?.let(OcrRegion::fromMap)
+                    ?: throw IllegalArgumentException(
+                        "OCR_INVALID_EXTRA: region must be {x, y, width, height} " +
+                            "with numeric fields and width/height > 0"
+                    )
+            }
+            val minRaw = map["minConfidence"]
+            val minConfidence = if (minRaw == null) {
+                null
+            } else {
+                (minRaw as? Number)?.toFloat()?.takeIf { it in 0f..1f }
+                    ?: throw IllegalArgumentException(
+                        "OCR_INVALID_EXTRA: minConfidence must be a number in 0..1"
+                    )
+            }
+            return OcrExtra(region = region, minConfidence = minConfidence)
         }
     }
 }

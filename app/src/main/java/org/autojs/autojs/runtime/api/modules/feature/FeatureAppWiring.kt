@@ -164,7 +164,7 @@ object FeatureAppWiring {
 private object AppImeProvider : ImeProvider {
     private val context get() = ScriptRuntime.applicationContext
     override fun setScriptMode(enabled: Boolean): Boolean =
-        org.autojs.feature.ime.ImeController.setScriptMode(enabled)
+        org.autojs.feature.ime.ImeController.setScriptMode(context, enabled)
     override fun isScriptMode(): Boolean =
         org.autojs.feature.ime.ImeController.isScriptMode()
     override fun isDefaultIme(): Boolean =

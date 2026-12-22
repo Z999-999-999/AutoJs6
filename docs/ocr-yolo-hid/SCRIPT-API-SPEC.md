@@ -361,42 +361,37 @@ ble：`HID_BLE_UNSUPPORTED`、`HID_BLE_DISABLED`、`HID_BLE_PERMISSION_DENIED`�
 - 勾选与裁剪细节（8 模板、超集模板裁剪、权限、包体）见
   [PACKAGING.md](PACKAGING.md)。
 
-## 7. 已知不一致（实现现状，待后续修复）
+## 7. 已知不一致（2026-12-23 核对，2026-12-23 已修）
 
-以下为 2026-12-23 核对发现的文档/实现不一致。本次已改文档与类型声明
-如实描述现状；实现侧问题只列不改（除注明已修的文档项）：
+以下为 2026-12-23 核对发现的文档/实现不一致，已全部修复：
 
-1. **OCR backend 默认值**：`OcrConfig.backend` 默认 `"cpu"`，但脚本解析
-   未传/非法时回退 `"auto"`，`initOcr()`/`initOcr({})` 实际走 auto，
-   与真机定版 cpu 口径不一致。建议解析回退改 CPU。
-2. **OCR 非法枚举静默回退**：`modelTier`/`backend` 写错不报错，
-   分别静默变 `small`/`auto`，排查时易误判。
-3. **YOLO 两个 `getDefaultConfig` 不一致**：全局版 `useVulkan` 仅整数、
-   返回对象缺 `num_thread`/`preprocess`/`channelOrder`；实例版收
-   `"auto"` 等且字段齐全。建议全局版与实例版共用同一生成逻辑。
-4. **类型声明字段名错误（已修）**：`types/autojs6-extensions.d.ts` 原
-   `YoloConfig.useVulkanCompute` 与实际配置键 `useVulkan` 不符，已改；
-   `BleEventApi` 原继承 `HidEventApi`（暗示有 `setOffset`/`*ByUsb`），
-   已改为显式列出实际表面。
-5. **`bleEvent` 表面小于 `hidEvent`**：无 `setOffset`/`setHidCenter`/
-   `*ByUsb`，`init` 无无参版且不走设置合并。是否补齐待定。
-6. **旧式 HID 别名绕过设置合并**：`initUsbDevice()`（token 空、
-   timeout 固定，面板 token 开着必 401）、`initUsbDeviceByUsb()`
-   不读抽屉设置/打包预设，与 `init()` 行为不一致。
-7. **`ime.setScriptMode` 未设默认也返回 `true`**：只置进程内标志，
-   脚本若不先查 `isDefaultIme()` 会误以为已生效。
-8. **`getErrorMsg()` 保留旧错误**：OCR/YOLO `release()` 不清错误；
-   YOLO 引擎在 `lastError` 为空时回退 native 运行时错误，成功调用后
-   理论上可能仍报旧错。判断成败以本次返回值为准。
-9. **HID `close()` 返回值宽松**：`stopAll` 失败但关闭成功仍返回
-   `true`；未连接 `close()` 为 `true` 而 `stopAll()` 为 `false`。
-10. **HID 参数校验最小化**：坐标/时长/`multiTouch` 的
-    action/pointer 不做手机端范围校验，`keyPressChar` 多字符原样下发，
-    错误要到主控才暴露（`HID_SERVER_ERROR`）。
-11. **OCR `extra.region` 形状错误静默忽略**（按全图识别），
-    `minConfidence` 非数字亦忽略，不报 `OCR_INVALID_EXTRA`。
-12. **已连接时 `hidEvent.init` 同 transport 忽略新配置**直接返回
-    `true`（改地址/token 必须先 `close()`），文档已注明。
+1. **OCR backend 默认值（已修）**：脚本解析未传时回退 `cpu`
+   （真机定版，Vulkan opt-in），与 `OcrConfig.backend` 默认一致。
+2. **OCR 非法枚举（已修）**：`modelTier`/`backend` 写错时
+   `initOcr` 返回 `false`，`getErrorMsg()` 报 `OCR_INVALID_CONFIG`。
+3. **YOLO 两个 `getDefaultConfig`（已修）**：全局版与实例版字段一致
+   （含 `num_thread`/`preprocess`/`channelOrder`），`useVulkan`
+   均收 `0`/`1`/`"auto"`。
+4. **类型声明字段名错误（已修）**：`useVulkanCompute` 改 `useVulkan`；
+   `BleEventApi` 已按补齐后的实际表面声明。
+5. **`bleEvent` 表面（已修）**：补齐 `setOffset`/`setHidCenter`/
+   `*ByUsb`/`initUsbDevice(ByUsb)` 与 `init()` 无参版，init 走设置合并。
+6. **旧式 HID 别名（已修）**：`initUsbDevice()`/`initUsbDeviceByUsb()`
+   走统一设置合并（脚本 > 抽屉设置 > 打包预设），token 不再为空。
+7. **`ime.setScriptMode`（已修）**：未设为默认输入法时开启脚本模式
+   返回 `false` + `IME_NOT_DEFAULT`；关闭始终成功。
+8. **`getErrorMsg()` 旧错误（已修）**：OCR/YOLO `release()` 清错误；
+   YOLO 不再回退 native 运行时旧错误。
+9. **HID `close()`（已修）**：未连接返回 `false` +
+   `HID_NOT_CONNECTED`；`stopAll` 或关闭任一失败返回 `false`。
+10. **HID 参数校验（已修）**：坐标/时长为负、`multiTouch`
+    action 非 0|1|2、pointer 非 1..10、`keyPressChar` 非单字符、
+    `keyCode <= 0` 均手机端返回 `false` + `HID_INVALID_ARGUMENT`。
+11. **OCR `extra`（已修）**：`region` 形状错误、`minConfidence`
+    非数字/越界返回空结果 + `OCR_INVALID_EXTRA`，不再静默忽略。
+12. **已连接 `init` 新配置（已修）**：同 transport 但
+    地址/token/设备不同返回 `false` + `HID_ALREADY_CONNECTED`，
+    须先 `close()`；相同/未指定配置仍幂等返回 `true`。
 13. **历史文档口径陈旧**：`ARCHITECTURE.md`、`YOLO-API-DRAFT.md`、
     `HID-ANDROID-BRIDGE.md` 等保留早期方案/staging 口径（如蓝牙未实现），
     以本文、[IME.md](IME.md)、[PACKAGING.md](PACKAGING.md)、

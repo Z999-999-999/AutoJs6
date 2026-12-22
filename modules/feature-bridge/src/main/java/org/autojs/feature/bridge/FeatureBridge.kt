@@ -254,18 +254,28 @@ class YoloBridge(private val config: FeatureBridgeConfig) {
         confThreshold: Double,
         iouThreshold: Double,
         bindCpu: String,
-        useVulkan: Int,
+        useVulkan: Any?,
         labels: List<String>,
     ): Map<String, Any?> {
         FeatureRegistry.require(Feature.YOLO)
+        // Same shape as the instance getDefaultConfig (YoloScriptConfig.defaultMap).
         return linkedMapOf(
             "modelName" to modelName,
             "inputSize" to inputSize,
             "confThreshold" to confThreshold,
             "iouThreshold" to iouThreshold,
-            "bindCpu" to bindCpu,
-            "useVulkan" to useVulkan,
+            "bindCpu" to bindCpu.uppercase(),
+            "useVulkan" to when {
+                useVulkan is String && useVulkan.trim().equals("auto", true) -> "auto"
+                useVulkan is String && useVulkan.trim().lowercase() in setOf("1", "true", "on", "vulkan") -> 1
+                useVulkan is Boolean && useVulkan -> 1
+                useVulkan is Number && useVulkan.toInt() == 1 -> 1
+                else -> 0
+            },
             "labels" to labels,
+            "num_thread" to 4,
+            "preprocess" to "letterbox",
+            "channelOrder" to "rgb",
         )
     }
 }
@@ -388,6 +398,7 @@ class HidBridge(private val config: FeatureBridgeConfig) {
         @Volatile var owner: String? = null
         @Volatile var connecting: Boolean = false
         @Volatile var peer: String = ""
+        @Volatile var lastInitConfig: HidInitConfig? = null
         @Volatile var connectedAtMs: Long = 0
         @Volatile var lastDisconnectAtMs: Long = 0
         @Volatile var lastDisconnectReason: String? = null
@@ -476,7 +487,21 @@ class HidBridge(private val config: FeatureBridgeConfig) {
         }
         val current = transport
         if (current != null && current.isConnected) {
-            if (transportName == parsed.transport) return true
+            if (transportName == parsed.transport) {
+                val last = SharedSession.lastInitConfig
+                // Identical (or unspecified) config: already connected.
+                // Different endpoint/token/device: refuse instead of
+                // silently ignoring the new config.
+                val sameEndpoint = last == null ||
+                    (parsed.centerUrl.isBlank() || parsed.centerUrl == last.centerUrl) &&
+                    (parsed.token.isBlank() || parsed.token == last.token) &&
+                    (parsed.deviceName.isBlank() || parsed.deviceName == last.deviceName)
+                if (sameEndpoint) return true
+                bridgeError = "HID_ALREADY_CONNECTED: already connected via " +
+                    "${parsed.transport} with a different endpoint/token/device; " +
+                    "call hidEvent.close() before init with new config"
+                return false
+            }
             bridgeError = "HID_TRANSPORT_CONFLICT: already connected via $transportName; " +
                 "call hidEvent.close() before switching to ${parsed.transport}"
             return false
@@ -531,6 +556,7 @@ class HidBridge(private val config: FeatureBridgeConfig) {
             }
         }
         val ok = created.connect(withScreen)
+        if (ok) SharedSession.lastInitConfig = parsed
         bridgeError = if (ok) null else created.lastError
         if (ok) {
             SharedSession.peer = when (parsed.transport) {
@@ -586,14 +612,22 @@ class HidBridge(private val config: FeatureBridgeConfig) {
     fun getErrorMsg(): String? = transport?.lastError ?: bridgeError
 
     fun close(): Boolean {
-        val current = transport ?: return true
-        val ok = runCatching { current.stopAll() }.getOrDefault(false)
+        val current = transport ?: run {
+            bridgeError = "HID_NOT_CONNECTED: close() with no active connection"
+            return false
+        }
+        val stopped = runCatching { current.stopAll() }.getOrDefault(false)
         val closed = runCatching { current.close() }.getOrDefault(false)
         transport = null
         transportName = null
         SharedSession.owner = null
-        if (closed) bridgeError = null
-        return ok || closed
+        SharedSession.lastInitConfig = null
+        bridgeError = if (stopped && closed) {
+            null
+        } else {
+            current.lastError ?: "HID_CLOSE_FAILED: stopAll=$stopped close=$closed"
+        }
+        return stopped && closed
     }
 
     internal fun releaseForScriptStop() {
@@ -610,13 +644,32 @@ class HidBridge(private val config: FeatureBridgeConfig) {
 
     // ---- actions (delegate, or HID_NOT_CONNECTED) --------------------------
 
-    fun clickPoint(x: Int, y: Int): Boolean = action { it.clickPoint(x, y) }
-    fun doubleClickPoint(x: Int, y: Int): Boolean = action { it.doubleClickPoint(x, y) }
-    fun press(x: Int, y: Int, delayMs: Long): Boolean = action { it.press(x, y, delayMs) }
-    fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean =
-        action { it.swipe(x1, y1, x2, y2, durationMs) }
+    private fun invalid(msg: String): Boolean {
+        bridgeError = "HID_INVALID_ARGUMENT: $msg"
+        return false
+    }
+
+    private fun validPoint(x: Int, y: Int): Boolean =
+        if (x < 0 || y < 0) invalid("coordinates must be >= 0, was ($x, $y)") else true
+
+    fun clickPoint(x: Int, y: Int): Boolean =
+        if (!validPoint(x, y)) false else action { it.clickPoint(x, y) }
+    fun doubleClickPoint(x: Int, y: Int): Boolean =
+        if (!validPoint(x, y)) false else action { it.doubleClickPoint(x, y) }
+    fun press(x: Int, y: Int, delayMs: Long): Boolean = when {
+        !validPoint(x, y) -> false
+        delayMs < 0 -> invalid("delayMs must be >= 0, was $delayMs")
+        else -> action { it.press(x, y, delayMs) }
+    }
+    fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean = when {
+        !validPoint(x1, y1) || !validPoint(x2, y2) -> false
+        durationMs < 0 -> invalid("durationMs must be >= 0, was $durationMs")
+        else -> action { it.swipe(x1, y1, x2, y2, durationMs) }
+    }
 
     fun multiTouch(points: List<Map<String, Any?>>, timeoutMs: Long): Boolean {
+        if (points.isEmpty()) return invalid("multiTouch points must not be empty")
+        if (timeoutMs < 0) return invalid("timeoutMs must be >= 0, was $timeoutMs")
         val parsed = points.map { point ->
             HidTouchPointInput(
                 action = point.int("action", 0),
@@ -626,18 +679,34 @@ class HidBridge(private val config: FeatureBridgeConfig) {
                 delayMs = point.long("delay", 0),
             )
         }
+        parsed.firstOrNull { it.action !in 0..2 }?.let {
+            return invalid("multiTouch action must be 0|1|2, was ${it.action}")
+        }
+        parsed.firstOrNull { it.pointer !in 1..10 }?.let {
+            return invalid("multiTouch pointer must be in 1..10, was ${it.pointer}")
+        }
+        parsed.firstOrNull { it.x < 0 || it.y < 0 || it.delayMs < 0 }?.let {
+            return invalid("multiTouch x/y/delay must be >= 0")
+        }
         return action { it.multiTouch(parsed, timeoutMs) }
     }
 
-    fun touchDown(x: Int, y: Int): Boolean = action { it.touchDown(x, y) }
-    fun touchMove(x: Int, y: Int): Boolean = action { it.touchMove(x, y) }
-    fun touchUp(x: Int, y: Int): Boolean = action { it.touchUp(x, y) }
+    fun touchDown(x: Int, y: Int): Boolean =
+        if (!validPoint(x, y)) false else action { it.touchDown(x, y) }
+    fun touchMove(x: Int, y: Int): Boolean =
+        if (!validPoint(x, y)) false else action { it.touchMove(x, y) }
+    fun touchUp(x: Int, y: Int): Boolean =
+        if (!validPoint(x, y)) false else action { it.touchUp(x, y) }
     fun home(): Boolean = action { it.home() }
     fun back(): Boolean = action { it.back() }
     fun recents(): Boolean = action { it.recents() }
     fun openNotification(): Boolean = action { it.openNotification() }
-    fun keyPress(modifier: String, keyCode: Int): Boolean = action { it.keyPress(modifier, keyCode) }
-    fun keyPressChar(modifier: String, char: String): Boolean = action { it.keyPressChar(modifier, char) }
+    fun keyPress(modifier: String, keyCode: Int): Boolean =
+        if (keyCode <= 0) invalid("keyCode must be > 0, was $keyCode")
+        else action { it.keyPress(modifier, keyCode) }
+    fun keyPressChar(modifier: String, char: String): Boolean =
+        if (char.length != 1) invalid("keyPressChar expects exactly one character, was \"$char\"")
+        else action { it.keyPressChar(modifier, char) }
     fun stopAll(): Boolean = action { it.stopAll() }
 
     private inline fun action(block: (HidTransportHandle) -> Boolean): Boolean {
@@ -653,6 +722,9 @@ class HidBridge(private val config: FeatureBridgeConfig) {
     }
 
     // ---- compatibility aliases (SCRIPT-API-SPEC section 4) -----------------
+
+    /** URL remembered by setHidCenter(), or "" when unset. */
+    fun hidCenterUrl(): String = centerUrl
 
     /** Remember the network host URL; used by the next initUsbDevice(). */
     fun setHidCenter(url: String): Boolean {
@@ -683,13 +755,21 @@ class HidBridge(private val config: FeatureBridgeConfig) {
         return connectWith(HidInitConfig(transport = "usb"))
     }
 
-    fun clickPointByUsb(x: Int, y: Int): Boolean = usbAction("clickPointByUsb") { it.clickPoint(x, y) }
+    fun clickPointByUsb(x: Int, y: Int): Boolean =
+        if (!validPoint(x, y)) false else usbAction("clickPointByUsb") { it.clickPoint(x, y) }
     fun doubleClickPointByUsb(x: Int, y: Int): Boolean =
-        usbAction("doubleClickPointByUsb") { it.doubleClickPoint(x, y) }
-    fun pressByUsb(x: Int, y: Int, delayMs: Long): Boolean =
-        usbAction("pressByUsb") { it.press(x, y, delayMs) }
-    fun swipeByUsb(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean =
-        usbAction("swipeByUsb") { it.swipe(x1, y1, x2, y2, durationMs) }
+        if (!validPoint(x, y)) false
+        else usbAction("doubleClickPointByUsb") { it.doubleClickPoint(x, y) }
+    fun pressByUsb(x: Int, y: Int, delayMs: Long): Boolean = when {
+        !validPoint(x, y) -> false
+        delayMs < 0 -> invalid("delayMs must be >= 0, was $delayMs")
+        else -> usbAction("pressByUsb") { it.press(x, y, delayMs) }
+    }
+    fun swipeByUsb(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean = when {
+        !validPoint(x1, y1) || !validPoint(x2, y2) -> false
+        durationMs < 0 -> invalid("durationMs must be >= 0, was $durationMs")
+        else -> usbAction("swipeByUsb") { it.swipe(x1, y1, x2, y2, durationMs) }
+    }
 
     fun multiTouchByUsb(points: List<Map<String, Any?>>, timeoutMs: Long): Boolean {
         val parsed = points.map { point ->
@@ -700,6 +780,11 @@ class HidBridge(private val config: FeatureBridgeConfig) {
                 pointer = point.int("pointer", 1),
                 delayMs = point.long("delay", 0),
             )
+        }
+        if (parsed.isEmpty() || timeoutMs < 0 ||
+            parsed.any { it.action !in 0..2 || it.pointer !in 1..10 || it.x < 0 || it.y < 0 || it.delayMs < 0 }
+        ) {
+            return invalid("multiTouchByUsb points/timeout invalid (action 0|1|2, pointer 1..10, x/y/delay/timeout >= 0)")
         }
         return usbAction("multiTouchByUsb") { it.multiTouch(parsed, timeoutMs) }
     }
@@ -793,6 +878,22 @@ class BleBridge(private val hid: HidBridge) {
     fun keyPress(modifier: String, keyCode: Int): Boolean = hid.keyPress(modifier, keyCode)
     fun keyPressChar(modifier: String, char: String): Boolean = hid.keyPressChar(modifier, char)
     fun stopAll(): Boolean = hid.stopAll()
+    fun setOffset(offsetX: Int, offsetY: Int): Boolean = hid.setOffset(offsetX, offsetY)
+    fun setHidCenter(url: String): Boolean = hid.setHidCenter(url)
+    fun initUsbDevice(): Boolean = hid.initUsbDevice()
+    fun closeUsbDevice(): Boolean = hid.closeUsbDevice()
+    fun initUsbDeviceByUsb(): Boolean = hid.initUsbDeviceByUsb()
+    fun clickPointByUsb(x: Int, y: Int): Boolean = hid.clickPointByUsb(x, y)
+    fun doubleClickPointByUsb(x: Int, y: Int): Boolean = hid.doubleClickPointByUsb(x, y)
+    fun pressByUsb(x: Int, y: Int, delayMs: Long): Boolean = hid.pressByUsb(x, y, delayMs)
+    fun swipeByUsb(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean =
+        hid.swipeByUsb(x1, y1, x2, y2, durationMs)
+    fun multiTouchByUsb(points: List<Map<String, Any?>>, timeoutMs: Long): Boolean =
+        hid.multiTouchByUsb(points, timeoutMs)
+    fun homeByUsb(): Boolean = hid.homeByUsb()
+    fun backByUsb(): Boolean = hid.backByUsb()
+    fun recentAppsByUsb(): Boolean = hid.recentAppsByUsb()
+    fun openNotificationByUsb(): Boolean = hid.openNotificationByUsb()
 }
 
 // ---- plain-value config parsing (JS numbers arrive as Double) -------------

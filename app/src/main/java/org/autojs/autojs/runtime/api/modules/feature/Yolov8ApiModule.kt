@@ -65,7 +65,7 @@ class Yolov8ApiModule(private val runtime: ScriptRuntime) {
         confThreshold: Double,
         iouThreshold: Double,
         bindCpu: String,
-        useVulkan: Int,
+        useVulkan: Any?,
         labels: List<Any?>,
     ): Map<String, Any?> = bridge.getDefaultConfig(
         modelName,

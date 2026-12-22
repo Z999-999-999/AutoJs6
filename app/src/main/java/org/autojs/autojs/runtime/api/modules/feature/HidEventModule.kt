@@ -123,13 +123,23 @@ class HidEventModule(private val runtime: ScriptRuntime) {
     fun setHidCenter(url: String): Boolean = bridge.setHidCenter(url)
 
     @ScriptFunction
-    fun initUsbDevice(): Boolean = bridge.initUsbDevice()
+    fun initUsbDevice(): Boolean {
+        // Legacy alias, same settings merge as init(): token/timeout come
+        // from in-app settings / packaging preset; setHidCenter(url), when
+        // given, wins as the script-side centerUrl.
+        val url = bridge.hidCenterUrl()
+        return if (url.isNotBlank()) {
+            init(mapOf("transport" to "network", "centerUrl" to url))
+        } else {
+            init(mapOf("transport" to "network"))
+        }
+    }
 
     @ScriptFunction
     fun closeUsbDevice(): Boolean = bridge.closeUsbDevice()
 
     @ScriptFunction
-    fun initUsbDeviceByUsb(): Boolean = bridge.initUsbDeviceByUsb()
+    fun initUsbDeviceByUsb(): Boolean = init(mapOf("transport" to "usb"))
 
     @ScriptFunction
     fun clickPointByUsb(x: Int, y: Int): Boolean = bridge.clickPointByUsb(x, y)

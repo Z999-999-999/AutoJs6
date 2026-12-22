@@ -169,7 +169,7 @@ declare const yolov8Api: {
   newYolov8(): Yolov8Instance;
   /**
    * 全局版：useVulkan 仅收整数 0/1，返回对象不含
-   * num_thread/preprocess/channelOrder（实例版才有，推荐实例版）。
+   * num_thread/preprocess/channelOrder（与实例版一致）。
    */
   getDefaultConfig(
     modelName: string,
@@ -281,8 +281,23 @@ interface BleEventApi {
   stopConnect(): boolean;
   isConnected(): boolean;
   getErrorMsg(): string | null;
+  init(): boolean;
   init(config: HidConfig): boolean;
   close(): boolean;
+  setOffset(offsetX: number, offsetY: number): boolean;
+  setHidCenter(url: string): boolean;
+  initUsbDevice(): boolean;
+  closeUsbDevice(): boolean;
+  initUsbDeviceByUsb(): boolean;
+  clickPointByUsb(x: number, y: number): boolean;
+  doubleClickPointByUsb(x: number, y: number): boolean;
+  pressByUsb(x: number, y: number, delay: number): boolean;
+  swipeByUsb(x1: number, y1: number, x2: number, y2: number, duration: number): boolean;
+  multiTouchByUsb(points: HidTouchPoint[], timeout: number): boolean;
+  homeByUsb(): boolean;
+  backByUsb(): boolean;
+  recentAppsByUsb(): boolean;
+  openNotificationByUsb(): boolean;
   clickPoint(x: number, y: number): boolean;
   doubleClickPoint(x: number, y: number): boolean;
   /** 旧式双击；interval 当前被忽略 */

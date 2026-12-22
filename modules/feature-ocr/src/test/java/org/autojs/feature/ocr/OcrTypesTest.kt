@@ -3,6 +3,8 @@ package org.autojs.feature.ocr
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OcrTypesTest {
@@ -78,5 +80,31 @@ class OcrTypesTest {
         assertEquals(OcrRegion(0, 100, 500, 300), extra.region)
         assertEquals(0.7f, extra.minConfidence)
         assertEquals(OcrExtra(), OcrExtra.fromMap(null))
+    }
+
+    @Test
+    fun `fromMap defaults backend to cpu and rejects bad enums`() {
+        assertEquals(OcrBackend.CPU, OcrConfig.fromMap(emptyMap()).backend)
+        val e1 = assertThrows(IllegalArgumentException::class.java) {
+            OcrConfig.fromMap(mapOf("backend" to "gpu"))
+        }
+        assertTrue(e1.message!!.startsWith("OCR_INVALID_CONFIG"))
+        val e2 = assertThrows(IllegalArgumentException::class.java) {
+            OcrConfig.fromMap(mapOf("modelTier" to "huge"))
+        }
+        assertTrue(e2.message!!.startsWith("OCR_INVALID_CONFIG"))
+    }
+
+    @Test
+    fun `extra fromMap rejects bad region and minConfidence`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            OcrExtra.fromMap(mapOf("region" to mapOf("x" to 0, "y" to 0)))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OcrExtra.fromMap(mapOf("minConfidence" to "high"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            OcrExtra.fromMap(mapOf("minConfidence" to 2.0))
+        }
     }
 }

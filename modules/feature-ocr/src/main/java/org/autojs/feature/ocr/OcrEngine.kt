@@ -57,7 +57,12 @@ class OcrEngine internal constructor(
     fun getErrorMsg(): String? = synchronized(lock) { lastError }
 
     /** Script-bridge overload: config as the plain map from JS. */
-    fun initOcr(configMap: Map<String, Any?>): Boolean = initOcr(OcrConfig.fromMap(configMap))
+    fun initOcr(configMap: Map<String, Any?>): Boolean = try {
+        initOcr(OcrConfig.fromMap(configMap))
+    } catch (e: IllegalArgumentException) {
+        synchronized(lock) { lastError = e.message }
+        false
+    }
 
     /**
      * Validates the model directory and loads det + rec. Re-initialising
@@ -292,6 +297,7 @@ class OcrEngine internal constructor(
     /** Releases det + rec. Safe to call repeatedly / when uninitialised. */
     fun release(): Boolean = synchronized(lock) {
         releaseLocked()
+        lastError = null
         true
     }
 
