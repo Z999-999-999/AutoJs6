@@ -70,7 +70,11 @@ object FeatureAppWiring {
         if (Feature.HID in effective) FeatureRegistry.register(Feature.HID)
         return org.autojs.feature.bridge.HidBridge(
             FeatureBridgeConfig(
-                hidTransportFactory = if (Feature.HID in effective) AppHidTransportFactory else null,
+                hidTransportFactory = if (BuildConfig.FEATURE_HID && Feature.HID in effective) {
+                    AppHidTransportFactory
+                } else {
+                    null
+                },
                 hidTransports = effectiveHidTransports(selection, Feature.HID in effective),
                 screenInfoProvider = { readDisplayGeometry() },
                 installOcrGlobal = false,
@@ -121,23 +125,24 @@ object FeatureAppWiring {
         return FeatureBridge.Globals(
             FeatureBridgeConfig(
                 // Unpackaged or unticked (pruned superset template):
-                // provider stays null. Unpackaged also means the engine
-                // class is compileOnly in this flavor, i.e. absent from
-                // the APK; the BuildConfig half of the gate keeps that
-                // branch from ever being taken at runtime.
-                ocrProvider = if (Feature.OCR in effective) {
+                // provider stays null. The BuildConfig constant stays
+                // the first operand: unpackaged means the engine class
+                // is compileOnly in this flavor, i.e. absent from the
+                // APK, and the constant guard keeps that branch (and
+                // its class references) from ever being taken.
+                ocrProvider = if (BuildConfig.FEATURE_OCR && Feature.OCR in effective) {
                     OcrProvider {
                         instances.track(OcrScriptInstance(OcrEngine(ScriptRuntime.applicationContext)))
                     }
                 } else {
                     null
                 },
-                yoloProvider = if (Feature.YOLO in effective) {
+                yoloProvider = if (BuildConfig.FEATURE_YOLO && Feature.YOLO in effective) {
                     YoloProvider { instances.track(YoloScriptInstance(YoloEngine())) }
                 } else {
                     null
                 },
-                hidTransportFactory = if (Feature.HID in effective) {
+                hidTransportFactory = if (BuildConfig.FEATURE_HID && Feature.HID in effective) {
                     AppHidTransportFactory
                 } else {
                     null
