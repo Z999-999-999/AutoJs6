@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Built-in 3-Probe Debugger: same components and :debug_adapter process
+         as the official plugin APK, declared by the host itself. The debug
+         adapter service keeps the plugin permission; the host binds it
+         explicitly by component when no same-signer external plugin exists.
+         zh-CN: 内置 3-Probe Debugger: 与官方插件 APK 相同的组件与
+         :debug_adapter 进程, 由本体自己声明. 调试适配器服务保留插件权限;
+         无同签名外置插件时本体按组件显式绑定它. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+
+    <application>
+        <service
+            android:name=".service.ThreeProbeDebuggerService"
+            android:exported="true"
+            android:permission="org.autojs.permission.PLUGIN"
+            android:process=":debug_adapter">
+            <intent-filter>
+                <action android:name="org.autojs.plugin.DEBUG_ADAPTER" />
+                <category android:name="debug-adapter" />
+            </intent-filter>
+            <meta-data
+                android:name="requiresHostVersion"
+                android:value="6641" />
+        </service>
+
+        <service
+            android:name=".service.ListenerForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":debug_adapter">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Hosts the local Debug Adapter Protocol endpoint that computer editors connect to while the user debugs AutoJs6 scripts" />
+        </service>
+
+        <activity
+            android:name=".ui.pairing.PairingActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:process=":debug_adapter"
+            android:taskAffinity=".pairing" />
+    </application>
+
+</manifest>

@@ -1860,6 +1860,8 @@ dependencies /* Flavored (after the android block, which creates the flavor conf
     "appImplementation"(project(":modules:feature-ocr"))
     "appImplementation"(project(":modules:feature-yolo"))
     "appImplementation"(project(":modules:feature-hid"))
+    // Built-in 3-Probe Debugger: host only, never in packaged inrt apps.
+    "appImplementation"(project(":modules:feature-debug"))
     if (featureOcrInTemplate) {
         "inrtImplementation"(project(":modules:feature-ocr"))
     } else {

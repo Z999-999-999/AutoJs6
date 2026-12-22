@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.os.Build
+import java.security.MessageDigest
 import androidx.core.content.pm.PackageInfoCompat
 import org.autojs.autojs.core.plugin.center.PluginCapabilityResolver
 import org.autojs.autojs.core.plugin.center.PluginDefaultEnabledPolicy
@@ -134,7 +136,17 @@ object DebugAdapterInspector {
         val pkg = try {
             pm.getPackageInfo(DebugAdapterIds.DEFAULT_PACKAGE_NAME, PackageManager.GET_SERVICES or PackageManager.GET_META_DATA or PackageManager.MATCH_DISABLED_COMPONENTS)
         } catch (_: PackageManager.NameNotFoundException) {
-            return DebugAdapterInspection(DebugAdapterUiState.NOT_INSTALLED)
+            // No external plugin: the built-in 3-Probe Debugger serves instead.
+            // zh-CN: 无外置插件: 由内置 3-Probe Debugger 提供服务.
+            return builtInInspection()
+        }
+        if (!sameSignerAsHost(context)) {
+            // An external plugin signed by another certificate can never bind
+            // to this host (signature permission + same-signer check), so the
+            // built-in debugger serves instead of reporting it unavailable.
+            // zh-CN: 外置插件签名与本体不同则永远绑不上 (签名权限 + 同签名
+            // 校验), 改由内置调试器提供服务, 不再报不可用.
+            return builtInInspection()
         }
         val versionName = pkg.versionName
         val versionCode = PackageInfoCompat.getLongVersionCode(pkg)
@@ -168,5 +180,51 @@ object DebugAdapterInspector {
             compatible = required <= BuildConfig.VERSION_CODE && services.isNotEmpty(),
         )
         return DebugAdapterInspection(DebugAdapterUiPolicy.availability(facts), required, versionName, versionCode)
+    }
+
+    /** True when the built-in debugger should serve: no external plugin, or one signed by another certificate. */
+    fun usesBuiltIn(context: Context): Boolean {
+        val pm = context.packageManager
+        try {
+            pm.getPackageInfo(DebugAdapterIds.DEFAULT_PACKAGE_NAME, 0)
+        } catch (_: PackageManager.NameNotFoundException) {
+            return true
+        }
+        return !sameSignerAsHost(context)
+    }
+
+    private fun builtInInspection(): DebugAdapterInspection = DebugAdapterInspection(
+        state = DebugAdapterUiState.AVAILABLE,
+        versionName = "built-in",
+    )
+
+    private fun sameSignerAsHost(context: Context): Boolean {
+        val host = signerDigests(context, context.packageName)
+        val plugin = signerDigests(context, DebugAdapterIds.DEFAULT_PACKAGE_NAME)
+        return host.isNotEmpty() && host == plugin
+    }
+
+    private fun signerDigests(context: Context, packageName: String): Set<String> {
+        val pm = context.packageManager
+        val info = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
+            }
+        } catch (_: PackageManager.NameNotFoundException) {
+            return emptySet()
+        }
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.signingInfo?.apkContentsSigners.orEmpty()
+        } else {
+            @Suppress("DEPRECATION")
+            info.signatures.orEmpty()
+        }
+        return signatures.map { signature ->
+            MessageDigest.getInstance("SHA-256").digest(signature.toByteArray())
+                .joinToString("") { "%02x".format(it) }
+        }.toSet()
     }
 }

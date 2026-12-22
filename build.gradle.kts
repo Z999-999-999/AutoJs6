@@ -11,6 +11,7 @@ plugins {
     id("com.android.library") version System.getProperty("gradle.agp.version") apply false
     id("com.google.devtools.ksp") version System.getProperty("gradle.ksp.version") apply false
     id("org.jetbrains.kotlin.plugin.parcelize") version System.getProperty("gradle.kotlin.version") apply false
+    id("org.jetbrains.kotlin.plugin.serialization") version System.getProperty("gradle.kotlin.version") apply false
 }
 
 // Top-level build file where you can add configuration options common to all sub-projects/modules.
