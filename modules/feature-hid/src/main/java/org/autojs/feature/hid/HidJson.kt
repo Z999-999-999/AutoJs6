@@ -75,7 +75,7 @@ object HidJson {
         append(",\"navigationBarHeight\":").append(info.navigationBarHeight)
         append(",\"rotation\":").append(info.rotation)
         append(",\"orientation\":").append(info.rotation)
-    }"
+    }
 
     fun click(id: Long, x: Int, y: Int): String =
         "{\"id\":$id,\"cmd\":\"click\",\"x\":$x,\"y\":$y}"
