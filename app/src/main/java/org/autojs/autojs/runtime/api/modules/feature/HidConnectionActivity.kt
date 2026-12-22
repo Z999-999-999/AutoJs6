@@ -124,6 +124,15 @@ class HidConnectionActivity : AppCompatActivity() {
         }
         root.addView(deviceLabelInput)
 
+        val autoConnectCheck = android.widget.CheckBox(this).apply {
+            text = "主控请求时自动连接 App 通道（USB 配件接入自动连）"
+            isChecked = HidConnectionManager.autoConnectEnabled(this@HidConnectionActivity)
+            setOnCheckedChangeListener { _, checked ->
+                HidConnectionManager.setAutoConnectEnabled(this@HidConnectionActivity, checked)
+            }
+        }
+        root.addView(autoConnectCheck)
+
         root.addView(Button(this).apply {
             text = "保存设置"
             setOnClickListener {

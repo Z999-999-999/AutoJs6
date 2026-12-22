@@ -36,6 +36,9 @@ object HidConnectionManager {
         private set
     @Volatile private var wasConnected = false
     @Volatile private var watchdogStarted = false
+    /** "主控请求连接中/等待确认" while a host-triggered connect runs. */
+    @Volatile var hostRequestState: String? = null
+        private set
 
     fun status(): Map<String, Any?> = bridge.status()
 
@@ -82,6 +85,39 @@ object HidConnectionManager {
         map["offsetY"] = offset.getInt("offsetY", 0)
         map["deviceId"] = deviceIdentity(context)
         return bridge.connectFromApp(map)
+    }
+
+    fun autoConnectEnabled(context: Context): Boolean =
+        context.getSharedPreferences("hid_connection", Context.MODE_PRIVATE)
+            .getBoolean("autoConnect", true)
+
+    fun setAutoConnectEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences("hid_connection", Context.MODE_PRIVATE)
+            .edit().putBoolean("autoConnect", enabled).apply()
+    }
+
+    /**
+     * Host switched the phone into accessory mode / cable replugged:
+     * auto-open the App channel when enabled. First time the system
+     * permission dialog shows (等待确认); after the user ticked
+     * "default for this accessory" it connects silently.
+     */
+    fun onAccessoryAttached(context: Context) {
+        if (!isIncluded || !autoConnectEnabled(context)) return
+        if (isConnected()) return
+        appContext = context.applicationContext
+        hostRequestState = "主控请求连接中（等待确认）"
+        val settings = HidConnectionSettingsStore.loadEffective(context)
+            .copy(transport = "usb")
+        desiredSettings = settings
+        manualDisconnect = false
+        thread(isDaemon = true, name = "hid-accessory-connect") {
+            val ok = runCatching { doConnect(context, settings) }.getOrDefault(false)
+            hostRequestState = if (ok) null else "主控请求连接失败：${status()["error"] ?: ""}"
+            wasConnected = ok
+            if (ok) notify(context, "HID 已连接", statusText())
+            startWatchdog()
+        }
     }
 
     fun disconnect(): Boolean {
@@ -163,6 +199,7 @@ object HidConnectionManager {
         if (!isIncluded) return "未包含 HID 功能"
         val s = status()
         return when {
+            hostRequestState != null && s["connected"] != true -> hostRequestState!!
             s["connecting"] == true -> "连接中…"
             s["connected"] == true -> {
                 val connectedAt = (s["connectedAtMs"] as? Number)?.toLong() ?: 0
