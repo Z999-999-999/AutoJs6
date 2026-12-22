@@ -26,7 +26,7 @@ Ubuntu 主机 USB 直连安卓手机，通过 **AOA 2.0 HID**（Android Open Acc
                                                     ▼
                                               aoa_hid.py ──USB AOA HID──▶ 手机
 cli.py：本地命令行入口（serve / serve-usb / serve-ble / serve-backend / click / swipe / key / stop-all / raw）
-backend.py：主控后台最小版（扫描/状态/激活/重置/测试注入/日志，无鉴权）
+backend.py：主控后台（概览卡片/设备/手动操作/坐标校准/实时日志，无鉴权）
 channel_report.py：serve/serve-usb/serve-ble 向后台上报通道连接/心跳/断线（--backend-url）
 ```
 
@@ -37,7 +37,7 @@ channel_report.py：serve/serve-usb/serve-ble 向后台上报通道连接/心跳
 | `server.py` | 标准库实现的最小 WebSocket 服务端（握手/帧/心跳）、token 认证、命令队列、ACK、断线 stopAll |
 | `usb_channel.py` | USB 直连通道：NDJSON 分帧、与 WS 共用 `CommandExecutor`、EOF/出错自动 stopAll |
 | `ble_channel.py` | 蓝牙通道：NUS GATT 服务（可选 `bless`/BlueZ）、NDJSON 按 MTU 分片、与 WS/USB 共用 `CommandExecutor`、断线自动 stopAll；`serve-ble --dry-run` 无硬件走 stdin/stdout |
-| `backend.py` | 主控后台最小版：`serve-backend` 网页/API（扫描 USB 设备、设备状态分类 普通/配件/HID/adb 接口、激活切 accessory+注册 HID、重置 stopAll+注销、测试注入 click/swipe/key、`GET /api/logs` 环形日志；WS 由独立 `serve` 进程提供，后台状态中如实标注）；暂不做鉴权，默认只绑 127.0.0.1:8770，`--host 0.0.0.0` 仅限可信局域网；激活须勾选「手机在手边」确认（切 accessory 可能断 adb） |
+| `backend.py` | 主控后台：`serve-backend` 网页/API（概览卡片、扫描 USB 设备、设备状态分类 普通/配件/HID/adb 接口、激活切 accessory+注册 HID、重置 stopAll+注销、手动注入 click/swipe/key/home/back/text/paste、坐标校准 setOffset+五点落点、`GET /api/logs?since=` 增量实时日志；WS 由独立 `serve` 进程提供，后台状态中如实标注）；暂不做鉴权，默认只绑 127.0.0.1:8770，`--host 0.0.0.0` 仅限可信局域网；激活须勾选「手机在手边」确认（切 accessory 可能断 adb） |
 | `cli.py` | 本地 CLI：启动 WS/USB 服务或经 WS 发单条命令；`--dry-run` 无设备打印报告（serve-usb 时 NDJSON 走 stdin/stdout） |
 | `tests/test_hid_host.py` | unittest 纯逻辑测试（解析/坐标/打包/插值/帧编解码/回环 WS） |
 
@@ -142,16 +142,18 @@ python3 -m py_compile aoa_hid.py commands.py server.py cli.py usb_channel.py tes
 python3 -m unittest discover -s tests -v
 ```
 
-## 主控后台（最小版）
+## 主控后台
 
 ```bash
 python3 cli.py serve-backend --dry-run --screen-width 1080 --screen-height 2400
-# 浏览器打开 http://127.0.0.1:8770/ ：扫描 → 勾选确认 → 激活 → 测试注入 → 重置
+# 浏览器打开 http://127.0.0.1:8770/ ：概览卡片（设备数/USB 在线/三通道状态与时长/断线次数）、
+# 设备扫描与激活/重置、手动操作（点击/滑动/Home/Back/Recents/按键/文本/粘贴）、
+# 坐标校准（生效尺寸与来源、setOffset 微调、五点落点测试）、实时日志（增量拉取/跟随/清空）
 python3 cli.py serve-backend --host 0.0.0.0 --screen-width 1080 --screen-height 2400
 # 局域网访问（无鉴权，仅可信网络；后续可能搬 SaaS 云控后台）
 ```
 
-API：`GET /api/status`、`POST /api/scan|activate|reset|inject`。状态含 `connection`：USB 是否已连接、连接起始时间与已持续时长、上次断线的时间/原因/该次持续时长与累计断线次数（面板每 5 秒自动刷新显示，断线同时进环形日志 `disconnect` 事件；断线在扫描发现设备消失、注入传输失败或重置时记录）。 状态另含 `channels{usb,network,ble}` 三通道同口径可见性（是否已连接/对端/连接起始与时长/最近心跳与心跳年龄/上次断线时间·原因·时长/累计断线次数）：USB 由后台直接观察；WS 与蓝牙是独立 `serve`/`serve-ble` 进程，启动时加 `--backend-url http://127.0.0.1:8770` 即向后台上报连接/心跳（20 秒）/断线/注入失败（`POST /api/channels/<通道>`，上报失败不影响注入），未上报的通道如实显示「未上报」；上报通道心跳超过 75 秒未到，后台在下次读状态时判定断线（原因 `heartbeat timeout`）并记日志。连接/断线/注入失败均进环形日志（`channel-connected`/`channel-disconnect`/`channel-inject-failed`，带时间戳）。
+API：`GET /api/status|health|logs?limit=&since=`、`POST /api/scan|activate|reset|inject|offset|calibrate/five-point|logs/clear`。`inject` 除 click/doubleClick/press/swipe/key/stopAll 外支持面板便捷动作 home/back/recents/openNotification/text（仅 ASCII，中文走剪贴板+paste Ctrl+V）/paste/setOffset，均走同一 CommandExecutor 真注入路径；若 serve-usb 进程已占用 AOA（usb 通道上报已连接而面板无会话），面板 activate/inject 返回可读冲突错误、不抢 bulk 端点。日志带递增 `seq`，`since` 增量拉取实现实时尾随。状态含 `connection`：USB 是否已连接、连接起始时间与已持续时长、上次断线的时间/原因/该次持续时长与累计断线次数（面板每 5 秒自动刷新显示，断线同时进环形日志 `disconnect` 事件；断线在扫描发现设备消失、注入传输失败或重置时记录）。 状态另含 `channels{usb,network,ble}` 三通道同口径可见性（是否已连接/对端/连接起始与时长/最近心跳与心跳年龄/上次断线时间·原因·时长/累计断线次数）：USB 由后台直接观察；WS 与蓝牙是独立 `serve`/`serve-ble` 进程，启动时加 `--backend-url http://127.0.0.1:8770` 即向后台上报连接/心跳（20 秒）/断线/注入失败（`POST /api/channels/<通道>`，上报失败不影响注入），未上报的通道如实显示「未上报」；上报通道心跳超过 75 秒未到，后台在下次读状态时判定断线（原因 `heartbeat timeout`）并记日志。连接/断线/注入失败均进环形日志（`channel-connected`/`channel-disconnect`/`channel-inject-failed`，带时间戳）。
 注入走与 WS/USB 相同的 `CommandExecutor`，未激活时拒绝注入。
 
 ## 真机验证清单（尚未执行）

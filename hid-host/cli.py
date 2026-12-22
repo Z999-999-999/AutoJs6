@@ -354,7 +354,7 @@ def cmd_serve_ble(args) -> int:
 
 
 def cmd_serve_backend(args) -> int:
-    """Minimal control panel: scan / activate / reset / test-inject.
+    """Control panel: overview / devices / manual inject / calibration / logs.
 
     No authentication (test-stage decision); default bind is loopback.
     Activation still needs the panel confirm checkbox because switching
@@ -487,7 +487,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "serve-backend",
-        help="minimal host panel: scan/activate/reset/test-inject (no auth)")
+        help="host panel: overview/devices/manual inject/calibration/logs (no auth)")
     common(p)
     p.set_defaults(func=cmd_serve_backend, port=8770)
 

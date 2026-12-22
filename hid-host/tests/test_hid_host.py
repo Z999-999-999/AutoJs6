@@ -816,6 +816,159 @@ class TestBackendPanel(unittest.TestCase):
         self.assertNotEqual(manager.status()["state"], "active")
 
 
+class TestBackendPanelUpgrade(unittest.TestCase):
+    """Overview/calibration/logs/convenience inject (panel upgrade)."""
+
+    def _manager(self):
+        return backend.DeviceManager(dry_run=True, screen_w=1080,
+                                     screen_h=2400)
+
+    def _active(self):
+        manager = self._manager()
+        manager.scan()
+        manager.activate(confirm=True)
+        return manager
+
+    def test_status_overview_and_screen_source(self):
+        manager = self._active()
+        status = manager.status()
+        self.assertEqual(status["overview"]["deviceCount"], 1)
+        self.assertEqual(status["overview"]["usbOnline"], 1)
+        self.assertGreaterEqual(status["overview"]["channelsOnline"], 1)
+        self.assertEqual(status["screen"]["width"], 1080)
+        self.assertEqual(status["screen"]["source"], "manual")
+        self.assertEqual(status["screen"]["offsetX"], 0)
+        self.assertTrue(manager.health()["ok"])
+
+    def test_logs_incremental_since_and_clear(self):
+        manager = self._active()
+        first = manager.logs(limit=50)
+        seqs = [e["seq"] for e in first["logs"]]
+        self.assertEqual(seqs, sorted(seqs))
+        manager.inject({"type": "click", "x": 1, "y": 2})
+        newer = manager.logs(limit=50, since=first["nextSeq"])
+        self.assertEqual([e["event"] for e in newer["logs"]], ["inject"])
+        self.assertGreater(newer["nextSeq"], first["nextSeq"])
+        cleared = manager.clear_logs()
+        self.assertGreater(cleared["cleared"], 0)
+        events = [e["event"] for e in manager.logs(limit=50)["logs"]]
+        self.assertEqual(events, ["logs-cleared"])
+
+    def test_set_offset_validation_and_live_apply(self):
+        manager = self._manager()
+        stored = manager.set_offset(3, -4)
+        self.assertFalse(stored["appliedLive"])
+        manager.scan()
+        manager.activate(confirm=True)
+        self.assertEqual(manager._executor.offset_x, 3)
+        live = manager.set_offset(0, 0)
+        self.assertTrue(live["appliedLive"])
+        self.assertEqual(manager.status()["screen"]["offsetY"], 0)
+        with self.assertRaises(backend.BackendError):
+            manager.set_offset(9999, 0)
+        with self.assertRaises(backend.BackendError):
+            manager.set_offset("x", 0)
+
+    def test_convenience_inject_home_back_text_paste(self):
+        manager = self._active()
+        for command in ({"type": "home"}, {"type": "back"},
+                        {"type": "recents"},
+                        {"type": "openNotification"},
+                        {"type": "paste"},
+                        {"type": "text", "text": "Hi 1"}):
+            self.assertTrue(manager.inject(command)["ok"], command)
+        with self.assertRaises(backend.BackendError) as ctx:
+            manager.inject({"type": "text", "text": "哈哈哈"})
+        self.assertIn("paste", str(ctx.exception))
+        with self.assertRaises(backend.BackendError):
+            manager.inject({"type": "text", "text": ""})
+        with self.assertRaises(backend.BackendError):
+            manager.inject("click")
+
+    def test_five_point_test_points_and_validation(self):
+        manager = self._active()
+        result = manager.five_point_test(hold_ms=200)
+        self.assertEqual(len(result["points"]), 5)
+        self.assertEqual(result["points"][2], {"x": 540, "y": 1200,
+                                               "ok": True})
+        with self.assertRaises(backend.BackendError):
+            manager.five_point_test(hold_ms=10)
+
+    def test_external_serve_usb_conflict_is_readable(self):
+        manager = backend.DeviceManager(dry_run=False, screen_w=1080,
+                                        screen_h=2400)
+        manager.report_channel("usb", "connected", peer="aoa-bulk")
+        self.assertTrue(manager.status()["overview"]["usbExternal"])
+        with self.assertRaises(backend.BackendError) as ctx:
+            manager.inject({"type": "click", "x": 1, "y": 2})
+        self.assertIn("serve-usb", str(ctx.exception))
+        with self.assertRaises(backend.BackendError):
+            manager.activate(confirm=True)
+        manager.report_channel("usb", "disconnected",
+                               reason="serve-usb stopped")
+        self.assertFalse(manager.status()["overview"]["usbExternal"])
+
+    def test_channel_calibration_report_surfaces_in_status(self):
+        manager = self._manager()
+        manager.report_channel(
+            "network", "connected", peer="phone",
+            calibration={"screenWidth": 1080, "screenHeight": 2400,
+                         "source": "phone", "offsetX": 1, "offsetY": 2})
+        status = manager.status()
+        self.assertEqual(
+            status["channels"]["network"]["calibration"]["source"],
+            "phone")
+        self.assertEqual(status["screen"]["source"], "phone")
+
+    def test_http_new_routes(self):
+        import urllib.request
+        server, _manager = backend.serve_backend(
+            "127.0.0.1", 0, dry_run=True, screen_w=1080, screen_h=2400)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            def call(path, payload=None):
+                data = None if payload is None else json.dumps(
+                    payload).encode()
+                req = urllib.request.Request(
+                    "http://127.0.0.1:%d%s" % (port, path), data=data,
+                    headers={"Content-Type": "application/json"})
+                try:
+                    with urllib.request.urlopen(req, timeout=10) as resp:
+                        return resp.status, resp.read().decode()
+                except urllib.error.HTTPError as exc:
+                    return exc.code, exc.read().decode()
+            code, page = call("/")
+            self.assertEqual(code, 200)
+            for marker in ("坐标校准", "五点落点测试", "跟随最新",
+                           "手动操作"):
+                self.assertIn(marker, page)
+            self.assertNotIn("http://cdn", page)
+            self.assertNotIn("https://cdn", page)
+            self.assertTrue(json.loads(call("/api/health")[1])["ok"])
+            call("/api/scan", {})
+            call("/api/activate", {"confirm": True})
+            code, body = call("/api/offset",
+                              {"offsetX": 2, "offsetY": -3})
+            self.assertTrue(json.loads(body)["appliedLive"])
+            code, body = call("/api/inject",
+                              {"command": {"type": "home"}})
+            self.assertTrue(json.loads(body)["ok"])
+            code, body = call("/api/calibrate/five-point",
+                              {"holdMs": 200})
+            self.assertEqual(len(json.loads(body)["points"]), 5)
+            logs = json.loads(call("/api/logs?limit=5&since=0")[1])
+            self.assertIn("nextSeq", logs)
+            code, body = call("/api/logs/clear", {})
+            self.assertTrue(json.loads(body)["ok"])
+            code, _body = call("/api/nope", {})
+            self.assertEqual(code, 404)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
 class TestBleChannel(unittest.TestCase):
     def _session(self):
         device = RecordingDevice()
