@@ -185,6 +185,7 @@ class _Session:
         self.hello_identity = {}
         self.app_disconnected_at = None
         self.app_requested_at = None
+        self.activation_source = "manual"
         self.usb_channel_state = DeviceManager._blank_channel()
         self.usb_channel_state.update(
             reported=True, connected=True,
@@ -211,6 +212,20 @@ class DeviceManager:
         self.screen_w = screen_w
         self.screen_h = screen_h
         self.auto_activate = auto_activate
+        # Insert-to-activate: normal-mode phone plugged in gets
+        # switched to accessory + HID registered + App listening,
+        # no popup (HID side).  Default on; panel toggle.
+        self.auto_insert = auto_activate
+        # Two independent insert switches (persisted by panel):
+        # auto_hid = switch+register HID (no popup);
+        # auto_app = request App channel connection.
+        self.auto_hid = auto_activate
+        self.auto_app = auto_activate
+        self.state_file = None
+        self._load_auto_state()
+        self.auto_stable_seconds = 2.0
+        self._auto_seen = {}
+        self._auto_failures = {}
         self._lock = threading.RLock()
         self._sessions = {}            # key -> _Session
         self._pending_offsets = {}     # key -> (x, y) pre-activation
@@ -599,6 +614,8 @@ class DeviceManager:
             session = (self._session_for_row_locked(item)
                        if item["kind"] != "other" else None)
             item["sessionActive"] = session is not None
+            item["activationSource"] = (
+                session.activation_source if session else None)
             item["hidRegistered"] = bool(
                 session is not None and session.hid_registered)
             item["appChannelListening"] = bool(
@@ -838,6 +855,9 @@ class DeviceManager:
                 "state": self._state,
                 "scanned": self._scanned,
                 "usbExternal": self._usb_external,
+                "autoInsert": self.auto_insert,
+                "autoHid": self.auto_hid,
+                "autoApp": self.auto_app,
                 "dryRun": self.dry_run,
                 "device": first.info if first else None,
                 "sessions": [{
@@ -974,33 +994,136 @@ class DeviceManager:
                 pass
 
     def _maybe_auto_takeover(self) -> None:
-        """Auto-take-over EVERY already-accessory phone without a
-        session (except manually-reset/suppressed ones).  Normal
-        mode phones are never auto-switched."""
+        """Auto-activate phones without a session: accessory phones
+        are taken over; with auto_insert on (default) normal-mode
+        phones are also switched + HID-registered + App listening
+        after stable enumeration (debounce), per device, with
+        failure backoff.  Manually reset/unregistered devices are
+        suppressed until unplugged and re-inserted."""
         if not self.auto_activate:
             return
         self.scan(_quiet=True)
+        now = time.time()
         with self._lock:
             if self._usb_external and not self._sessions:
                 return
-            targets = [dict(d) for d in self._devices
-                       if d.get("accessory")
-                       and self._session_for_row_locked(d) is None
-                       and self._row_key(d) not in self._suppressed]
+            present_keys = set()
+            targets = []
+            for d in self._devices:
+                if self._device_kind(d) == "other":
+                    continue
+                key = self._row_key(d)
+                present_keys.add(key)
+                if d.get("serial"):
+                    present_keys.add("serial:%s" % d["serial"])
+                if self._session_for_row_locked(d) is not None:
+                    self._auto_seen.pop(key, None)
+                    continue
+                if key in self._suppressed or (
+                        d.get("serial") and
+                        "serial:%s" % d["serial"] in self._suppressed):
+                    continue
+                if not self.auto_hid and not self.auto_app:
+                    continue
+                first = self._auto_seen.setdefault(key, now)
+                if not d.get("accessory") and \
+                        now - first < self.auto_stable_seconds:
+                    continue
+                fail = self._auto_failures.get(key)
+                if fail and now < fail["next_ts"]:
+                    continue
+                targets.append(dict(d))
+            # Unplugged: clear suppression/seen so re-insert retries.
+            for key in list(self._suppressed):
+                if key not in present_keys:
+                    self._suppressed.discard(key)
+            for key in list(self._auto_seen):
+                if key not in present_keys:
+                    self._auto_seen.pop(key, None)
+                    self._auto_failures.pop(key, None)
         for row in targets:
+            key = self._row_key(row)
+            label = self._device_label(self._ident_of(row), row=row)
             try:
                 result = self.activate(
                     confirm=True, _auto=True,
+                    hid=self.auto_hid, app_channel=self.auto_app,
                     device={"vid": row.get("vid"), "pid": row.get("pid"),
                             "serial": row.get("serial"),
                             "bus": row.get("bus"),
                             "address": row.get("address")})
                 with self._lock:
-                    self._log("auto-takeover", result.get("device"))
+                    self._auto_failures.pop(key, None)
+                    self._log("auto-activate",
+                              {"device": result.get("device"),
+                               "label": label,
+                               "fromMode": "accessory"
+                               if row.get("accessory") else "normal"})
+                if self.auto_app:
+                    # Auto-request App connection (silent with
+                    # default grant ticked once).
+                    try:
+                        self.request_app_channel(
+                            device=result.get("device"), confirm=True)
+                    except Exception:
+                        pass
             except BackendError as exc:
                 with self._lock:
+                    fail = self._auto_failures.setdefault(
+                        key, {"count": 0, "next_ts": 0})
+                    fail["count"] += 1
+                    fail["next_ts"] = time.time() + min(
+                        60, 5 * (2 ** min(fail["count"] - 1, 4)))
                     self._last_error = str(exc)
-                    self._log("auto-takeover-failed", str(exc))
+                    self._log("auto-activate-failed",
+                              {"label": label, "error": str(exc),
+                               "attempt": fail["count"],
+                               "retryAfterSeconds": round(
+                                   fail["next_ts"] - time.time(), 1)})
+
+    def _load_auto_state(self):
+        import os
+        path = os.environ.get("HID_HOST_STATE_FILE")
+        if not path:
+            return
+        self.state_file = path
+        try:
+            with open(path, encoding="utf-8") as fh:
+                data = json.load(fh)
+            self.auto_hid = bool(data.get("autoHid", self.auto_hid))
+            self.auto_app = bool(data.get("autoApp", self.auto_app))
+            self.auto_insert = self.auto_hid
+        except Exception:
+            pass
+
+    def _save_auto_state_locked(self):
+        if not self.state_file:
+            return
+        try:
+            with open(self.state_file, "w", encoding="utf-8") as fh:
+                json.dump({"autoHid": self.auto_hid,
+                           "autoApp": self.auto_app}, fh)
+        except Exception:
+            pass
+
+    def set_auto_insert(self, on=None, auto_hid=None,
+                        auto_app=None) -> dict:
+        with self._lock:
+            if on is not None:
+                auto_hid = bool(on)
+            if auto_hid is not None:
+                self.auto_hid = bool(auto_hid)
+            if auto_app is not None:
+                self.auto_app = bool(auto_app)
+            self.auto_insert = self.auto_hid
+            self._auto_seen.clear()
+            self._save_auto_state_locked()
+            self._log("auto-switches",
+                      {"autoHid": self.auto_hid,
+                       "autoApp": self.auto_app})
+            return {"autoInsert": self.auto_insert,
+                    "autoHid": self.auto_hid,
+                    "autoApp": self.auto_app}
 
     def _close_session(self, session, reason) -> None:
         session.usb_stop.set()
@@ -1391,10 +1514,11 @@ class DeviceManager:
                         "sessionCount": len(self._sessions),
                         "connection": self._connection_locked(existing)}
             if _auto and matched is not None \
-                    and not matched.get("accessory"):
+                    and not matched.get("accessory") \
+                    and not (self.auto_hid or self.auto_app):
                 raise BackendError(
-                    "auto-takeover only applies to a phone already in "
-                    "accessory mode")
+                    "auto-insert activation is off; normal-mode "
+                    "phones need manual activation")
             try:
                 if self.dry_run:
                     dev_obj = RecordingDevice(echo=True)
@@ -1437,6 +1561,7 @@ class DeviceManager:
                                hid_registered=hid,
                                app_listening=app_channel)
             session.info = info
+            session.activation_source = "auto" if _auto else "manual"
             self._sessions[key] = session
             self._suppressed.discard(key)
             self._usb_external = False
@@ -1907,6 +2032,8 @@ details{margin-top:10px}summary{cursor:pointer;font-size:13px;color:#475569}
    <button id="batchApp" onclick="batch('appOn')">批量开启 App 通道监听（选中）</button>
    <button id="batchReset" class="danger" onclick="batch('reset')">批量重置（选中）</button>
    <button id="batchStop" onclick="batch('stopAll')">stopAll（选中）</button>
+   <label title="插入手机自动切配件模式+注册 HID，不弹窗；手动重置的设备本次插入不自动重激活，拔出再插恢复"><input type="checkbox" id="autoHid" checked onchange="setAutoSwitch()"> 插入自动激活 HID</label>
+   <label title="插入手机自动请求 App 通道连接：勾过默认免弹窗，未勾弹一次；只开此项时切配件但不注册 HID"><input type="checkbox" id="autoApp" checked onchange="setAutoSwitch()"> 插入自动请求 App 通道</label>
   </div>
   <p class="hint">两个独立开关：①「注册 HID」是主控侧动作（切配件模式如需 + 注册虚拟触摸/键盘），<b>手机不弹窗</b>；②「App 通道」主控侧只是<b>开启监听等待手机 App 连接</b>，真正连接由手机脚本 hidEvent.init({transport:"usb"}) 发起、首次需在手机上点「允许」并勾「默认用于该 USB 配件」后，<b>重插免弹窗</b>（主控身份固定；换身份/重装 App/清数据需重勾一次），<b>后台不能替手机点弹窗</b>。注销 HID 不关 App 通道，关 App 通道不影响 HID 注入；重置 = 两者都关。图例：<span class="pill on">HID 注入 已注册</span> <span class="pill blue">App 通道 已连接</span> <span class="pill warn">App 通道 等待连接</span> <span class="pill off">未开启</span></p>
   <div id="devices"><div class="empty">正在自动扫描 USB 设备…</div></div>
@@ -1989,6 +2116,7 @@ async function api(path,body,label){if(busy)return;busy=true;updateControls();
  catch(e){toast((label||'操作')+'失败：'+e.message)}
  finally{busy=false;await refresh();pullLogs()}}
 function scan(){return api('/api/scan',{},'扫描')}
+function setAutoSwitch(){api('/api/auto-activate',{autoHid:$('autoHid').checked,autoApp:$('autoApp').checked},'自动开关设置')}
 function activateManual(){api('/api/activate',{vid:$('vid').value||null,pid:$('pid').value||null,confirm:$('confirm').checked},'激活')}
 function confirmActivate(v){return confirm('对 '+devLabel(v)+' 执行「激活 / 注册 HID」？\n\n'+(v.kind==='accessory'?'设备已在 accessory 模式，将直接注册 HID。':'将切换手机到 accessory 模式，可能断开 adb；请确认手机在手边、能现场恢复。'))}
 function rowHid(id,on){const v=devices.find(d=>d.id===id);if(!v)return;
@@ -2067,7 +2195,7 @@ function renderDevices(){
    '<td class="mono">'+esc(v.vid)+':'+esc(v.pid)+'</td><td>'+kindPill(v)+'</td>'+
    '<td>'+esc(v.displayName||devName(v))+(v.disconnected&&v.lastDisconnect?'<br><span class="pill err" title="'+esc(v.lastDisconnect.detail||'')+'">已断开 '+esc(v.lastDisconnect.time)+' · '+esc(v.lastDisconnect.reasonLabel)+'</span>':v.lastDisconnect?'<br><span class="hint">上次断开 '+esc(v.lastDisconnect.time)+' · '+esc(v.lastDisconnect.reasonLabel)+'</span>':'')+'</td><td class="mono">'+esc(v.serial||'-')+'</td>'+
    '<td>'+(v.adbInterface?'<span class="pill on">accessory+adb</span>':'<span class="pill off">-</span>')+'</td>'+
-   '<td>'+(v.hidRegistered?'<span class="pill on">已注册</span>':'<span class="pill off">未注册</span>')+'</td>'+
+   '<td>'+(v.hidRegistered?'<span class="pill on">已注册</span>':'<span class="pill off">未注册</span>')+(v.activationSource?'<br><span class="hint">'+(v.activationSource==='auto'?'自动激活':'手动激活')+'</span>':'')+'</td>'+
    '<td>'+chanCell(v)+'</td>'+
    '<td>'+rowButtons(v)+'</td></tr>'}).join('')+'</table></div>'}
 function rowButtons(v){if(v.ghost)return '<span class="pill err">已断开（设备不在 USB 上）</span><div class="hint">检查线材/插口，重新插上后自动恢复显示</div>';
@@ -2086,6 +2214,8 @@ function updateControls(){
  const sel=selectedDevices(),t=target(),ext=!!status.usbExternal,active=!!(t&&t.hidRegistered);
  $('selInfo').textContent='已选 '+sel.length+' 台'+(t?' · 目标 '+devLabel(t):sel.length>1?' · 手动/校准需只选 1 台':'');
  $('extBanner').style.display=ext?'block':'none';
+ if(document.activeElement!==$('autoHid'))$('autoHid').checked=!!status.autoHid;
+ if(document.activeElement!==$('autoApp'))$('autoApp').checked=!!status.autoApp;
  $('batchActivate').disabled=busy||!sel.length;
  $('batchActivate').title=sel.length?'':'先勾选设备';
  $('batchReset').disabled=busy||!sel.length;
@@ -2221,6 +2351,11 @@ def make_backend_server(host: str, port: int, manager: DeviceManager):
                     result = manager.request_app_channel(
                         device=payload.get("device"),
                         confirm=bool(payload.get("confirm")))
+                elif self.path == "/api/auto-activate":
+                    result = manager.set_auto_insert(
+                        on=payload.get("on"),
+                        auto_hid=payload.get("autoHid"),
+                        auto_app=payload.get("autoApp"))
                 elif self.path == "/api/reset":
                     result = manager.reset(device=payload.get("device"))
                 elif self.path == "/api/inject":
@@ -2259,6 +2394,10 @@ def make_backend_server(host: str, port: int, manager: DeviceManager):
 def serve_backend(host: str, port: int, dry_run: bool = False,
                   screen_w=None, screen_h=None,
                   auto_activate: bool = True):
+    import os
+    os.environ.setdefault(
+        "HID_HOST_STATE_FILE",
+        os.path.expanduser("~/.hid-host-panel-state.json"))
     manager = DeviceManager(dry_run=dry_run, screen_w=screen_w,
                             screen_h=screen_h,
                             auto_activate=auto_activate)
