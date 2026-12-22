@@ -1624,3 +1624,45 @@ class TestUsbTwoSwitches(unittest.TestCase):
                        "后台不能替手机点弹窗", "批量注册 HID",
                        "/api/register-hid", "/api/app-channel"):
             self.assertIn(marker, html)
+
+
+class TestDisconnectVisibility(unittest.TestCase):
+    def test_usb_disappear_ghost_row_and_reconnect_log(self):
+        manager = backend.DeviceManager(dry_run=True, screen_w=1080,
+                                        screen_h=2400)
+        manager.scan()
+        manager.activate(confirm=True)
+        session = manager._first_session()
+        manager._note_usb_command(
+            session, '{"type":"hello","model":"RMO-AN00",'
+                     '"serial":"ABC123"}')
+        row = manager.status()["devices"][0]
+        self.assertIn("RMO-AN00", row["displayName"])
+        self.assertIn("ABC123", row["displayName"])
+        with manager._lock:
+            manager._teardown_locked(
+                session, "usb device disappeared on scan")
+            manager._devices = []
+        status = manager.status()
+        self.assertEqual(len(status["devices"]), 1)  # ghost row
+        ghost = status["devices"][0]
+        self.assertTrue(ghost["disconnected"])
+        self.assertEqual(ghost["lastDisconnect"]["reason"],
+                         "usb-disappeared")
+        self.assertIn("线材", ghost["lastDisconnect"]["reasonLabel"])
+        self.assertTrue(status["recentDisconnects"])
+        logs = manager.logs(50)["logs"]
+        self.assertTrue(any(
+            e["event"] == "device-disconnect"
+            and "RMO-AN00" in str(e["detail"]) for e in logs))
+
+    def test_reason_codes_distinguished(self):
+        code = backend.DeviceManager._reason_code
+        self.assertEqual(code("heartbeat timeout", "network"),
+                         "ws-heartbeat-timeout")
+        self.assertEqual(code("reported disconnect", "ble"),
+                         "ble-disconnected")
+        self.assertEqual(code("bulk channel closed", "usb"),
+                         "app-channel-closed")
+        self.assertEqual(code("usb device disappeared", "usb"),
+                         "usb-disappeared")
