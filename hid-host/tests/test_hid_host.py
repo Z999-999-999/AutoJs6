@@ -1511,13 +1511,15 @@ class TestMultiDeviceSessions(unittest.TestCase):
 
     def test_auto_takeover_all_accessory_reset_suppresses_one(self):
         manager = self._manager([self._A, self._B, self._C])
+        manager.auto_stable_seconds = 0
         manager._maybe_auto_takeover()
-        # Both accessory phones taken over; normal C never switched.
-        self.assertEqual(manager.status()["sessionCount"], 2)
+        # Both accessory phones taken over; normal C auto-activated
+        # too (insert-to-activate default on).
+        self.assertEqual(manager.status()["sessionCount"], 3)
         manager.reset(device=self._target(self._A))
         manager._maybe_auto_takeover()
-        # A stays down (manual reset), B untouched.
-        self.assertEqual(manager.status()["sessionCount"], 1)
+        # A stays down (manual reset), B and C untouched.
+        self.assertEqual(manager.status()["sessionCount"], 2)
         self.assertIn("serial:BBB", manager._sessions)
         manager.shutdown()
 
@@ -1702,3 +1704,110 @@ class TestAppChannelRequest(unittest.TestCase):
         self.assertFalse(usb["appRequested"])
         again = manager.request_app_channel()
         self.assertTrue(again["alreadyConnected"])
+
+
+class TestAutoInsertActivate(unittest.TestCase):
+    def _manager(self):
+        manager = backend.DeviceManager(dry_run=True, screen_w=1080,
+                                        screen_h=2400)
+        manager._devices = [{
+            "vid": "339b", "pid": "107d", "accessory": False,
+            "manufacturer": "HONOR", "product": "RMO-AN00",
+            "serial": "ABC123", "bus": 1, "address": 3,
+            "interfaceClasses": ["ff"]}]
+        return manager
+
+    def test_normal_phone_auto_activates_after_stable(self):
+        manager = self._manager()
+        manager.auto_stable_seconds = 60
+        manager._maybe_auto_takeover()
+        self.assertEqual(manager.status()["sessionCount"], 0)
+        manager.auto_stable_seconds = 0
+        manager._maybe_auto_takeover()
+        status = manager.status()
+        self.assertEqual(status["sessionCount"], 1)
+        row = status["devices"][0]
+        self.assertTrue(row["hidRegistered"])
+        self.assertEqual(row["activationSource"], "auto")
+        self.assertTrue(row["channels"]["usb"]["appListening"])
+
+    def test_manual_reset_suppresses_until_replug(self):
+        manager = self._manager()
+        manager.auto_stable_seconds = 0
+        manager._maybe_auto_takeover()
+        manager.reset()
+        manager._maybe_auto_takeover()
+        self.assertEqual(manager.status()["sessionCount"], 0)
+        # Unplug (device vanishes) then re-insert: auto again.
+        manager._devices = [{"vid": "1a40", "pid": "0101",
+                             "accessory": False, "product": "Hub",
+                             "serial": None, "bus": 1, "address": 1,
+                             "interfaceClasses": ["09"]}]
+        manager._maybe_auto_takeover()
+        manager._devices = [{
+            "vid": "339b", "pid": "107d", "accessory": False,
+            "manufacturer": "HONOR", "product": "RMO-AN00",
+            "serial": "ABC123", "bus": 1, "address": 4,
+            "interfaceClasses": ["ff"]}]
+        manager._maybe_auto_takeover()
+        self.assertEqual(manager.status()["sessionCount"], 1)
+
+    def test_auto_insert_off_manual_only(self):
+        manager = self._manager()
+        manager.auto_stable_seconds = 0
+        manager.set_auto_insert(auto_hid=False, auto_app=False)
+        manager._maybe_auto_takeover()
+        self.assertEqual(manager.status()["sessionCount"], 0)
+        self.assertFalse(manager.status()["autoInsert"])
+
+
+class TestTwoAutoSwitches(unittest.TestCase):
+    def _run(self, auto_hid, auto_app):
+        manager = backend.DeviceManager(dry_run=True, screen_w=1080,
+                                        screen_h=2400)
+        manager._devices = [{
+            "vid": "339b", "pid": "107d", "accessory": False,
+            "manufacturer": "HONOR", "product": "RMO-AN00",
+            "serial": "ABC123", "bus": 1, "address": 3,
+            "interfaceClasses": ["ff"]}]
+        manager.auto_stable_seconds = 0
+        manager.set_auto_insert(auto_hid=auto_hid, auto_app=auto_app)
+        manager._maybe_auto_takeover()
+        return manager
+
+    def test_both_on(self):
+        m = self._run(True, True)
+        usb = m.status()["devices"][0]["channels"]["usb"]
+        self.assertTrue(usb["hidRegistered"])
+        self.assertTrue(usb["appListening"])
+
+    def test_hid_only(self):
+        m = self._run(True, False)
+        usb = m.status()["devices"][0]["channels"]["usb"]
+        self.assertTrue(usb["hidRegistered"])
+        self.assertFalse(usb["appListening"])
+
+    def test_app_only_no_hid(self):
+        m = self._run(False, True)
+        usb = m.status()["devices"][0]["channels"]["usb"]
+        self.assertFalse(usb["hidRegistered"])
+        self.assertTrue(usb["appListening"])
+        self.assertTrue(usb["appRequested"])
+
+    def test_both_off_manual(self):
+        m = self._run(False, False)
+        self.assertEqual(m.status()["sessionCount"], 0)
+
+    def test_persistence_round_trip(self):
+        import os, tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "state.json")
+            os.environ["HID_HOST_STATE_FILE"] = path
+            try:
+                m = backend.DeviceManager(dry_run=True)
+                m.set_auto_insert(auto_hid=False, auto_app=True)
+                m2 = backend.DeviceManager(dry_run=True)
+                self.assertFalse(m2.auto_hid)
+                self.assertTrue(m2.auto_app)
+            finally:
+                del os.environ["HID_HOST_STATE_FILE"]
