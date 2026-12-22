@@ -1181,3 +1181,62 @@ class TestBackendRowActionsAndSelection(unittest.TestCase):
             self.assertIn(marker, page)
         self.assertNotIn("http://cdn", page)
         self.assertNotIn("https://cdn", page)
+
+
+class TestPerDeviceChannels(unittest.TestCase):
+    """通道列：per-row usb/network/ble, never borrowed across devices."""
+
+    def _manager_with(self, devices):
+        manager = backend.DeviceManager(dry_run=False, screen_w=1080,
+                                        screen_h=2400)
+        manager._devices = devices
+        manager._scanned = True
+        manager._state = "scanned"
+        return manager
+
+    _A = {"vid": "18d1", "pid": "2d01", "accessory": True,
+          "product": "PhoneA", "serial": "AAA",
+          "interfaceClasses": ["ff"]}
+    _B = {"vid": "339b", "pid": "107d", "accessory": False,
+          "product": "PhoneB", "serial": "BBB",
+          "interfaceClasses": ["ff"]}
+
+    def test_single_device_gets_all_channels(self):
+        manager = self._manager_with([dict(self._A)])
+        manager.report_channel("usb", "connected", peer="aoa-bulk")
+        manager.report_channel("network", "connected", peer="phone")
+        manager.report_channel("network", "disconnected",
+                               reason="ws closed")
+        row = manager.status()["devices"][0]
+        self.assertTrue(row["channels"]["usb"]["connected"])
+        self.assertIsNotNone(
+            row["channels"]["usb"]["durationSeconds"])
+        self.assertTrue(row["channels"]["network"]["reported"])
+        self.assertFalse(row["channels"]["network"]["connected"])
+        self.assertEqual(
+            row["channels"]["network"]["lastDisconnect"]["reason"],
+            "ws closed")
+        self.assertFalse(row["channels"]["ble"]["reported"])
+
+    def test_multi_device_no_borrowing(self):
+        manager = self._manager_with([dict(self._A), dict(self._B)])
+        # Identity-less report with two candidates: attributed to none.
+        manager.report_channel("network", "connected", peer="phone")
+        # Identified report lands only on its own row.
+        manager.report_channel(
+            "usb", "connected", peer="aoa-bulk",
+            device={"vid": "18d1", "pid": "2d01", "serial": "AAA"})
+        rows = {r["serial"]: r for r in manager.status()["devices"]}
+        self.assertTrue(rows["AAA"]["channels"]["usb"]["connected"])
+        self.assertFalse(rows["BBB"]["channels"]["usb"]["reported"])
+        self.assertFalse(rows["AAA"]["channels"]["network"]["reported"])
+        self.assertFalse(rows["BBB"]["channels"]["network"]["reported"])
+        # Global channel state still visible in overview cards.
+        self.assertTrue(
+            manager.status()["channels"]["network"]["connected"])
+
+    def test_panel_has_channel_column(self):
+        page = backend._PANEL_HTML
+        for marker in ("<th>通道</th>", "chanCell", "未上报",
+                       "已连接", "断过"):
+            self.assertIn(marker, page)

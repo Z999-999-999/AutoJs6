@@ -270,8 +270,13 @@ def cmd_serve_usb(args) -> int:
         print("hid-host USB direct channel open "
               "(phone script: hidEvent.init({transport:\"usb\"}))",
               file=sys.stderr)
-    reporter = make_reporter(getattr(args, "backend_url", None), "usb",
-                             peer="aoa-bulk" if not args.dry_run else "dry-run")
+    reporter = make_reporter(
+        getattr(args, "backend_url", None), "usb",
+        peer="aoa-bulk" if not args.dry_run else "dry-run",
+        # After _open_device the phone is in accessory mode, so the
+        # row it belongs to is the 18d1:2d01 accessory row.
+        device=({"vid": "18d1", "pid": "2d01"}
+                if not args.dry_run else None))
     if reporter is not None:
         reporter.connected()
     try:

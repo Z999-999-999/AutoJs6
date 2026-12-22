@@ -23,10 +23,13 @@ import urllib.request
 
 class BackendReporter:
     def __init__(self, backend_url, channel, peer=None,
-                 heartbeat_interval: float = 20.0):
+                 heartbeat_interval: float = 20.0, device=None):
         self.url = backend_url.rstrip("/") + "/api/channels/" + channel
         self.channel = channel
         self.peer = peer
+        # {vid, pid, serial} of the phone this channel serves, when
+        # known, so the panel attributes state to the right row.
+        self.device = device
         self.heartbeat_interval = heartbeat_interval
         self._stop = threading.Event()
         self._thread = None
@@ -35,7 +38,8 @@ class BackendReporter:
     def _post(self, event, reason=None):
         try:
             data = json.dumps({"event": event, "peer": self.peer,
-                               "reason": reason}).encode()
+                               "reason": reason,
+                               "device": self.device}).encode()
             req = urllib.request.Request(
                 self.url, data=data,
                 headers={"Content-Type": "application/json"})
@@ -73,8 +77,9 @@ class BackendReporter:
         self._stop.set()
 
 
-def make_reporter(backend_url, channel, peer=None):
+def make_reporter(backend_url, channel, peer=None, device=None):
     """None when no --backend-url was given (panel shows 未上报)."""
     if not backend_url:
         return None
-    return BackendReporter(backend_url, channel, peer=peer)
+    return BackendReporter(backend_url, channel, peer=peer,
+                           device=device)

@@ -149,7 +149,7 @@ class DeviceManager:
         return {"reported": False, "connected": False, "peer": None,
                 "connected_at": None, "last_seen_at": None,
                 "last_disconnect": None, "disconnect_count": 0,
-                "calibration": None}
+                "calibration": None, "device": None}
 
     # -- logs --------------------------------------------------------------
     def _log(self, event, detail=None):
@@ -275,11 +275,12 @@ class DeviceManager:
                 "lastDisconnect": ch["last_disconnect"],
                 "disconnectCount": ch["disconnect_count"],
                 "calibration": ch.get("calibration"),
+                "device": ch.get("device"),
             }
         return out
 
     def report_channel(self, name, event, peer=None, reason=None,
-                       calibration=None) -> dict:
+                       calibration=None, device=None) -> dict:
         """Record a serve/serve-usb/serve-ble process report.
 
         Events: connected, heartbeat, disconnected, inject-failed.
@@ -299,6 +300,16 @@ class DeviceManager:
                 ch["peer"] = str(peer)
             if isinstance(calibration, dict):
                 ch["calibration"] = calibration
+            if isinstance(device, dict) and device.get("vid"):
+                # Which physical device this channel belongs to, so
+                # the per-row channel column never attributes one
+                # phone's link state to another.
+                ch["device"] = {
+                    "vid": str(device.get("vid")).lower().replace(
+                        "0x", ""),
+                    "pid": str(device.get("pid") or "").lower().replace(
+                        "0x", ""),
+                    "serial": device.get("serial") or None}
             if name == "usb" and self._state != "active":
                 # An external serve-usb owns the AOA device while the
                 # panel has no session of its own.
@@ -503,11 +514,57 @@ class DeviceManager:
                 "只支持操作已激活设备" % action_label)
 
     # -- introspection ---------------------------------------------------
+    def _device_channels_locked(self, devices) -> None:
+        """Attach per-row usb/network/ble channel state in place.
+
+        A channel report carrying a device identity only lands on the
+        matching row; an identity-less report (older serve processes,
+        WS/BLE peers) is attributed only when exactly one phone/
+        accessory candidate is scanned.  Anything else reads 未上报
+        on that row instead of borrowing another device's state."""
+        channels = self._channels_locked()
+        candidates = [d for d in devices if d["kind"] != "other"]
+
+        def ident_matches(ident, row):
+            return (ident.get("vid") == str(row.get("vid")).lower()
+                    and (not ident.get("pid") or ident.get("pid")
+                         == str(row.get("pid")).lower())
+                    and (not ident.get("serial")
+                         or str(ident.get("serial"))
+                         == str(row.get("serial") or "")))
+
+        for row in devices:
+            per = {}
+            for name, ch in channels.items():
+                ident = ch.get("device")
+                if ident:
+                    # Ambiguous identity (e.g. accessory VID/PID with
+                    # no serial and two such phones): attribute to
+                    # none rather than to both.
+                    match = (ident_matches(ident, row)
+                             and sum(1 for d in devices
+                                     if ident_matches(ident, d)) == 1)
+                else:
+                    match = (len(candidates) == 1
+                             and candidates[0] is row)
+                if match and ch["reported"]:
+                    per[name] = ch
+                else:
+                    per[name] = {
+                        "reported": False, "connected": False,
+                        "peer": None, "connectedSince": None,
+                        "durationSeconds": None, "lastSeen": None,
+                        "heartbeatAgeSeconds": None,
+                        "lastDisconnect": None, "disconnectCount": 0,
+                        "calibration": None, "device": None}
+            row["channels"] = per
+
     def status(self) -> dict:
         with self._lock:
             hid = self._state == "active"
             devices = self._classify(self._devices, hid,
                                  self._usb_external)
+            self._device_channels_locked(devices)
             return {
                 "state": self._state,
                 "scanned": self._scanned,
@@ -614,9 +671,11 @@ class DeviceManager:
             self._last_error = error
             self._log("scan", {"count": len(self._devices),
                                "error": error})
-            return {"devices": self._classify(
-                        self._devices, self._state == "active",
-                        self._usb_external),
+            devices = self._classify(self._devices,
+                                     self._state == "active",
+                                     self._usb_external)
+            self._device_channels_locked(devices)
+            return {"devices": devices,
                     "error": error, "state": self._state,
                     "usbExternal": self._usb_external}
 
@@ -666,7 +725,11 @@ class DeviceManager:
             usb.update(reported=True, connected=True,
                        connected_at=self._connected_at,
                        last_seen_at=self._connected_at,
-                       peer=info.get("product") or "aoa-accessory")
+                       peer=info.get("product") or "aoa-accessory",
+                       device=({"vid": _matched.get("vid"),
+                                "pid": _matched.get("pid"),
+                                "serial": _matched.get("serial")}
+                               if _matched else None))
             self._last_error = None
             self._log("activate", info)
             return {"state": "active", "device": info,
@@ -904,7 +967,8 @@ input,select{padding:7px 9px;border:1px solid #cbd5e1;border-radius:8px;font-siz
 input[type=number]{width:96px}input[type=checkbox]{width:17px;height:17px;vertical-align:-3px}
 label{font-size:13px;color:#475569;margin-right:8px}
 .tablewrap{overflow-x:auto}
-table{width:100%;border-collapse:collapse;font-size:13px;min-width:720px}
+table{width:100%;border-collapse:collapse;font-size:13px;min-width:860px}
+.chan{display:flex;flex-wrap:wrap;gap:4px;max-width:230px}.chan .pill{white-space:nowrap}
 th,td{text-align:left;padding:8px 6px;border-bottom:1px solid #e2e8f0;vertical-align:middle}
 th{color:#64748b;font-weight:600}.mono{font-family:ui-monospace,Menlo,monospace}
 tr.selected{background:#eff6ff}
@@ -1043,6 +1107,13 @@ function fivePoint(){const t=target();if(!t)return toast('请先勾选一台目�
 async function clearLogs(){await api('/api/logs/clear',{},'清空日志');$('logs').textContent='';lastSeq=0;pullLogs()}
 function toggleSel(id,on){on?selected.add(id):selected.delete(id);renderDevices();updateControls()}
 function toggleAll(on){devices.forEach(v=>on?selected.add(v.id):selected.delete(v.id));renderDevices();updateControls()}
+function chanPill(label,ch){ch=ch||{};
+ if(ch.connected)return '<span class="pill on" title="'+esc(label+' 已连接'+(ch.peer?' · 对端 '+ch.peer:'')+(ch.connectedSince?' · 自 '+ch.connectedSince:''))+'">'+label+' 已连接 '+fmtDur(ch.durationSeconds)+'</span>';
+ if(ch.reported){const d=ch.lastDisconnect;
+  return '<span class="pill warn" title="'+esc(label+' 未连接'+(d?' · 上次断线 '+d.time+' '+d.reason:''))+'">'+label+' 未连接'+(d?' · 断过 '+ch.disconnectCount+' 次':'')+'</span>'}
+ return '<span class="pill off" title="'+esc(label+' 未上报：对应 serve 进程未启动或未带 --backend-url')+'">'+label+' 未上报</span>'}
+function chanCell(v){const c=v.channels||{};
+ return '<div class="chan">'+chanPill('USB',c.usb)+chanPill('WS',c.network)+chanPill('BLE',c.ble)+'</div>'}
 function kindPill(v){if(v.kind==='accessory')return '<span class="pill on">配件 accessory</span>';
  if(v.kind==='phone')return '<span class="pill warn">普通 normal</span>';
  return '<span class="pill off">其他 USB</span>'}
@@ -1050,13 +1121,14 @@ function renderDevices(){
  const el=$('devices');
  if(!devices.length){el.innerHTML='<div class="empty">暂无设备。插好 USB 线后点「扫描 USB 设备」纳管本机。</div>';return}
  const allSel=devices.every(v=>selected.has(v.id));
- el.innerHTML='<div class="tablewrap"><table><tr><th><input type="checkbox" '+(allSel?'checked':'')+' onchange="toggleAll(this.checked)" title="全选"></th><th>VID:PID</th><th>类型</th><th>产品</th><th>序列号</th><th>adb</th><th>HID</th><th>操作</th></tr>'+
+ el.innerHTML='<div class="tablewrap"><table><tr><th><input type="checkbox" '+(allSel?'checked':'')+' onchange="toggleAll(this.checked)" title="全选"></th><th>VID:PID</th><th>类型</th><th>产品</th><th>序列号</th><th>adb</th><th>HID</th><th>通道</th><th>操作</th></tr>'+
   devices.map(v=>{const a=v.action||{label:'-',enabled:false,reason:''};
    return '<tr class="'+(selected.has(v.id)?'selected':'')+'"><td><input type="checkbox" '+(selected.has(v.id)?'checked':'')+' onchange="toggleSel(\''+esc(v.id)+'\',this.checked)"></td>'+
    '<td class="mono">'+esc(v.vid)+':'+esc(v.pid)+'</td><td>'+kindPill(v)+'</td>'+
    '<td>'+esc(devName(v))+'</td><td class="mono">'+esc(v.serial||'-')+'</td>'+
    '<td>'+(v.adbInterface?'<span class="pill on">accessory+adb</span>':'<span class="pill off">-</span>')+'</td>'+
    '<td>'+(v.hidRegistered?'<span class="pill on">已注册</span>':'<span class="pill off">未注册</span>')+'</td>'+
+   '<td>'+chanCell(v)+'</td>'+
    '<td><button class="small '+(a.type==='reset'?'danger':a.enabled?'primary':'')+'" '+(a.enabled&&!busy?'':'disabled')+' title="'+esc(a.reason||'')+'" onclick="rowAction(\''+esc(v.id)+'\')">'+esc(a.label)+'</button>'+
    (a.enabled?'':'<div class="hint">'+esc(a.reason||'')+'</div>')+'</td></tr>'}).join('')+'</table></div>'}
 function updateControls(){
@@ -1192,7 +1264,8 @@ def make_backend_server(host: str, port: int, manager: DeviceManager):
                         self.path.rsplit("/", 1)[-1],
                         payload.get("event"), peer=payload.get("peer"),
                         reason=payload.get("reason"),
-                        calibration=payload.get("calibration"))
+                        calibration=payload.get("calibration"),
+                        device=payload.get("device"))
                 else:
                     self._json(404, {"ok": False, "error": "not found"})
                     return
