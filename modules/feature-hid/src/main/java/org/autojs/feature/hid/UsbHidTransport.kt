@@ -55,6 +55,8 @@ data class UsbHidOptions(
     val orientation: Int = 0,
     /** Full display geometry for host auto-calibration; wins over width/height. */
     val screenInfo: HidScreenInfo? = null,
+    val offsetX: Int = 0,
+    val offsetY: Int = 0,
     val deviceId: String = "",
     /** Per-command ACK wait; long gestures extend it by their duration. */
     val ackTimeoutMs: Long = 5_000,
@@ -123,6 +125,8 @@ class UsbHidTransport(
     /** Machine-readable prefix of [lastError], e.g. HID_USB_NOT_FOUND. */
     val lastErrorCode: String? get() = lastError?.substringBefore(':', "")?.ifEmpty { null }
 
+    @Volatile private var offsetX: Int = options.offsetX
+    @Volatile private var offsetY: Int = options.offsetY
     @Volatile private var screenInfo: HidScreenInfo =
         options.screenInfo?.takeIf { it.isValid }
             ?: HidScreenInfo(options.screenWidth, options.screenHeight, rotation = options.orientation)
@@ -162,7 +166,7 @@ class UsbHidTransport(
         // proves the peer speaks this protocol and gives the host the
         // screen size it needs for pixel -> Digitizer conversion.
         val helloOk = sendCommand({ id ->
-            HidJson.hello(id, screenInfo, options.deviceId)
+            HidJson.hello(id, screenInfo, options.deviceId, offsetX, offsetY)
         })
         if (!helloOk) {
             val helloError = lastError
@@ -201,6 +205,13 @@ class UsbHidTransport(
         screenInfo = info
         if (!isConnected) return true // sent in the next hello
         return sendCommand({ id -> HidJson.screen(id, info) })
+    }
+
+    override fun setOffset(offsetX: Int, offsetY: Int): Boolean {
+        this.offsetX = offsetX
+        this.offsetY = offsetY
+        if (!isConnected) return true // carried in the next hello
+        return sendCommand({ id -> HidJson.setOffset(id, offsetX, offsetY) })
     }
 
     // ---- HidTransport commands (same mapping as NetworkHidTransport) -------

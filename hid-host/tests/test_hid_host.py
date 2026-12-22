@@ -336,6 +336,28 @@ class TestExecutorAndStopAll(unittest.TestCase):
         self.assertAlmostEqual(out["xAbs"], 16384, delta=16)
         self.assertAlmostEqual(out["yAbs"], 16384, delta=16)
 
+
+    def test_set_offset_shifts_click(self):
+        executor = CommandExecutor(
+            self.device, default_screen_w=1080, default_screen_h=2400,
+            sleep_fn=lambda s: None)
+        executor.execute(executor.parse(
+            {"id": "o", "cmd": "setOffset", "offsetX": 10, "offsetY": -20}))
+        click = executor.parse({"id": "c", "type": "click", "x": 100,
+                                "y": 100, "durationMs": 0})
+        out = executor.execute(click)
+        self.assertEqual(out["xAbs"], commands.pixel_to_abs(110, 1080))
+        self.assertEqual(out["yAbs"], commands.pixel_to_abs(80, 2400))
+
+    def test_hello_carries_offset(self):
+        executor = CommandExecutor(self.device, sleep_fn=lambda s: None)
+        result = executor.execute(executor.parse({
+            "id": "h", "cmd": "hello", "screenWidth": 1080,
+            "screenHeight": 2400, "screenReal": True,
+            "offsetX": 5, "offsetY": 7}))
+        self.assertEqual((result["offsetX"], result["offsetY"]), (5, 7))
+        self.assertEqual((executor.offset_x, executor.offset_y), (5, 7))
+
     def test_ack_shape(self):
         self.assertEqual(commands.make_ack("1", True),
                          {"id": "1", "ok": True})

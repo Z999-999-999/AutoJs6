@@ -175,3 +175,23 @@ API：`GET /api/status`、`POST /api/scan|activate|reset|inject`。状态含 `co
 - [ ] USB 直连：serve-usb 后脚本 transport:"usb" 授权弹窗、hello ACK、
       click/swipe/key 落点、拔线后 stopAll 与重连（须人在场，见安全红线）
 - [ ] 长时间运行稳定性、连续命令吞吐与 ACK 延迟
+
+
+## Coordinate mode: absolute Digitizer (no relative mouse)
+
+All touch injection uses the AOA HID **Digitizer / Touch Screen**
+descriptor (Usage Page 0x0D, Usage 0x04 Touch Screen, Finger 0x22,
+Tip Switch 0x42, Contact Identifier 0x51, X/Y Logical Maximum 32767,
+Input Data/Var/Abs). Coordinates are absolute: report a point, the
+phone touches that point; there is no relative-mouse accumulation or
+acceleration to calibrate away. The auxiliary mouse descriptor is also
+absolute (0..32767) and is not used for clicks. Logical range stays
+0..32767 (uint16): finer than the common 0..4095 / 0..10000 ranges,
+so no descriptor change or re-enumeration is needed.
+
+Conversion: `abs = round((pixel + offset) / (realScreenSize - 1) * 32767)`.
+The phone reports its REAL display size (incl. status/navigation
+bars), density, insets and rotation in hello/screen, and the host
+auto-calibrates from that report; explicit `--screen-width/--screen-height`
+remains a manual override. `hidEvent.setOffset(x, y)` (persisted on
+the phone) is the fixed-offset micro-adjustment.

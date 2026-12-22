@@ -115,6 +115,8 @@ private object AppHidTransportFactory : HidTransportFactory {
                         navigationBarHeight = config.navigationBarHeight,
                         rotation = config.rotation,
                     ),
+                    offsetX = config.offsetX,
+                    offsetY = config.offsetY,
                     deviceId = config.deviceId,
                     autoReconnect = config.autoReconnect,
                 ),
@@ -135,6 +137,8 @@ private object AppHidTransportFactory : HidTransportFactory {
                         navigationBarHeight = config.navigationBarHeight,
                         rotation = config.rotation,
                     ),
+                    offsetX = config.offsetX,
+                    offsetY = config.offsetY,
                     deviceId = config.deviceId,
                 ),
             )
@@ -157,6 +161,8 @@ private object AppHidTransportFactory : HidTransportFactory {
                         navigationBarHeight = config.navigationBarHeight,
                         rotation = config.rotation,
                     ),
+                    offsetX = config.offsetX,
+                    offsetY = config.offsetY,
                     deviceId = config.deviceId,
                     autoReconnect = config.autoReconnect,
                 ),
@@ -201,6 +207,9 @@ private class HidTransportHandleAdapter(
     }
 
     override fun close(): Boolean = transport?.close() ?: true
+
+    override fun setOffset(offsetX: Int, offsetY: Int): Boolean =
+        transport?.setOffset(offsetX, offsetY) ?: false
 
     override fun clickPoint(x: Int, y: Int): Boolean = transport?.clickPoint(x, y) ?: false
 

@@ -91,6 +91,8 @@ data class HidInitConfig(
     val statusBarHeight: Int = 0,
     val navigationBarHeight: Int = 0,
     val rotation: Int = 0,
+    val offsetX: Int = 0,
+    val offsetY: Int = 0,
     val deviceId: String = "",
 )
 
@@ -106,6 +108,7 @@ interface HidTransportHandle {
     val lastError: String?
     fun connect(config: HidInitConfig): Boolean
     fun close(): Boolean
+    fun setOffset(offsetX: Int, offsetY: Int): Boolean = false
     fun clickPoint(x: Int, y: Int): Boolean
     fun doubleClickPoint(x: Int, y: Int): Boolean
     fun press(x: Int, y: Int, delayMs: Long): Boolean
@@ -270,6 +273,8 @@ class HidBridge(private val config: FeatureBridgeConfig) {
     @Volatile private var transportName: String? = null
     @Volatile private var bridgeError: String? = null
     @Volatile private var centerUrl: String = ""
+    @Volatile private var pendingOffsetX: Int = 0
+    @Volatile private var pendingOffsetY: Int = 0
 
     fun init(configMap: Map<String, Any?>): Boolean {
         requireProvider(Feature.HID, config.hidTransportFactory)
@@ -313,7 +318,15 @@ class HidBridge(private val config: FeatureBridgeConfig) {
         }
         transport = created
         transportName = parsed.transport
+        val parsedWithOffset = if (parsed.offsetX != 0 || parsed.offsetY != 0) {
+            pendingOffsetX = parsed.offsetX
+            pendingOffsetY = parsed.offsetY
+            parsed
+        } else {
+            parsed.copy(offsetX = pendingOffsetX, offsetY = pendingOffsetY)
+        }
         val withScreen = run {
+            val parsed = parsedWithOffset
             val info = runCatching { config.screenInfoProvider?.invoke() }.getOrNull()
             when {
                 // Script explicitly set a size: keep it, still fill geometry.
@@ -346,6 +359,21 @@ class HidBridge(private val config: FeatureBridgeConfig) {
             transport = null
             transportName = null
         }
+        return ok
+    }
+
+    /**
+     * Fixed pixel offset micro-adjustment (AScript set_offset style).
+     * Applies immediately when connected, otherwise carried in the next
+     * hello. Persistence is the app layer's job (see HidEventModule).
+     */
+    fun setOffset(offsetX: Int, offsetY: Int): Boolean {
+        pendingOffsetX = offsetX
+        pendingOffsetY = offsetY
+        val current = transport
+        if (current == null || !current.isConnected) return true
+        val ok = current.setOffset(offsetX, offsetY)
+        bridgeError = if (ok) null else current.lastError
         return ok
     }
 
@@ -499,6 +527,8 @@ class HidBridge(private val config: FeatureBridgeConfig) {
         screenWidth = map.int("screenWidth", 0),
         screenHeight = map.int("screenHeight", 0),
         orientation = map.int("orientation", 0),
+        offsetX = map.int("offsetX", 0),
+        offsetY = map.int("offsetY", 0),
         deviceId = map.string("deviceId", ""),
     )
 }

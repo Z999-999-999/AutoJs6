@@ -35,6 +35,8 @@ data class NetworkHidOptions(
     val orientation: Int = 0,
     /** Full display geometry for host auto-calibration; wins over width/height. */
     val screenInfo: HidScreenInfo? = null,
+    val offsetX: Int = 0,
+    val offsetY: Int = 0,
     val deviceId: String = "",
     /** Per-command ACK wait; long gestures extend it by their duration. */
     val ackTimeoutMs: Long = 5_000,
@@ -77,6 +79,8 @@ class NetworkHidTransport(
     /** Machine-readable prefix of [lastError], e.g. HID_ACK_TIMEOUT. */
     val lastErrorCode: String? get() = lastError?.substringBefore(':', "")?.ifEmpty { null }
 
+    @Volatile private var offsetX: Int = options.offsetX
+    @Volatile private var offsetY: Int = options.offsetY
     @Volatile private var screenInfo: HidScreenInfo =
         options.screenInfo?.takeIf { it.isValid }
             ?: HidScreenInfo(options.screenWidth, options.screenHeight, rotation = options.orientation)
@@ -142,6 +146,13 @@ class NetworkHidTransport(
         screenInfo = info
         if (!isConnected) return true // sent in the next hello
         return sendCommand({ id -> HidJson.screen(id, info) })
+    }
+
+    override fun setOffset(offsetX: Int, offsetY: Int): Boolean {
+        this.offsetX = offsetX
+        this.offsetY = offsetY
+        if (!isConnected) return true // carried in the next hello
+        return sendCommand({ id -> HidJson.setOffset(id, offsetX, offsetY) })
     }
 
     // ---- HidTransport commands --------------------------------------------
@@ -283,7 +294,7 @@ class NetworkHidTransport(
 
             // Host needs the screen size to map pixels -> Digitizer range.
             val helloOk = sendCommand({ id ->
-                HidJson.hello(id, screenInfo, options.deviceId)
+                HidJson.hello(id, screenInfo, options.deviceId, offsetX, offsetY)
             })
             if (!helloOk) {
                 val reason = lastError ?: "hello rejected"

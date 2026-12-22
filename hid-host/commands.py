@@ -33,7 +33,7 @@ from typing import Callable, List, Optional, Sequence, Tuple
 
 from aoa_hid import ABS_MAX, MAX_CONTACTS, TouchContact, key_code_for, modifier_mask
 
-COMMAND_TYPES = ("hello", "screen", "ping", "click", "doubleClick", "press",
+COMMAND_TYPES = ("hello", "screen", "setOffset", "ping", "click", "doubleClick", "press",
                  "swipe", "multiTouch", "touchDown", "touchMove", "touchUp",
                  "key", "stopAll")
 
@@ -119,6 +119,8 @@ class Command:
     nav_bar_h: int = 0
     rotation: int = 0
     screen_real: bool = False
+    offset_x: float = 0
+    offset_y: float = 0
     duration_ms: int = 0
     # click
     x: Optional[float] = None
@@ -229,6 +231,11 @@ def parse_command(raw, default_screen_w: Optional[int] = None,
                             default=_int(raw, "orientation",
                                          required=False, default=0)) or 0
         cmd.screen_real = raw.get("screenReal") is True
+        cmd.offset_x = _num(raw, "offsetX", required=False, default=0) or 0
+        cmd.offset_y = _num(raw, "offsetY", required=False, default=0) or 0
+    elif ctype == "setOffset":
+        cmd.offset_x = _num(raw, "offsetX", required=False, default=0) or 0
+        cmd.offset_y = _num(raw, "offsetY", required=False, default=0) or 0
 
     if ctype in ("hello", "screen", "ping"):
         cmd.duration_ms = 0
@@ -412,6 +419,12 @@ class CommandExecutor:
         self.manual_screen = bool(manual_screen and default_screen_w
                                   and default_screen_h)
         self.calibration: dict = {}
+        # Fixed pixel offset micro-adjustment (AScript set_offset style),
+        # applied to every coordinate before conversion. Set via the
+        # setOffset command or carried in hello; persists for the
+        # executor lifetime (phone side persists across scripts).
+        self.offset_x = 0.0
+        self.offset_y = 0.0
         self.sleep_fn = sleep_fn
         self.step_ms = step_ms
         self.state = ExecutionState()
@@ -443,6 +456,7 @@ class CommandExecutor:
             handler = {
                 "hello": self._hello,
                 "screen": self._hello,
+                "setOffset": self._set_offset,
                 "ping": lambda c, g: {"pong": True},
                 "click": self._click,
                 "doubleClick": self._double_click,
@@ -473,7 +487,12 @@ class CommandExecutor:
             remaining -= chunk
 
     def _abs(self, cmd: Command, x: float, y: float) -> Tuple[int, int]:
-        return point_to_abs(x, y, cmd.screen_w, cmd.screen_h)
+        return point_to_abs(x + self.offset_x, y + self.offset_y,
+                            cmd.screen_w, cmd.screen_h)
+
+    def _set_offset(self, cmd: Command, generation: int) -> dict:
+        self.offset_x, self.offset_y = cmd.offset_x, cmd.offset_y
+        return {"offsetX": self.offset_x, "offsetY": self.offset_y}
 
     # -- command handlers --------------------------------------------------
     def _hello(self, cmd: Command, generation: int) -> dict:
@@ -492,6 +511,8 @@ class CommandExecutor:
                 w, h = h, w
             self.default_screen_w, self.default_screen_h = w, h
             adopted = True
+        if cmd.offset_x or cmd.offset_y:
+            self.offset_x, self.offset_y = cmd.offset_x, cmd.offset_y
         self.calibration = {
             "screenWidth": self.default_screen_w,
             "screenHeight": self.default_screen_h,
@@ -499,6 +520,8 @@ class CommandExecutor:
             "statusBarHeight": cmd.status_bar_h,
             "navigationBarHeight": cmd.nav_bar_h,
             "rotation": cmd.rotation,
+            "offsetX": self.offset_x,
+            "offsetY": self.offset_y,
             "source": "manual" if self.manual_screen else
                       ("phone" if adopted else "default"),
         }

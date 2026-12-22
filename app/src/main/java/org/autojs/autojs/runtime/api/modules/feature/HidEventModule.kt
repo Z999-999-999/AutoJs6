@@ -20,7 +20,32 @@ class HidEventModule(private val runtime: ScriptRuntime) {
     private val bridge get() = runtime.featureGlobals.hidEvent
 
     @ScriptFunction
-    fun init(config: Map<String, Any?>): Boolean = bridge.init(FeatureJsValues.configMap(config))
+    fun init(config: Map<String, Any?>): Boolean {
+        val map = FeatureJsValues.configMap(config).toMutableMap()
+        // Persisted setOffset micro-adjustment applies unless the script
+        // explicitly passes offsetX/offsetY in init config.
+        if ("offsetX" !in map && "offsetY" !in map) {
+            val prefs = offsetPrefs()
+            map["offsetX"] = prefs.getInt("offsetX", 0)
+            map["offsetY"] = prefs.getInt("offsetY", 0)
+        }
+        return bridge.init(map)
+    }
+
+    /**
+     * Fixed pixel offset micro-adjustment (set_offset style). Persisted
+     * across scripts/restarts; hidEvent.setOffset(0, 0) clears it.
+     */
+    @ScriptFunction
+    fun setOffset(offsetX: Int, offsetY: Int): Boolean {
+        offsetPrefs().edit().putInt("offsetX", offsetX)
+            .putInt("offsetY", offsetY).apply()
+        return bridge.setOffset(offsetX, offsetY)
+    }
+
+    private fun offsetPrefs() =
+        org.autojs.autojs.runtime.ScriptRuntime.applicationContext
+            .getSharedPreferences("hid_offset", android.content.Context.MODE_PRIVATE)
 
     @ScriptFunction
     fun isConnected(): Boolean = bridge.isConnected()

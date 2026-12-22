@@ -72,6 +72,9 @@ interface HidTransport {
     fun connect(config: HidConfig): Boolean
     fun close(): Boolean
 
+    /** Fixed pixel offset micro-adjustment (set_offset style). */
+    fun setOffset(offsetX: Int, offsetY: Int): Boolean = false
+
     fun clickPoint(x: Int, y: Int): Boolean
     fun doubleClickPoint(x: Int, y: Int): Boolean
     fun press(x: Int, y: Int, delayMs: Long): Boolean

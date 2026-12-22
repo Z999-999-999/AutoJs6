@@ -46,12 +46,14 @@ object HidJson {
      * density/insets/rotation let the host sanity-check and remap on
      * rotation instead of trusting a manual --screen-width/height.
      */
-    fun hello(id: Long, info: HidScreenInfo, deviceId: String): String = buildString {
+    fun hello(id: Long, info: HidScreenInfo, deviceId: String, offsetX: Int = 0, offsetY: Int = 0): String = buildString {
         val o = info.oriented()
         append("{\"id\":").append(id)
         append(",\"cmd\":\"hello\"")
         append(",\"protocol\":").append(PROTOCOL_VERSION)
         appendScreenFields(o)
+        append(",\"offsetX\":").append(offsetX)
+        append(",\"offsetY\":").append(offsetY)
         append(",\"deviceId\":").append(quote(deviceId))
         append('}')
     }
@@ -76,6 +78,10 @@ object HidJson {
         append(",\"rotation\":").append(info.rotation)
         append(",\"orientation\":").append(info.rotation)
     }
+
+    /** Fixed pixel offset micro-adjustment, applied host-side to all coords. */
+    fun setOffset(id: Long, offsetX: Int, offsetY: Int): String =
+        "{\"id\":$id,\"cmd\":\"setOffset\",\"offsetX\":$offsetX,\"offsetY\":$offsetY}"
 
     fun click(id: Long, x: Int, y: Int): String =
         "{\"id\":$id,\"cmd\":\"click\",\"x\":$x,\"y\":$y}"
