@@ -1666,3 +1666,17 @@ class TestDisconnectVisibility(unittest.TestCase):
                          "app-channel-closed")
         self.assertEqual(code("usb device disappeared", "usb"),
                          "usb-disappeared")
+
+
+class TestAccessoryIdentityStable(unittest.TestCase):
+    def test_identity_strings_are_fixed_constants(self):
+        import inspect
+        self.assertEqual(aoa_hid.ACCESSORY_MANUFACTURER, "hid-host")
+        self.assertEqual(aoa_hid.ACCESSORY_MODEL, "aoa-hid")
+        self.assertEqual(aoa_hid.ACCESSORY_SERIAL, "0001")
+        params = inspect.signature(
+            aoa_hid.AoaDevice.start_accessory).parameters
+        self.assertEqual(params["manufacturer"].default, "hid-host")
+        self.assertEqual(params["model"].default, "aoa-hid")
+        self.assertEqual(params["serial"].default, "0001")
+        self.assertEqual(params["uri"].default, "")
