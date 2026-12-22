@@ -771,6 +771,11 @@
             android:theme="@style/AppTheme.NoActionBarInrt" />
 
         <activity
+            android:name="org.autojs.autojs.runtime.api.modules.feature.HidConnectionActivity"
+            android:exported="false"
+            android:label="HID 连接" />
+
+        <activity
             android:name="org.autojs.autojs.inrt.SettingsActivity"
             android:exported="true"
             android:theme="@style/AppTheme.NoActionBarInrt" />

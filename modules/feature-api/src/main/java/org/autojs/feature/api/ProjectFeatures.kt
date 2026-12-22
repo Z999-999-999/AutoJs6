@@ -103,6 +103,13 @@ data class YoloFeature(
 data class HidFeature(
     val enabled: Boolean = false,
     val transports: List<HidTransportKind> = listOf(HidTransportKind.BLE, HidTransportKind.USB, HidTransportKind.NETWORK),
+    /**
+     * Packaging-time HID connection preset (default mode / WS address /
+     * token / BLE name) written into project.json `features.hid.preset`.
+     * The packaged app uses it as its initial HID settings; in-app user
+     * changes override it, script init arguments override both.
+     */
+    val preset: HidConnectionSettings? = null,
 )
 
 data class ProjectFeatures(
@@ -187,7 +194,8 @@ data class ProjectFeatures(
             },
             hid = when {
                 hid.enabled -> hid.copy(
-                    transports = (hid.transports + suggested.hid.transports).distinct()
+                    transports = (hid.transports + suggested.hid.transports).distinct(),
+                    preset = hid.preset ?: suggested.hid.preset,
                 )
                 suggested.hid.enabled -> suggested.hid
                 else -> hid
@@ -221,7 +229,15 @@ data class ProjectFeatures(
         append("},\n")
         append("  \"hid\": {\"enabled\": ${hid.enabled}, \"transports\": [")
         append(hid.transports.joinToString(", ") { "\"${it.id}\"" })
-        append("]}\n}")
+        append("]")
+        hid.preset?.let { preset ->
+            append(", \"preset\": {\"transport\": \"${escapeJson(preset.transport)}\"")
+            append(", \"centerUrl\": \"${escapeJson(preset.centerUrl)}\"")
+            append(", \"token\": \"${escapeJson(preset.token)}\"")
+            append(", \"deviceName\": \"${escapeJson(preset.deviceName)}\"")
+            append(", \"timeout\": ${preset.timeoutMs}}")
+        }
+        append("}\n}")
     }
 
     companion object {
@@ -389,7 +405,7 @@ object ProjectFeaturesParser {
         issues: MutableList<FeatureConfigIssue>,
     ): HidFeature {
         val obj = featureObject(node, path, issues) ?: return HidFeature()
-        checkUnknownKeys(obj, setOf("enabled", "transports"), path, issues)
+        checkUnknownKeys(obj, setOf("enabled", "transports", "preset"), path, issues)
         val enabled = optBoolean(obj, "enabled", path, issues) ?: false
         val rawTransports = obj["transports"]
         val transports: List<HidTransportKind> = when {
@@ -424,7 +440,34 @@ object ProjectFeaturesParser {
                 listOf(HidTransportKind.BLE, HidTransportKind.USB, HidTransportKind.NETWORK)
             }
         }
-        return HidFeature(enabled = enabled, transports = transports)
+        return HidFeature(enabled = enabled, transports = transports, preset = parseHidPreset(obj["preset"], "$path.preset", issues))
+    }
+
+    private fun parseHidPreset(
+        node: Any?,
+        path: String,
+        issues: MutableList<FeatureConfigIssue>,
+    ): HidConnectionSettings? {
+        if (node == null) return null
+        val obj = node as? Map<*, *> ?: run {
+            issues += FeatureConfigIssue(path, "preset is not an object, ignored")
+            return null
+        }
+        checkUnknownKeys(obj, setOf("transport", "centerUrl", "token", "deviceName", "timeout"), path, issues)
+        val transport = optString(obj, "transport", path, issues)?.lowercase()
+        if (transport != null && transport !in HidConnectionSettings.TRANSPORTS) {
+            issues += FeatureConfigIssue(
+                "$path.transport",
+                "unknown transport \"$transport\" (usb|network|ble), using usb",
+            )
+        }
+        return HidConnectionSettings(
+            transport = transport?.takeIf { it in HidConnectionSettings.TRANSPORTS } ?: "usb",
+            centerUrl = optString(obj, "centerUrl", path, issues) ?: "",
+            token = optString(obj, "token", path, issues) ?: "",
+            deviceName = optString(obj, "deviceName", path, issues) ?: "",
+            timeoutMs = (obj["timeout"] as? Number)?.toLong() ?: 15_000,
+        )
     }
 
     private fun featureObject(

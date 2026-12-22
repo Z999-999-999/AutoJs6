@@ -33,6 +33,9 @@ import org.autojs.autojs.core.pref.keys.GeneralKeys
 import org.autojs.autojs.core.pref.keys.HistoryKeys
 import org.autojs.autojs.core.pref.keys.MiscStateKeys
 import org.autojs.autojs.ui.settings.McpServerSettingsLauncher
+import org.autojs.autojs.runtime.api.modules.feature.HidConnectionActivity
+import org.autojs.autojs.runtime.api.modules.feature.HidConnectionManager
+import org.autojs.autojs.runtime.api.modules.feature.HidConnectionSettingsStore
 import kotlinx.coroutines.launch
 import org.autojs.autojs.app.tool.PointerLocationTool
 import org.autojs.autojs.app.tool.ScreenColorPickerTool
@@ -148,6 +151,7 @@ open class DrawerFragment : Fragment() {
     private lateinit var mMcpServerItem: DrawerMenuDisposableItem
     private var mMcpServerTool: McpServerTool? = null
     private lateinit var mDebugAdapterItem: DrawerMenuDisposableItem
+    private lateinit var mHidConnectionItem: DrawerMenuToggleableItem
     private var mDebugAdapterTool: DebugAdapterTool? = null
     private lateinit var mNotificationPostItem: DrawerMenuToggleableItem
     private lateinit var mLocalNetworkPermissionItem: DrawerMenuToggleableItem
@@ -492,6 +496,53 @@ open class DrawerFragment : Fragment() {
                 }
             }
             connectIfNotNormallyClosed()
+        }
+
+        // HID connection settings (phone-initiated transports: USB App
+        // channel / WS / BLE); switch connects/disconnects with the
+        // saved settings, title opens the settings page. Hidden when
+        // the HID feature is not packaged in this build.
+        mHidConnectionItem = DrawerMenuToggleableItem(
+            helper = object : DrawerMenuItemCustomHelper(mContext) {
+                override val isActive get() = HidConnectionManager.isConnected()
+                override fun toggle(): Boolean {
+                    kotlin.concurrent.thread {
+                        if (HidConnectionManager.isConnected()) {
+                            HidConnectionManager.disconnect()
+                        } else {
+                            HidConnectionManager.connect(
+                                mContext,
+                                HidConnectionSettingsStore.loadEffective(mContext),
+                            )
+                        }
+                        mActivity.runOnUiThread { mHidConnectionItem.sync() }
+                    }
+                    return true
+                }
+                override fun refreshSubtitle(aimState: Boolean) {
+                    val subtitle = HidConnectionManager.statusText()
+                    if (mHidConnectionItem.subtitle != subtitle) {
+                        mHidConnectionItem.subtitle = subtitle
+                        mHidConnectionItem.isChecked = mHidConnectionItem.isChecked
+                    }
+                }
+            },
+            icon = R.drawable.ic_bluetooth_black_48dp,
+            title = R.string.text_hid_connection,
+            descriptionRes = R.string.description_hid_connection,
+            onTitleContainerClickListener = {
+                positiveText(R.string.text_settings)
+                onPositive { dialog, _ ->
+                    dialog.dismiss()
+                    mActivity.startActivity(Intent(mActivity, HidConnectionActivity::class.java))
+                }
+            },
+        ).also { item ->
+            item.isHidden = !HidConnectionManager.isIncluded
+            item.setOnLaunchManagerListener { dialog ->
+                dialog?.dismiss()
+                mActivity.startActivity(Intent(mActivity, HidConnectionActivity::class.java))
+            }
         }
 
         mLocalNetworkPermissionItem = DrawerMenuToggleableItem(
@@ -1128,6 +1179,7 @@ open class DrawerFragment : Fragment() {
             mServerModeItem,
             mMcpServerItem,
             mDebugAdapterItem,
+            mHidConnectionItem,
             DrawerMenuGroup(R.string.text_permissions, R.drawable.ic_plugin_install_wizard, R.string.text_permission_wizard) {
                 SetupWizards.showPermissionWizard(mActivity)
             },
@@ -1187,6 +1239,7 @@ open class DrawerFragment : Fragment() {
         mServerModeItem,
         mMcpServerItem,
         mDebugAdapterItem,
+        mHidConnectionItem,
         mNotificationPostItem,
         mNotificationAccessItem,
         mLocalNetworkPermissionItem,

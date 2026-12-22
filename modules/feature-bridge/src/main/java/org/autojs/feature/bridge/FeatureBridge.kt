@@ -269,17 +269,71 @@ class FeaturesBridge(private val config: FeatureBridgeConfig = FeatureBridgeConf
  */
 class HidBridge(private val config: FeatureBridgeConfig) {
 
-    @Volatile private var transport: HidTransportHandle? = null
-    @Volatile private var transportName: String? = null
-    @Volatile private var bridgeError: String? = null
-    @Volatile private var centerUrl: String = ""
-    @Volatile private var pendingOffsetX: Int = 0
-    @Volatile private var pendingOffsetY: Int = 0
+    /**
+     * The connection slot is process-wide, not per-script: connecting
+     * from the in-app HID settings page and `hidEvent.init()` in a
+     * script share one session, so isConnected/status agree everywhere
+     * and a second connect cannot open a conflicting channel.
+     */
+    companion object SharedSession {
+        @Volatile var transport: HidTransportHandle? = null
+        @Volatile var transportName: String? = null
+        @Volatile var bridgeError: String? = null
+        @Volatile var centerUrl: String = ""
+        @Volatile var pendingOffsetX: Int = 0
+        @Volatile var pendingOffsetY: Int = 0
+        /** "app" when connected from the settings page, "script" otherwise. */
+        @Volatile var owner: String? = null
+        @Volatile var connecting: Boolean = false
+    }
+
+    private var transport: HidTransportHandle?
+        get() = SharedSession.transport
+        set(value) { SharedSession.transport = value }
+    private var transportName: String?
+        get() = SharedSession.transportName
+        set(value) { SharedSession.transportName = value }
+    private var bridgeError: String?
+        get() = SharedSession.bridgeError
+        set(value) { SharedSession.bridgeError = value }
+    private var centerUrl: String
+        get() = SharedSession.centerUrl
+        set(value) { SharedSession.centerUrl = value }
+    private var pendingOffsetX: Int
+        get() = SharedSession.pendingOffsetX
+        set(value) { SharedSession.pendingOffsetX = value }
+    private var pendingOffsetY: Int
+        get() = SharedSession.pendingOffsetY
+        set(value) { SharedSession.pendingOffsetY = value }
+
+    /** Current shared-session status for the in-app settings page. */
+    fun status(): Map<String, Any?> = linkedMapOf(
+        "connected" to isConnected(),
+        "connecting" to SharedSession.connecting,
+        "transport" to transportName,
+        "owner" to SharedSession.owner,
+        "error" to getErrorMsg(),
+    )
+
+    /** Connect from the in-app settings page (owner="app"). */
+    fun connectFromApp(configMap: Map<String, Any?>): Boolean {
+        requireProvider(Feature.HID, config.hidTransportFactory)
+        SharedSession.connecting = true
+        try {
+            val ok = connectWith(parseInitConfig(configMap))
+            if (ok) SharedSession.owner = "app"
+            return ok
+        } finally {
+            SharedSession.connecting = false
+        }
+    }
 
     fun init(configMap: Map<String, Any?>): Boolean {
         requireProvider(Feature.HID, config.hidTransportFactory)
         val parsed = parseInitConfig(configMap)
-        return connectWith(parsed)
+        val ok = connectWith(parsed)
+        if (ok && SharedSession.owner == null) SharedSession.owner = "script"
+        return ok
     }
 
     internal fun connectWith(parsed: HidInitConfig): Boolean {
@@ -387,6 +441,7 @@ class HidBridge(private val config: FeatureBridgeConfig) {
         val closed = runCatching { current.close() }.getOrDefault(false)
         transport = null
         transportName = null
+        SharedSession.owner = null
         if (closed) bridgeError = null
         return ok || closed
     }
@@ -394,9 +449,13 @@ class HidBridge(private val config: FeatureBridgeConfig) {
     internal fun releaseForScriptStop() {
         val current = transport ?: return
         runCatching { current.stopAll() }
+        // A connection opened from the in-app settings page survives
+        // script stop; only script-owned sessions are closed here.
+        if (SharedSession.owner == "app") return
         runCatching { current.close() }
         transport = null
         transportName = null
+        SharedSession.owner = null
     }
 
     // ---- actions (delegate, or HID_NOT_CONNECTED) --------------------------

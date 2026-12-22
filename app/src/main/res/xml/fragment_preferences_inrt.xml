@@ -54,6 +54,11 @@
             android:key="inrt_run_script"
             android:title="@string/text_run_script" />
 
+        <androidx.preference.Preference
+            app:layout="@layout/preference_custom_inrt"
+            android:key="inrt_hid_connection"
+            android:title="HID 连接" />
+
         <org.autojs.autojs.theme.preference.ThemeColorSwitchPreference
             app:layout="@layout/preference_custom_inrt"
             android:defaultValue="true"

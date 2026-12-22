@@ -2822,4 +2822,6 @@
     <string name="warning_apk_build_locales_not_in_template">Languages ignored in \"%1$s\": %2$s. The template has no resources for these languages.</string>
     <string name="warning_apk_build_runtime_dex_addon_missing">\"%1$s\" was not packaged: the Runtime Kit of the template has no DEX compiler add-on, so the app was packaged as if it was not selected. Update the template plugin in AutoJs6 > Plugin center, then build again.</string>
     <string name="warning_apk_native_page_alignment_unsupported">Native library %1$s has %2$d byte alignment. The generated APK may not run on devices with 16 KB pages. Update the library or plugin.</string>
+    <string name="text_hid_connection">HID 连接</string>
+    <string name="description_hid_connection">选择 HID 连接模式（USB App 通道 / WS 远程 / 蓝牙 BLE）并由手机端发起连接；脚本 hidEvent.init() 不传参时使用此设置。</string>
 </resources>

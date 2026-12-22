@@ -46,6 +46,24 @@ import org.autojs.feature.yolo.YoloEngine
  */
 object FeatureAppWiring {
 
+    /**
+     * Bridge for the in-app HID settings page. Shares the process-wide
+     * session slot with script hidEvent (see HidBridge.SharedSession),
+     * so app-side and script-side status always agree.
+     */
+    fun createHidBridge(): org.autojs.feature.bridge.HidBridge {
+        if (BuildConfig.FEATURE_HID) FeatureRegistry.register(Feature.HID)
+        return org.autojs.feature.bridge.HidBridge(
+            FeatureBridgeConfig(
+                hidTransportFactory = if (BuildConfig.FEATURE_HID) AppHidTransportFactory else null,
+                hidTransports = BuildConfig.FEATURE_HID_TRANSPORTS
+                    .split(",").filter { it.isNotEmpty() }.toSet(),
+                screenInfoProvider = { readDisplayGeometry() },
+                installOcrGlobal = false,
+            ),
+        )
+    }
+
     /** One Globals per ScriptRuntime; HID state is therefore per-script. */
     fun createGlobals(runtime: ScriptRuntime): FeatureBridge.Globals {
         if (BuildConfig.FEATURE_OCR) FeatureRegistry.register(Feature.OCR)

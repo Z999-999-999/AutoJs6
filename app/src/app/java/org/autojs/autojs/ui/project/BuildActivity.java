@@ -91,6 +91,8 @@ import org.autojs.autojs.util.ViewUtils;
 import org.autojs.autojs.util.WorkingDirectoryUtils;
 import org.autojs.autojs6.R;
 import org.autojs.feature.api.Feature;
+import org.autojs.feature.api.HidConnectionSettings;
+import org.autojs.feature.api.HidFeature;
 import org.autojs.feature.api.FeatureConfigIssue;
 import org.autojs.feature.api.ProjectFeatures;
 import org.autojs.feature.api.ScanEvidence;
@@ -2224,6 +2226,45 @@ public class BuildActivity extends BaseActivity {
                     CheckBox hidTick = createFieldPolicyCheckBox(tickContainer,
                             R.string.text_feature_packaging_precheck_tick_hid,
                             mergedSelection.isEnabled(Feature.HID), true);
+                    // HID preset (packaging-time defaults for the packaged
+                    // app's HID connection settings page): default mode,
+                    // WS address/token, BLE device name. Written to
+                    // project.json features.hid.preset on apply; in-app
+                    // user changes and script arguments override it.
+                    org.autojs.feature.api.HidConnectionSettings hidPreset =
+                            mergedSelection.getHid().getPreset();
+                    TextView hidPresetHint = new TextView(this);
+                    hidPresetHint.setText("HID 预设（打包后 APK 内可改）：模式 usb/network/ble、WS 地址、Token、蓝牙设备名");
+                    hidPresetHint.setTextSize(13f);
+                    hidPresetHint.setPadding(0, tickVertical * 2, 0, tickVertical);
+                    hidPresetHint.setTextColor(getColor(R.color.text_color_primary_alpha_70));
+                    tickContainer.addView(hidPresetHint);
+                    EditText hidPresetTransport = new EditText(this);
+                    hidPresetTransport.setHint("usb / network / ble");
+                    hidPresetTransport.setText(hidPreset != null ? hidPreset.getTransport() : "usb");
+                    tickContainer.addView(hidPresetTransport);
+                    EditText hidPresetUrl = new EditText(this);
+                    hidPresetUrl.setHint("ws://172.16.100.211:8765");
+                    hidPresetUrl.setText(hidPreset != null ? hidPreset.getCenterUrl() : "");
+                    tickContainer.addView(hidPresetUrl);
+                    EditText hidPresetToken = new EditText(this);
+                    hidPresetToken.setHint("Token（可空）");
+                    hidPresetToken.setText(hidPreset != null ? hidPreset.getToken() : "");
+                    tickContainer.addView(hidPresetToken);
+                    EditText hidPresetDevice = new EditText(this);
+                    hidPresetDevice.setHint("蓝牙设备名（可空）");
+                    hidPresetDevice.setText(hidPreset != null ? hidPreset.getDeviceName() : "");
+                    tickContainer.addView(hidPresetDevice);
+                    Runnable syncHidPresetVisibility = () -> {
+                        int visibility = hidTick.isChecked() ? android.view.View.VISIBLE : android.view.View.GONE;
+                        hidPresetHint.setVisibility(visibility);
+                        hidPresetTransport.setVisibility(visibility);
+                        hidPresetUrl.setVisibility(visibility);
+                        hidPresetToken.setVisibility(visibility);
+                        hidPresetDevice.setVisibility(visibility);
+                    };
+                    hidTick.setOnCheckedChangeListener((buttonView, isChecked) -> syncHidPresetVisibility.run());
+                    syncHidPresetVisibility.run();
                     MaterialDialog.Builder builder = new MaterialDialog.Builder(this)
                             .title(R.string.text_feature_packaging_precheck_title)
                             .customView(tickContainer, true)
@@ -2240,7 +2281,17 @@ public class BuildActivity extends BaseActivity {
                                             mergedSelection.withEnabled(
                                                     ocrTick.isChecked(),
                                                     yoloTick.isChecked(),
-                                                    hidTick.isChecked())))
+                                                    hidTick.isChecked())
+                                                    .copy(mergedSelection.getOcr(), mergedSelection.getYolo(),
+                                                            new HidFeature(
+                                                                    hidTick.isChecked(),
+                                                                    mergedSelection.getHid().getTransports(),
+                                                                    hidTick.isChecked() ? new HidConnectionSettings(
+                                                                            hidPresetTransport.getText().toString().trim(),
+                                                                            hidPresetUrl.getText().toString().trim(),
+                                                                            hidPresetToken.getText().toString().trim(),
+                                                                            hidPresetDevice.getText().toString().trim(),
+                                                                            15000L) : null))))
                                     .subscribeOn(Schedulers.io())
                                     .observeOn(AndroidSchedulers.mainThread())
                                     .subscribe(applied -> {

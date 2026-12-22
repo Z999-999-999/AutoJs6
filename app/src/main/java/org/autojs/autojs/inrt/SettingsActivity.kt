@@ -84,6 +84,20 @@ class SettingsActivity : AppCompatActivity() {
                     preference.setSummary(R.string.summary_run_on_boot_missing_permission)
                 }
             }
+            findPreference<Preference>("inrt_hid_connection")?.let { preference ->
+                // Only packaged apps that ticked HID carry the entry.
+                preference.isVisible = org.autojs.autojs.runtime.api.modules.feature.HidConnectionManager.isIncluded
+                preference.summary = org.autojs.autojs.runtime.api.modules.feature.HidConnectionManager.statusText()
+                preference.setOnPreferenceClickListener {
+                    startActivity(
+                        Intent(
+                            requireContext(),
+                            org.autojs.autojs.runtime.api.modules.feature.HidConnectionActivity::class.java,
+                        ),
+                    )
+                    true
+                }
+            }
             findPreference<Preference>("inrt_run_script")?.setOnPreferenceClickListener {
                 startActivity(Intent(requireContext(), LogActivity::class.java).putExtra(LogActivity.EXTRA_LAUNCH_SCRIPT, true))
                 true
