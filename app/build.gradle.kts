@@ -708,8 +708,67 @@ abstract class PackageBuiltInRuntimeKitTask : DefaultTask() {
     }
 }
 
+// In-process APK builder (docs/ocr-yolo-hid/PACKAGING.md section 8): the
+// host compiles the APK Builder template plugin's builder implementation
+// directly, so packaging needs no external plugin. Only the
+// builder/keystore subset is copied into generated sources; the plugin's
+// AIDL services and metadata (its R / BuildConfig) stay plugin-only. The
+// inrt flavor never sees these sources, so packaged apps do not grow by
+// the builder.
+abstract class CopyBuiltInBuilderSourcesTask : DefaultTask() {
+
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val pluginSourceDirectory: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun copySources() {
+        val impl = "org/autojs/plugin/apkbuilder/template/impl"
+        val included = listOf(
+            "ApkBuilderTemplateAssets.kt",
+            "RemoteApkBuildUnsupportedException.kt",
+            "RemoteApkBuildWorkspace.kt",
+            "RemoteApkLightweightBuilder.kt",
+            "RemoteApkManifestEditor.java",
+            "RemoteBuildBudgets.kt",
+            "RemoteBuildInfoPolicy.kt",
+            "RemoteKeyStoreManager.kt",
+            "RemoteScriptEncryptor.kt",
+            "RemoteUnsignedApkWriter.kt",
+            "RemoteZipExtractor.kt",
+        )
+        val sourceRoot = pluginSourceDirectory.get().asFile
+        val targetRoot = outputDirectory.get().asFile
+        targetRoot.deleteRecursively()
+        included.forEach { name ->
+            val source = sourceRoot.resolve("$impl/$name")
+            require(source.isFile) { "Built-in builder source is missing: $source" }
+            val target = targetRoot.resolve("$impl/$name")
+            target.parentFile.mkdirs()
+            source.copyTo(target, overwrite = true)
+        }
+    }
+}
+
 androidComponents {
     onVariants { variant ->
+        if (variant.flavorName == flavorNameApp) {
+            val copyBuiltInBuilderSources = tasks.register<CopyBuiltInBuilderSourcesTask>(
+                "copy${variant.name.asGradleTaskNamePart()}BuiltInBuilderSources",
+            ) {
+                pluginSourceDirectory.set(
+                    layout.projectDirectory.dir("../plugins/apk-builder-template/src/main/java"),
+                )
+                description = "Copies the APK builder plugin implementation subset for in-process packaging"
+            }
+            variant.sources.java?.addGeneratedSourceDirectory(
+                copyBuiltInBuilderSources,
+                CopyBuiltInBuilderSourcesTask::outputDirectory,
+            )
+        }
         // Only in host-packaging builds: a unit-test-only invocation must not
         // drag assembleInrtRelease in through mergeAssets.
         if (variant.flavorName == flavorNameApp && apkBuilderIncludeBuiltInTemplate.get() &&
@@ -1824,20 +1883,10 @@ android {
         }
         getByName(flavorNameApp) {
             assets.directories.add("src/main/assets-$flavorNameApp")
-            // In-process APK builder (docs/ocr-yolo-hid/PACKAGING.md section 8): the host compiles the
-            // APK Builder template plugin's builder implementation directly, so packaging needs no
-            // external plugin. Only the builder/keystore subset is included; the plugin's AIDL services
-            // and metadata (its R / BuildConfig) stay plugin-only. The inrt flavor never sees these
-            // sources, so packaged apps do not grow by the builder.
-            java.directories.add("../plugins/apk-builder-template/src/main/java")
-            java.filter.exclude(
-                "**/ApkBuilderTemplateInfoService.kt",
-                "**/ApkBuilderTemplateMetadata.kt",
-                "**/ApkBuilderTemplatePluginService.kt",
-                "**/RemoteApkBuildSession.kt",
-                "**/RemoteBuildRequestInputCloser.kt",
-                "**/RemoteBuildSessionRetentionPolicy.kt",
-            )
+            // In-process APK builder sources are added as generated sources
+            // per app variant below (CopyBuiltInBuilderSourcesTask): AGP
+            // source sets have no per-file exclude, so the plugin builder
+            // subset is copied instead of adding the whole plugin source dir.
             // Host-only declarations (docs/inrt-slim/ROADMAP.md S1, P1.1): one app flavor manifest for every target SDK;
             // ACCESS_LOCAL_NETWORK comes from the variant API (androidComponents below), the same file the inrt flavor uses,
             // so src/appDebug and src/appRelease keep their default manifests (P4.3).
