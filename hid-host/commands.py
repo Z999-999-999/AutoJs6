@@ -142,6 +142,12 @@ class Command:
     key: Optional[str] = None
     keys: List[str] = field(default_factory=list)
     modifiers: List[str] = field(default_factory=list)
+    # Phone identity from hello (WS routing / panel device merging).
+    device_id: Optional[str] = None
+    device_name: Optional[str] = None
+    model: Optional[str] = None
+    manufacturer: Optional[str] = None
+    serial: Optional[str] = None
 
 
 def make_ack(cmd_id, ok: bool, error: Optional[str] = None,
@@ -228,6 +234,16 @@ def parse_command(raw, default_screen_w: Optional[int] = None,
                            % (ctype, ", ".join(COMMAND_TYPES)))
 
     cmd = Command(id=cmd_id, type=ctype)
+    for attr, names in (("device_id", ("deviceId", "device_id")),
+                        ("device_name", ("deviceName", "name")),
+                        ("model", ("model",)),
+                        ("manufacturer", ("manufacturer",)),
+                        ("serial", ("serial",))):
+        for name in names:
+            value = raw.get(name)
+            if isinstance(value, str) and value.strip():
+                setattr(cmd, attr, value.strip()[:128])
+                break
     needs_screen = ctype in ("click", "doubleClick", "press", "swipe",
                              "multiTouch", "touchDown", "touchMove", "touchUp")
     # hello/screen carry the phone's own report only: do not substitute

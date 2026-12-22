@@ -196,7 +196,7 @@ class HidWebSocketServer(socketserver.ThreadingTCPServer):
                  heartbeat_interval: float = 20.0,
                  heartbeat_timeout: float = 60.0,
                  ssl_context: Optional[ssl.SSLContext] = None,
-                 on_client_event=None):
+                 on_client_event=None, router=None):
         self.executor = executor
         self.token = token or None
         self.heartbeat_interval = heartbeat_interval
@@ -205,6 +205,11 @@ class HidWebSocketServer(socketserver.ThreadingTCPServer):
         # Optional callback(event, peer, reason) for backend panel
         # channel visibility: connected / disconnected.
         self.on_client_event = on_client_event
+        # Optional multi-device router (panel built-in WS): object with
+        # ws_connected(peer), ws_message(peer, text, reply) and
+        # ws_disconnected(peer, reason).  When set, commands route
+        # per phone identity instead of the single executor queue.
+        self.router = router
         self._queue = queue.Queue()
         self._worker = threading.Thread(target=self._work, daemon=True,
                                         name="hid-worker")
@@ -284,6 +289,7 @@ class _Handler(socketserver.BaseRequestHandler):
         self._send_lock = threading.Lock()
         self._last_seen = time.monotonic()
         self._alive = True
+        self._close_reason = "ws client closed"
 
     # -- sending -----------------------------------------------------------
     def _send_frame(self, payload: bytes, opcode: int = OP_TEXT) -> bool:
@@ -363,6 +369,7 @@ class _Handler(socketserver.BaseRequestHandler):
             if not self._alive:
                 return
             if time.monotonic() - self._last_seen > timeout:
+                self._close_reason = "heartbeat timeout"
                 try:
                     self.request.shutdown(socket.SHUT_RDWR)
                 except OSError:
@@ -375,6 +382,13 @@ class _Handler(socketserver.BaseRequestHandler):
     def handle(self):
         if not self._handshake():
             return
+        peer = "%s:%s" % self.client_address[:2]
+        router = getattr(self.server, "router", None)
+        if router is not None:
+            try:
+                router.ws_connected(peer)
+            except Exception:
+                pass
         self._notify("connected")
         self.request.settimeout(None)
         threading.Thread(target=self._heartbeat, daemon=True).start()
@@ -403,8 +417,15 @@ class _Handler(socketserver.BaseRequestHandler):
                     if opcode == OP_PING:
                         self._send_frame(payload, OP_PONG)
                     elif opcode == OP_PONG:
-                        pass  # heartbeat reply; _last_seen already updated
+                        router = getattr(self.server, "router", None)
+                        if router is not None:
+                            try:
+                                router.ws_seen(
+                                    "%s:%s" % self.client_address[:2])
+                            except Exception:
+                                pass
                     elif opcode == OP_CLOSE:
+                        self._close_reason = "ws client closed"
                         self._send_frame(b"", OP_CLOSE)
                         return
                     elif opcode in (OP_TEXT, OP_BINARY, OP_CONT):
@@ -422,8 +443,14 @@ class _Handler(socketserver.BaseRequestHandler):
             pass
         finally:
             self._alive = False
-            self._notify("disconnected", "ws client closed / heartbeat timeout")
-            self.server.on_client_disconnect()
+            self._notify("disconnected", self._close_reason)
+            if router is not None:
+                try:
+                    router.ws_disconnected(peer, self._close_reason)
+                except Exception:
+                    pass
+            else:
+                self.server.on_client_disconnect()
 
     def _notify(self, event, reason=None):
         callback = getattr(self.server, "on_client_event", None)
@@ -442,6 +469,17 @@ class _Handler(socketserver.BaseRequestHandler):
         # Application-level heartbeat, handy for clients without WS ping.
         if text.strip() == "ping":
             self.send_json({"type": "pong"})
+            if getattr(self.server, "router", None) is not None:
+                try:
+                    self.server.router.ws_seen(
+                        "%s:%s" % self.client_address[:2])
+                except Exception:
+                    pass
+            return
+        router = getattr(self.server, "router", None)
+        if router is not None:
+            router.ws_message(
+                "%s:%s" % self.client_address[:2], text, self.send_json)
             return
         try:
             command = self.server.executor.parse(text)

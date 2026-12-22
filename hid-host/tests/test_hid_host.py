@@ -776,7 +776,7 @@ class TestBackendPanel(unittest.TestCase):
         self.assertEqual(status["modes"]["usb"], "accessory")
         self.assertEqual(status["modes"]["hid"], "registered")
         self.assertEqual(status["modes"]["adb"], "accessory+adb")
-        self.assertIn("separate-process", status["modes"]["ws"])
+        self.assertIn("built-in", status["modes"]["ws"])
         self.assertTrue(status["devices"][0]["hidRegistered"])
         manager.inject({"type": "click", "x": 1, "y": 2})
         logs = manager.logs(limit=2)["logs"]
@@ -1901,3 +1901,121 @@ class TestTwoAutoSwitches(unittest.TestCase):
                 self.assertTrue(m2.auto_app)
             finally:
                 del os.environ["HID_HOST_STATE_FILE"]
+
+
+class TestBuiltInWsPanel(unittest.TestCase):
+    """WS 远程整合进面板：hello 归属/身份合并/注入路由/token。"""
+
+    def _manager(self):
+        return backend.DeviceManager(dry_run=True, screen_w=1080,
+                                     screen_h=2400, ws_port=0,
+                                     ws_token="test-token")
+
+    def _send(self, manager, peer, obj):
+        acks = []
+        manager.ws_message(peer, json.dumps(obj), acks.append)
+        return acks[-1]
+
+    def test_ws_hello_merges_into_usb_row_and_routes_inject(self):
+        manager = self._manager()
+        manager.scan()
+        manager.activate(confirm=True)
+        ack = self._send(manager, "192.168.1.50:5000", {
+            "id": "h1", "type": "hello", "deviceId": "RMO-AN00-abc123",
+            "deviceName": "荣耀测试机", "model": "RMO-AN00",
+            "serial": "0001", "screenWidth": 1080,
+            "screenHeight": 2400, "screenReal": True})
+        self.assertTrue(ack["ok"])
+        self.assertTrue(ack["result"]["hidRegistered"])
+        status = manager.status()
+        self.assertEqual(len(status["devices"]), 1)  # merged, no dup row
+        row = status["devices"][0]
+        self.assertTrue(row["channels"]["network"]["connected"])
+        self.assertTrue(row["channels"]["usb"]["hidRegistered"])
+        self.assertEqual(status["overview"]["wsConnectedCount"], 1)
+        self.assertTrue(status["channels"]["network"]["connected"])
+        ack = self._send(manager, "192.168.1.50:5000", {
+            "id": "c1", "type": "click", "x": 540, "y": 1200,
+            "durationMs": 0, "serial": "0001"})
+        self.assertTrue(ack["ok"])
+        # Panel manual op selected on the merged row routes too.
+        result = manager.inject(
+            {"type": "click", "x": 100, "y": 200, "durationMs": 0},
+            device={"key": row["key"], "serial": "0001"})
+        self.assertTrue(result["ok"])
+        manager.ws_disconnected("192.168.1.50:5000", "ws client closed")
+        row = manager.status()["devices"][0]
+        self.assertFalse(row["channels"]["network"]["connected"])
+        self.assertEqual(
+            row["channels"]["network"]["disconnectCount"], 1)
+
+    def test_ws_only_row_and_unactivated_inject_error(self):
+        manager = self._manager()
+        manager.scan()
+        ack = self._send(manager, "192.168.1.60:5000", {
+            "id": "h1", "type": "hello", "deviceId": "Mi10S-xyz789",
+            "model": "Mi 10S", "serial": "SN-OTHER",
+            "screenWidth": 1080, "screenHeight": 2340,
+            "screenReal": True})
+        self.assertTrue(ack["ok"])
+        self.assertFalse(ack["result"]["hidRegistered"])
+        status = manager.status()
+        ws_rows = [d for d in status["devices"] if d["kind"] == "ws"]
+        self.assertEqual(len(ws_rows), 1)
+        self.assertEqual(ws_rows[0]["product"], "Mi 10S")
+        self.assertTrue(ws_rows[0]["channels"]["network"]["connected"])
+        ack = self._send(manager, "192.168.1.60:5000", {
+            "id": "c1", "type": "click", "x": 10, "y": 20,
+            "durationMs": 0, "serial": "SN-OTHER"})
+        self.assertFalse(ack["ok"])
+        self.assertIn("尚未激活 HID", ack["error"])
+        with self.assertRaises(backend.BackendError):
+            manager.inject({"type": "click", "x": 1, "y": 2},
+                           device={"key": ws_rows[0]["key"],
+                                   "serial": "SN-OTHER"})
+
+    def test_ws_server_token_auth_and_status_info(self):
+        import cli
+        manager = self._manager()
+        info = manager.start_ws("127.0.0.1")
+        try:
+            self.assertTrue(info["running"])
+            self.assertTrue(info["tokenSet"])
+            self.assertEqual(info["token"], "test-token")
+            port = info["port"]
+            self.assertGreater(port, 0)
+            with self.assertRaises(Exception):
+                cli.WsClient("127.0.0.1", port, token="wrong",
+                             timeout=5)
+            client = cli.WsClient("127.0.0.1", port,
+                                  token="test-token", timeout=5)
+            try:
+                client.send_json({
+                    "id": "h1", "type": "hello",
+                    "deviceId": "Phone-1", "model": "TestPhone",
+                    "screenWidth": 1080, "screenHeight": 2400,
+                    "screenReal": True})
+                ack = client.recv_json()
+                self.assertTrue(ack["ok"])
+            finally:
+                client.close()
+            status = manager.status()
+            self.assertIn("built-in", status["modes"]["ws"])
+            self.assertEqual(status["ws"]["token"], "test-token")
+        finally:
+            manager.stop_ws()
+
+    def test_ws_no_token_warning_and_panel_markers(self):
+        manager = backend.DeviceManager(dry_run=True, ws_port=0,
+                                        ws_no_token=True)
+        info = manager.start_ws("127.0.0.1")
+        try:
+            self.assertFalse(info["tokenSet"])
+            self.assertIn("仅可信局域网", info["warning"])
+        finally:
+            manager.stop_ws()
+        page = backend._PANEL_HTML
+        for marker in ("WS 远程连接（内置）", "wsInfo",
+                       "生成新 token", "WS 远程",
+                       "HID 连接」选"):
+            self.assertIn(marker, page)

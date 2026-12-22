@@ -100,6 +100,8 @@ from __future__ import annotations
 import collections
 import json
 import queue
+import secrets
+import socket
 import threading
 import time
 import uuid
@@ -107,7 +109,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from aoa_hid import (ACCESSORY_PIDS, ACCESSORY_VID, AoaDevice, AoaError,
                      RecordingDevice, scan_usb_devices)
-from commands import CommandError, CommandExecutor
+from commands import CommandError, CommandExecutor, make_ack, parse_command
 from usb_channel import NdjsonDecoder, encode_message, handle_line
 
 
@@ -207,7 +209,9 @@ class DeviceManager:
     """
 
     def __init__(self, dry_run: bool = False, screen_w=None, screen_h=None,
-                 auto_activate: bool = True):
+                 auto_activate: bool = True, ws_enabled: bool = True,
+                 ws_port: int = 8765, ws_token=None,
+                 ws_no_token: bool = False):
         self.dry_run = dry_run
         self.screen_w = screen_w
         self.screen_h = screen_h
@@ -258,6 +262,20 @@ class DeviceManager:
         self._device_disconnects = {}
         self._recent_disconnects = collections.deque(maxlen=20)
         self._ghost_rows = {}
+        # Built-in WS remote channel (panel process, default :8765):
+        # phones connect in (transport:"network"), hello identity
+        # (deviceId/model/serial) attributes each client to its own
+        # device row/session; no separate serve process needed.
+        self.ws_enabled = ws_enabled
+        self.ws_port = ws_port
+        self.ws_token = ws_token
+        self.ws_no_token = ws_no_token
+        self.ws_host = None
+        self.ws_server = None
+        self.ws_thread = None
+        self.ws_error = None
+        self._ws_clients = {}   # peer -> client entry
+        self._ws_devices = {}   # identity key -> device entry
 
     # Compat views (first session) for older callers/tests.
     @property
@@ -470,6 +488,7 @@ class DeviceManager:
 
     def _channels_locked(self) -> dict:
         now = time.time()
+        self._ws_heartbeat_check_locked(now)
         out = {}
         for name, ch in self._channels.items():
             if (name != "usb" and ch["connected"]
@@ -481,6 +500,41 @@ class DeviceManager:
                     % (now - ch["last_seen_at"]))
             out[name] = self._channel_view(name, ch)
         sessions = list(self._sessions.values())
+        ws_entries = list(self._ws_devices.values())
+        if ws_entries or self.ws_server is not None:
+            connected = [e for e in ws_entries
+                         if e["channel"]["connected"]]
+            out["network"].update(
+                reported=True,
+                connected=bool(connected),
+                peer=", ".join(sorted(
+                    str(e.get("peer")) for e in connected)) or None,
+                connectedSince=(
+                    time.strftime(
+                        "%Y-%m-%dT%H:%M:%S%z",
+                        time.localtime(min(
+                            e["channel"]["connected_at"]
+                            for e in connected
+                            if e["channel"]["connected_at"])))
+                    if connected else None),
+                durationSeconds=(
+                    round(now - min(
+                        e["channel"]["connected_at"] for e in connected
+                        if e["channel"]["connected_at"]), 1)
+                    if connected else None),
+                lastSeen=(
+                    time.strftime(
+                        "%Y-%m-%dT%H:%M:%S%z",
+                        time.localtime(max(
+                            e["channel"]["last_seen_at"]
+                            for e in ws_entries
+                            if e["channel"]["last_seen_at"])))
+                    if any(e["channel"]["last_seen_at"]
+                           for e in ws_entries) else None),
+                disconnectCount=sum(
+                    e["channel"]["disconnect_count"]
+                    for e in ws_entries),
+                builtIn=True, wsClients=len(connected))
         out["usb"].update(
             hidRegistered=any(s.hid_registered for s in sessions),
             hidRegisteredCount=sum(
@@ -599,20 +653,29 @@ class DeviceManager:
         for dev in devices:
             item = dict(dev)
             pid = str(item.get("pid", "")).lower()
-            item["mode"] = "accessory" if item.get("accessory") else "normal"
-            item["kind"] = self._device_kind(item)
+            if item.get("wsOnly"):
+                item["mode"] = "ws"
+                item["kind"] = "ws"
+            else:
+                item["mode"] = ("accessory" if item.get("accessory")
+                                else "normal")
+                item["kind"] = self._device_kind(item)
             ident = self._ident_of(item)
-            item["id"] = "%s:%s:%s:%s:%s" % (
-                item.get("vid"), item.get("pid"),
-                item.get("serial") or "",
-                item.get("bus") if item.get("bus") is not None else "",
-                item.get("address")
-                if item.get("address") is not None else "")
-            item["key"] = self._key_of(ident)
+            if item.get("wsOnly"):
+                item["id"] = "ws:" + str(item.get("wsKey") or "")
+                item["key"] = str(item.get("wsKey") or "")
+            else:
+                item["id"] = "%s:%s:%s:%s:%s" % (
+                    item.get("vid"), item.get("pid"),
+                    item.get("serial") or "",
+                    item.get("bus") if item.get("bus") is not None else "",
+                    item.get("address")
+                    if item.get("address") is not None else "")
+                item["key"] = self._key_of(ident)
             item["adbInterface"] = bool(item.get("accessory")
                                         and pid == "2d01")
             session = (self._session_for_row_locked(item)
-                       if item["kind"] != "other" else None)
+                       if item["kind"] not in ("other", "ws") else None)
             item["sessionActive"] = session is not None
             item["activationSource"] = (
                 session.activation_source if session else None)
@@ -622,7 +685,13 @@ class DeviceManager:
                 session is not None and session.app_listening)
             item["appChannelConnected"] = bool(
                 session is not None and session.bulk_connected)
-            if item["kind"] == "other":
+            if item["kind"] == "ws":
+                action = {"type": "none", "label": "WS 远程设备",
+                          "enabled": False,
+                          "reason": "手机经 WS 连入（无 USB 行）；"
+                                    "HID 注入需该手机 USB 插入并"
+                                    "激活，或改走 USB App 通道"}
+            elif item["kind"] == "other":
                 action = {"type": "none", "label": "不可激活",
                           "enabled": False,
                           "reason": "非手机 USB 设备（hub/键盘/存储等），"
@@ -717,6 +786,20 @@ class DeviceManager:
         """Session for an operation: checked device's own session;
         no device -> the only session; ambiguous -> readable error."""
         if device:
+            if isinstance(device, dict):
+                key = device.get("key") or ""
+                if key in self._sessions:
+                    return self._sessions[key]
+                entry = self._ws_entry_for_target_locked(device)
+                if entry is not None:
+                    session = self._session_for_ws_entry_locked(entry)
+                    if session is None:
+                        raise BackendError(
+                            "%s 的目标设备经 WS 连入但尚未激活 HID；"
+                            "先 USB 插入该手机并在后台点"
+                            "「注册 HID」（插入自动激活），"
+                            "或改走 USB App 通道" % action_label)
+                    return session
             _v, _p, matched = self._resolve_target_locked(device)
             session = self._session_for_row_locked(matched)
             if session is None:
@@ -744,7 +827,11 @@ class DeviceManager:
                 ch = None
                 if name == "usb" and session is not None:
                     ch = session.usb_channel_state
-                else:
+                if name == "network" and ch is None:
+                    entry = self._ws_device_for_row_locked(row, session)
+                    if entry is not None:
+                        ch = entry["channel"]
+                if ch is None:
                     for (rname, _k), reported in self._reported.items():
                         if rname != name:
                             continue
@@ -841,6 +928,27 @@ class DeviceManager:
             g["ghost"] = True
             present.append(g)
         rows = self._classify_locked(present)
+        # WS-only phones (no matching USB row) get their own row;
+        # a WS identity matching a USB row merges into that row.
+        for key, entry in list(self._ws_devices.items()):
+            if self._ws_matches_any_row_locked(entry, rows):
+                continue
+            ident = entry.get("identity") or {}
+            rows.append({
+                "vid": "", "pid": "", "accessory": False,
+                "wsOnly": True, "wsKey": key,
+                "manufacturer": ident.get("manufacturer") or "",
+                "product": (ident.get("deviceName")
+                            or ident.get("model") or "WS 手机"),
+                "serial": ident.get("serial"),
+                "deviceId": ident.get("deviceId"),
+                "peer": entry.get("peer"),
+                "bus": None, "address": None,
+            })
+        rows = self._classify_locked(
+            [r for r in rows if not r.get("wsOnly")]) + \
+            self._classify_locked(
+                [r for r in rows if r.get("wsOnly")])
         self._device_channels_locked(rows)
         phones = [r for r in rows if r["kind"] != "other"]
         others = [r for r in rows if r["kind"] == "other"]
@@ -883,7 +991,11 @@ class DeviceManager:
                     "adb": ("accessory+adb" if any(d["adbInterface"]
                                                    for d in devices)
                             else "unknown"),
-                    "ws": "separate-process (cli.py serve)",
+                    "ws": ("built-in ws://%s:%s" % (
+                        self.ws_host or "0.0.0.0",
+                        self._ws_actual_port())
+                        if self.ws_server is not None
+                        else "built-in (not started)"),
                     "ble": "separate-process (cli.py serve-ble)",
                 },
                 "screen": self._screen_locked(first),
@@ -892,6 +1004,7 @@ class DeviceManager:
                 "serverTime": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                 "connection": self._connection_locked(),
                 "channels": self._channels_locked(),
+                "ws": self._ws_info_locked(),
                 "recentDisconnects": list(self._recent_disconnects)[:5],
                 "lastError": self._last_error,
                 "logCount": len(self._logs),
@@ -950,6 +1063,9 @@ class DeviceManager:
             "bulkWaitingCount": sum(
                 1 for s in self._sessions.values()
                 if s.app_listening and not s.bulk_connected),
+            "wsConnectedCount": sum(
+                1 for e in self._ws_devices.values()
+                if e["channel"]["connected"]),
         }
 
     def health(self) -> dict:
@@ -961,7 +1077,7 @@ class DeviceManager:
                         time.time() - self._started_at, 1)}
 
     # -- lifecycle -----------------------------------------------------------
-    def start(self) -> None:
+    def start(self, ws_host=None) -> None:
         with self._lock:
             if self._watcher_thread is not None:
                 return
@@ -976,8 +1092,11 @@ class DeviceManager:
             pass
         self._maybe_auto_takeover()
         thread.start()
+        if self.ws_enabled:
+            self.start_ws(ws_host or "127.0.0.1")
 
     def shutdown(self) -> None:
+        self.stop_ws()
         self._watcher_stop.set()
         with self._lock:
             sessions = list(self._sessions.values())
@@ -1093,6 +1212,8 @@ class DeviceManager:
             self.auto_hid = bool(data.get("autoHid", self.auto_hid))
             self.auto_app = bool(data.get("autoApp", self.auto_app))
             self.auto_insert = self.auto_hid
+            if not self.ws_token and data.get("wsToken"):
+                self.ws_token = str(data["wsToken"])
         except Exception:
             pass
 
@@ -1102,7 +1223,8 @@ class DeviceManager:
         try:
             with open(self.state_file, "w", encoding="utf-8") as fh:
                 json.dump({"autoHid": self.auto_hid,
-                           "autoApp": self.auto_app}, fh)
+                           "autoApp": self.auto_app,
+                           "wsToken": self.ws_token}, fh)
         except Exception:
             pass
 
@@ -1427,6 +1549,413 @@ class DeviceManager:
                           {"device": dict(session.ident),
                            "calibration": calib})
 
+    # -- built-in WS remote channel -------------------------------------
+    def _ws_actual_port(self):
+        if self.ws_server is not None:
+            try:
+                return self.ws_server.server_address[1]
+            except Exception:
+                pass
+        return self.ws_port
+
+    @staticmethod
+    def _lan_ip():
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                sock.connect(("8.8.8.8", 80))
+                return sock.getsockname()[0]
+            finally:
+                sock.close()
+        except OSError:
+            return None
+
+    def _ws_info_locked(self) -> dict:
+        port = self._ws_actual_port()
+        host = self.ws_host or "127.0.0.1"
+        lan = self._lan_ip() if host in ("0.0.0.0", "::", "") else host
+        addresses = []
+        for ip in (lan, host):
+            addr = "ws://%s:%s" % (ip, port) if ip else None
+            if ip and ip not in ("0.0.0.0", "::") \
+                    and addr not in addresses:
+                addresses.append(addr)
+        return {
+            "enabled": self.ws_enabled,
+            "running": self.ws_server is not None,
+            "host": host, "port": port,
+            "addresses": addresses,
+            "address": addresses[0] if addresses else None,
+            "token": None if self.ws_no_token else self.ws_token,
+            "tokenSet": bool(self.ws_token) and not self.ws_no_token,
+            "warning": ("WS 未设 token：仅可信局域网使用，"
+                        "同网任何人都能连入控制手机"
+                        if self.ws_no_token or not self.ws_token else
+                        "明文 ws:// 仅可信局域网；跨网请用 VPN/"
+                        "反向代理或独立 serve 的 wss://"),
+            "clients": sum(1 for e in self._ws_devices.values()
+                           if e["channel"]["connected"]),
+            "error": self.ws_error,
+            "phoneHint": "手机 AutoJs6 抽屉「HID 连接」选 WS 远程，"
+                         "地址填上面的 ws://局域网IP:端口，"
+                         "token 填面板显示的 token，点连接",
+        }
+
+    def _resolve_ws_token_locked(self):
+        if self.ws_no_token:
+            return None
+        if not self.ws_token:
+            self.ws_token = secrets.token_urlsafe(12)
+            self._save_auto_state_locked()
+        return self.ws_token
+
+    def start_ws(self, host: str) -> dict:
+        with self._lock:
+            if self.ws_server is not None:
+                return self._ws_info_locked()
+            self.ws_host = host
+            token = self._resolve_ws_token_locked()
+        try:
+            from server import HidWebSocketServer
+            dummy = CommandExecutor(RecordingDevice())
+            server = HidWebSocketServer(
+                (host, self.ws_port), dummy, token=token, router=self)
+        except Exception as exc:
+            with self._lock:
+                self.ws_error = "WS 服务启动失败: %s" % exc
+                self._log("ws-start-failed", {"error": str(exc),
+                                              "host": host,
+                                              "port": self.ws_port})
+                return self._ws_info_locked()
+        thread = threading.Thread(target=server.serve_forever,
+                                  name="hid-panel-ws", daemon=True)
+        with self._lock:
+            self.ws_server = server
+            self.ws_thread = thread
+            self.ws_error = None
+            self._log("ws-started", self._ws_info_locked())
+        thread.start()
+        with self._lock:
+            return self._ws_info_locked()
+
+    def stop_ws(self) -> None:
+        with self._lock:
+            server, self.ws_server = self.ws_server, None
+            self.ws_thread = None
+        if server is not None:
+            try:
+                server.shutdown()
+                server.server_close()
+            except Exception:
+                pass
+
+    def set_ws_token(self, token=None, regenerate: bool = False,
+                     no_token: bool = False) -> dict:
+        """Set/regenerate/clear the WS token; restarts the WS server
+        (connected phones must reconnect with the new token)."""
+        with self._lock:
+            host = self.ws_host or "127.0.0.1"
+            if no_token:
+                self.ws_no_token = True
+            elif regenerate:
+                self.ws_no_token = False
+                self.ws_token = secrets.token_urlsafe(12)
+            elif token:
+                self.ws_no_token = False
+                self.ws_token = str(token)
+            else:
+                raise BackendError(
+                    "set_ws_token 需要 token / regenerate / no_token")
+            self._save_auto_state_locked()
+            self._log("ws-token-changed",
+                      {"tokenSet": not self.ws_no_token})
+        self.stop_ws()
+        if self.ws_enabled:
+            return self.start_ws(host)
+        with self._lock:
+            return self._ws_info_locked()
+
+    @staticmethod
+    def _ws_identity_of(cmd) -> dict:
+        ident = {}
+        for field, attr in (("deviceId", "device_id"),
+                            ("deviceName", "device_name"),
+                            ("model", "model"),
+                            ("manufacturer", "manufacturer"),
+                            ("serial", "serial")):
+            value = getattr(cmd, attr, None)
+            if value:
+                ident[field] = value
+        return ident
+
+    @staticmethod
+    def _ws_key_of(identity, peer) -> str:
+        if identity.get("serial"):
+            return "serial:%s" % identity["serial"]
+        if identity.get("deviceId"):
+            return "device:%s" % identity["deviceId"]
+        return "peer:%s" % str(peer).rsplit(":", 1)[0]
+
+    def _ws_entry_locked(self, peer, identity=None):
+        client = self._ws_clients.setdefault(
+            peer, {"peer": peer, "key": None,
+                   "connected_at": time.time()})
+        key = client.get("key")
+        if identity:
+            new_key = self._ws_key_of(identity, peer)
+            # Identity upgrade (peer -> device/serial): migrate entry.
+            if key and key != new_key and key in self._ws_devices \
+                    and new_key not in self._ws_devices:
+                self._ws_devices[new_key] = self._ws_devices.pop(key)
+            key = new_key
+            client["key"] = key
+        if not key:
+            key = self._ws_key_of({}, peer)
+            client["key"] = key
+        entry = self._ws_devices.get(key)
+        if entry is None:
+            entry = {"key": key, "identity": {}, "peer": peer,
+                     "channel": self._blank_channel()}
+            entry["channel"].update(reported=True)
+            self._ws_devices[key] = entry
+        entry["peer"] = peer
+        if identity:
+            entry["identity"].update(identity)
+        return entry
+
+    def _session_for_ws_entry_locked(self, entry):
+        ident = entry.get("identity") or {}
+        for session in self._sessions.values():
+            hello = session.hello_identity or {}
+            if ident.get("serial") and (
+                    str(ident["serial"]) == str(
+                        session.ident.get("serial") or "")
+                    or str(ident["serial"]) == str(
+                        hello.get("serial") or "")):
+                return session
+            if ident.get("deviceId") and str(ident["deviceId"]) == str(
+                    hello.get("deviceId") or ""):
+                return session
+        if not ident and len(self._sessions) == 1:
+            # Legacy client without identity: only unambiguous when a
+            # single phone session exists (old serve behaviour).
+            return self._first_session()
+        return None
+
+    def _ws_matches_any_row_locked(self, entry, rows) -> bool:
+        ident = entry.get("identity") or {}
+        session = self._session_for_ws_entry_locked(entry)
+        for row in rows:
+            if row.get("kind") == "other":
+                continue
+            if ident.get("serial") and row.get("serial") and \
+                    str(ident["serial"]) == str(row["serial"]):
+                return True
+            if session is not None and \
+                    self._session_for_row_locked(row) is session:
+                return True
+        return False
+
+    def _ws_device_for_row_locked(self, row, session=None):
+        if row.get("wsOnly"):
+            return self._ws_devices.get(row.get("wsKey"))
+        for entry in self._ws_devices.values():
+            ident = entry.get("identity") or {}
+            if ident.get("serial") and row.get("serial") and \
+                    str(ident["serial"]) == str(row["serial"]):
+                return entry
+            if session is not None and \
+                    self._session_for_ws_entry_locked(entry) is session:
+                return entry
+        return None
+
+    def _ws_entry_for_target_locked(self, device):
+        if not isinstance(device, dict):
+            return None
+        key = device.get("key") or ""
+        if key in self._ws_devices:
+            return self._ws_devices[key]
+        for entry in self._ws_devices.values():
+            ident = entry.get("identity") or {}
+            if device.get("serial") and ident.get("serial") and \
+                    str(device["serial"]) == str(ident["serial"]):
+                return entry
+            if device.get("deviceId") and ident.get("deviceId") and \
+                    str(device["deviceId"]) == str(ident["deviceId"]):
+                return entry
+        return None
+
+    def _ws_label(self, entry):
+        ident = entry.get("identity") or {}
+        return (ident.get("deviceName") or ident.get("model")
+                or ident.get("deviceId") or ident.get("serial")
+                or entry.get("peer") or "WS 手机")
+
+    def ws_connected(self, peer) -> None:
+        with self._lock:
+            entry = self._ws_entry_locked(peer)
+            ch = entry["channel"]
+            ch.update(reported=True, connected=True,
+                      connected_at=time.time(),
+                      last_seen_at=time.time(), peer=peer)
+            self._log("ws-connected", {"peer": peer,
+                                       "device": self._ws_label(entry)})
+
+    def ws_seen(self, peer) -> None:
+        with self._lock:
+            entry = self._ws_entry_locked(peer)
+            entry["channel"]["last_seen_at"] = time.time()
+            if not entry["channel"]["connected"]:
+                entry["channel"].update(
+                    connected=True, connected_at=time.time(), peer=peer)
+
+    def ws_disconnected(self, peer, reason) -> None:
+        with self._lock:
+            client = self._ws_clients.pop(peer, None)
+            key = (client or {}).get("key")
+            entry = self._ws_devices.get(key) if key else None
+            if entry is None:
+                return
+            self._ws_drop_locked(entry, reason or "ws client closed")
+            session = self._session_for_ws_entry_locked(entry)
+            if session is not None:
+                try:
+                    session.executor.stop_all()
+                except Exception:
+                    pass
+
+    def _ws_drop_locked(self, entry, reason):
+        ch = entry["channel"]
+        if not ch["connected"]:
+            return
+        ident = entry.get("identity") or {}
+        code = ("ws-heartbeat-timeout"
+                if "heartbeat" in str(reason)
+                else "network-disconnected")
+        self._record_disconnect_locked(
+            entry["key"],
+            {"serial": ident.get("serial"),
+             "deviceId": ident.get("deviceId")},
+            "network", code,
+            hello={"deviceName": self._ws_label(entry),
+                   "model": ident.get("model"),
+                   "serial": ident.get("serial")})
+        duration = (round(time.time() - ch["connected_at"], 1)
+                    if ch["connected_at"] else None)
+        ch["last_disconnect"] = {
+            "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "reason": reason, "durationSeconds": duration}
+        ch["disconnect_count"] += 1
+        ch["connected"] = False
+        ch["connected_at"] = None
+        self._log("ws-disconnect",
+                  {"device": self._ws_label(entry),
+                   "peer": entry.get("peer"), **ch["last_disconnect"]})
+
+    def _ws_heartbeat_check_locked(self, now):
+        for entry in list(self._ws_devices.values()):
+            ch = entry["channel"]
+            if ch["connected"] and ch["last_seen_at"] is not None \
+                    and now - ch["last_seen_at"] > \
+                    self.heartbeat_timeout:
+                self._ws_drop_locked(
+                    entry,
+                    "heartbeat timeout (no WS message for %.0fs)"
+                    % (now - ch["last_seen_at"]))
+
+    def ws_message(self, peer, text, reply) -> None:
+        """Route one WS command to that phone's own HID session."""
+        try:
+            cmd = parse_command(text)
+        except CommandError as exc:
+            cmd_id = None
+            try:
+                cmd_id = json.loads(text).get("id")
+            except Exception:
+                pass
+            reply(make_ack(cmd_id, False, error=str(exc)))
+            return
+        identity = self._ws_identity_of(cmd)
+        with self._lock:
+            entry = self._ws_entry_locked(peer, identity or None)
+            ch = entry["channel"]
+            was_connected = ch["connected"]
+            ch.update(reported=True, connected=True, peer=peer,
+                      last_seen_at=time.time())
+            if not was_connected or ch["connected_at"] is None:
+                ch["connected_at"] = time.time()
+                self._record_reconnect_locked(
+                    entry["key"],
+                    {"serial": (entry["identity"] or {}).get("serial")},
+                    "network",
+                    hello={"deviceName": self._ws_label(entry)})
+            session = self._session_for_ws_entry_locked(entry)
+            label = self._ws_label(entry)
+        if cmd.type in ("hello", "screen", "ping"):
+            if session is not None:
+                with session.exec_lock:
+                    result = session.executor.execute(cmd)
+                result = dict(result or {})
+                result.update(transport="network",
+                              hidRegistered=session.hid_registered,
+                              device=label)
+                with self._lock:
+                    entry["channel"]["calibration"] = dict(
+                        getattr(session.executor, "calibration", {})
+                        or {})
+                    for field in ("deviceName", "model",
+                                  "manufacturer", "serial",
+                                  "deviceId"):
+                        if (entry["identity"] or {}).get(field):
+                            session.hello_identity[field] = \
+                                entry["identity"][field]
+                    self._log("ws-hello", {"device": label,
+                                           "peer": peer,
+                                           "session": session.key})
+                reply(make_ack(cmd.id, True, result=result))
+            else:
+                with self._lock:
+                    self._log("ws-hello", {"device": label,
+                                           "peer": peer,
+                                           "session": None})
+                reply(make_ack(cmd.id, True, result={
+                    "transport": "network", "hidRegistered": False,
+                    "device": label,
+                    "screenWidth": cmd.screen_w,
+                    "screenHeight": cmd.screen_h,
+                    "source": "ws-no-session",
+                    "warning": "WS 已连入主控，但该手机尚未激活 "
+                               "HID；USB 插入并在后台注册 HID "
+                               "后注入才可用"}))
+            return
+        if cmd.type == "stopAll" and session is None:
+            reply(make_ack(cmd.id, True, result={"stopped": True,
+                                                 "device": label}))
+            return
+        if session is None or not session.hid_registered:
+            reply(make_ack(
+                cmd.id, False,
+                error="HID_NOT_REGISTERED: %s 经 WS 已连入，"
+                      "但尚未激活 HID；先 USB 插入该手机并在"
+                      "主控后台点「注册 HID」（或开插入自动"
+                      "激活），或改走 USB App 通道" % label))
+            with self._lock:
+                self._log("ws-inject-failed",
+                          {"device": label, "peer": peer,
+                           "type": cmd.type,
+                           "error": "HID_NOT_REGISTERED"})
+            return
+        try:
+            with session.exec_lock:
+                result = session.executor.execute(cmd)
+            reply(make_ack(cmd.id, True, result=result))
+        except Exception as exc:
+            reply(make_ack(cmd.id, False, error=str(exc)))
+            with self._lock:
+                self._log("ws-inject-failed",
+                          {"device": label, "peer": peer,
+                           "type": cmd.type, "error": str(exc)})
+
     # -- scan ------------------------------------------------------------------
     def scan(self, _quiet: bool = False) -> dict:
         with self._lock:
@@ -1664,6 +2193,20 @@ class DeviceManager:
 
     def _session_or_none_locked(self, device):
         if device:
+            if isinstance(device, dict):
+                key = device.get("key") or ""
+                if key in self._sessions:
+                    return self._sessions[key]
+                entry = self._ws_entry_for_target_locked(device)
+                if entry is not None:
+                    session = self._session_for_ws_entry_locked(entry)
+                    if session is None:
+                        raise BackendError(
+                            "%s 的目标设备经 WS 连入但尚未激活 HID；"
+                            "先 USB 插入该手机并在后台点"
+                            "「注册 HID」（插入自动激活），"
+                            "或改走 USB App 通道" % action_label)
+                    return session
             _v, _p, matched = self._resolve_target_locked(device)
             return matched, self._session_for_row_locked(matched)
         if len(self._sessions) == 1:
@@ -2022,7 +2565,7 @@ details{margin-top:10px}summary{cursor:pointer;font-size:13px;color:#475569}
 @media(max-width:760px){.grid2{grid-template-columns:1fr}main{padding:10px}table{font-size:12px}}
 </style></head><body>
 <header>
- <div><h1>hid-host 主控后台</h1><div class="sub">OTG / AOA HID · 单进程内置 USB 通道 · WS/BLE 上报 · 无鉴权（测试阶段，仅可信局域网）</div></div>
+ <div><h1>hid-host 主控后台</h1><div class="sub">OTG / AOA HID · 单进程内置 USB 通道 + WS 远程通道 · BLE 上报 · 面板无鉴权（测试阶段，仅可信局域网）</div></div>
  <div><span class="badge" id="stateBadge">状态 …</span> <span class="badge" id="clock">—</span></div>
 </header>
 <main>
@@ -2054,6 +2597,15 @@ details{margin-top:10px}summary{cursor:pointer;font-size:13px;color:#475569}
     <button id="manualActivate" onclick="activateManual()">激活 / 注册 HID</button>
    </div>
   </details>
+ </section>
+
+ <section><h2>WS 远程连接（内置）</h2>
+  <p class="hint" id="wsInfo">WS 服务状态加载中…</p>
+  <div class="row">
+   <button onclick="regenWsToken()">生成新 token</button>
+   <button onclick="if(confirm('关闭 WS token？同局域网任何人都能连入控制手机，仅可信局域网可用。'))noWsToken()">关闭 token（仅可信局域网）</button>
+  </div>
+  <p class="hint">手机端：AutoJs6 抽屉「HID 连接」选 <b>WS 远程</b>，地址填上面显示的 <span class="mono">ws://局域网IP:8765</span>，token 填面板显示的 token，点连接。手机经 WS 连入后按设备名/序列号归到对应设备行（无 USB 行时新建 WS 设备行）；注入打到该手机自己的 HID 会话，未激活 HID 时会明确报错提示先注册。同一手机 USB App 通道与 WS 可同时连，状态分别显示。</p>
  </section>
 
  <div class="grid2">
@@ -2110,8 +2662,8 @@ function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;',
 function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',4200)}
 function fmtDur(s){if(s==null)return '-';s=Math.floor(s);return Math.floor(s/3600)+'h'+Math.floor(s%3600/60)+'m'+(s%60)+'s'}
 function devName(v){return ((v.manufacturer||'')+' '+(v.product||'')).trim()||'USB 设备'}
-function devLabel(v){return devName(v)+'（'+v.vid+':'+v.pid+' · '+(v.kind==='accessory'?'配件':v.kind==='phone'?'普通':'其他')+'）'}
-function devPayload(v){return {vid:v.vid,pid:v.pid,serial:v.serial||null,bus:v.bus,address:v.address}}
+function devLabel(v){if(v.kind==='ws')return devName(v)+'（WS 远程 · '+(v.peer||'')+'）';return devName(v)+'（'+v.vid+':'+v.pid+' · '+(v.kind==='accessory'?'配件':v.kind==='phone'?'普通':'其他')+'）'}
+function devPayload(v){return {vid:v.vid,pid:v.pid,serial:v.serial||null,bus:v.bus,address:v.address,key:v.key||null,deviceId:v.deviceId||null}}
 function selectedDevices(){return devices.filter(v=>selected.has(v.id))}
 function target(){const s=selectedDevices();return s.length===1?s[0]:null}
 async function apiRaw(path,body){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
@@ -2122,6 +2674,11 @@ async function api(path,body,label){if(busy)return;busy=true;updateControls();
  finally{busy=false;await refresh();pullLogs()}}
 function scan(){return api('/api/scan',{},'扫描')}
 function setAutoSwitch(){api('/api/auto-activate',{autoHid:$('autoHid').checked,autoApp:$('autoApp').checked},'自动开关设置')}
+function regenWsToken(){if(confirm('生成新 WS token？已连接手机需改填新 token 重连。'))api('/api/ws/token',{regenerate:true},'生成 WS token')}
+function noWsToken(){api('/api/ws/token',{noToken:true},'关闭 WS token')}
+function renderWs(){const w=status.ws||{};const el=$('wsInfo');if(!el)return;
+ el.innerHTML=w.running?('WS 服务运行中：<b class="mono">'+esc(w.address||'')+'</b>'+(w.addresses&&w.addresses.length>1?'（另：'+esc(w.addresses.slice(1).join('、'))+'）':'')+' · token：<b class="mono">'+esc(w.tokenSet?w.token:'（未设置）')+'</b> · 已连手机 '+(w.clients||0)+' 台<br><span class="warn">'+esc(w.warning||'')+'</span>')
+  :'WS 服务未运行'+(w.error?'：'+esc(w.error):'（--no-ws 已关闭或尚未启动）')+'<br><span class="warn">'+esc(w.warning||'')+'</span>'}
 function activateManual(){api('/api/activate',{vid:$('vid').value||null,pid:$('pid').value||null,confirm:$('confirm').checked},'激活')}
 function confirmActivate(v){return confirm('对 '+devLabel(v)+' 执行「激活 / 注册 HID」？\n\n'+(v.kind==='accessory'?'设备已在 accessory 模式，将直接注册 HID。':'将切换手机到 accessory 模式，可能断开 adb；请确认手机在手边、能现场恢复。'))}
 function rowHid(id,on){const v=devices.find(d=>d.id===id);if(!v)return;
@@ -2167,7 +2724,7 @@ function chanPill(label,ch){ch=ch||{};
  if(ch.connected)return '<span class="pill on" title="'+esc(label+' 已连接'+(ch.peer?' · 对端 '+ch.peer:'')+(ch.connectedSince?' · 自 '+ch.connectedSince:''))+'">'+label+' 已连接 '+fmtDur(ch.durationSeconds)+'</span>';
  if(ch.reported){const d=ch.lastDisconnect;
   return '<span class="pill warn" title="'+esc(label+' 未连接'+(d?' · 上次断线 '+d.time+' '+d.reason:''))+'">'+label+' 未连接'+(d?' · 断过 '+ch.disconnectCount+' 次':'')+'</span>'}
- return '<span class="pill off" title="'+esc(label+' 未上报：对应 serve 进程未启动或未带 --backend-url')+'">'+label+' 未上报</span>'}
+ return '<span class="pill off" title="'+esc(label+' 未上报：尚无手机经此通道连入')+'">'+label+' 未上报</span>'}
 function usbPills(ch){ch=ch||{};
  const hid=ch.hidRegistered?'<span class="pill on" title="HID 注入已注册：主机模拟触摸/键盘，手机不弹窗">HID 注入 已注册</span>'
   :'<span class="pill off" title="尚未激活/注册 HID（普通模式需先切配件模式）">HID 注入 未注册</span>';
@@ -2180,7 +2737,8 @@ function usbPills(ch){ch=ch||{};
  return hid+bulk}
 function chanCell(v){const c=v.channels||{};
  return '<div class="chan">'+usbPills(c.usb)+chanPill('WS',c.network)+chanPill('BLE',c.ble)+'</div>'}
-function kindPill(v){if(v.kind==='accessory')return '<span class="pill on">配件 accessory</span>';
+function kindPill(v){if(v.kind==='ws')return '<span class="pill blue">WS 远程</span>';
+ if(v.kind==='accessory')return '<span class="pill on">配件 accessory</span>';
  if(v.kind==='phone')return '<span class="pill warn">普通 normal</span>';
  return '<span class="pill off">其他 USB</span>'}
 function renderOther(){
@@ -2203,7 +2761,8 @@ function renderDevices(){
    '<td>'+(v.hidRegistered?'<span class="pill on">已注册</span>':'<span class="pill off">未注册</span>')+(v.activationSource?'<br><span class="hint">'+(v.activationSource==='auto'?'自动激活':'手动激活')+'</span>':'')+'</td>'+
    '<td>'+chanCell(v)+'</td>'+
    '<td>'+rowButtons(v)+'</td></tr>'}).join('')+'</table></div>'}
-function rowButtons(v){if(v.ghost)return '<span class="pill err">已断开（设备不在 USB 上）</span><div class="hint">检查线材/插口，重新插上后自动恢复显示</div>';
+function rowButtons(v){if(v.kind==='ws')return '<span class="pill blue">WS 已连入</span><div class="hint">HID 注入需该手机 USB 插入并激活；手动操作选中此行将路由到其 HID 会话</div>';
+ if(v.ghost)return '<span class="pill err">已断开（设备不在 USB 上）</span><div class="hint">检查线材/插口，重新插上后自动恢复显示</div>';
  const dis=busy?'disabled':'';
  const hidBtn=v.hidRegistered
   ?'<button class="small" '+dis+' title="注销 HID（不影响 App 通道监听）" onclick="rowHid(\''+esc(v.id)+'\',false)">注销 HID</button>'
@@ -2256,7 +2815,7 @@ async function refresh(){try{const r=await fetch('/api/status');status=await r.j
  const o=status.overview||{},ch=status.channels||{};
  $('cards').innerHTML=
   '<div class="card"><div class="num">'+(o.deviceCount??0)+'</div><div class="lab">手机设备</div><div class="extra">accessory 在线 '+(o.usbOnline??0)+' 台 · 已激活会话 '+(o.sessionCount??0)+' 个（每台独立）· 其他 USB '+(o.otherCount??0)+' 台（已折叠）</div></div>'+
-  usbCard(ch.usb||{})+chanCard('WS network 通道',ch.network||{})+chanCard('BLE 通道',ch.ble||{})+
+  usbCard(ch.usb||{})+chanCard('WS 远程通道（内置）',ch.network||{})+chanCard('BLE 通道',ch.ble||{})+
   '<div class="card"><div class="num">'+(o.disconnectTotal??0)+'</div><div class="lab">累计断线次数</div><div class="extra">'+recentDisc()+'</div></div>';
  devices=status.devices||[];otherDevices=status.otherDevices||[];
  const ids=new Set(devices.map(v=>v.id));
@@ -2264,7 +2823,7 @@ async function refresh(){try{const r=await fetch('/api/status');status=await r.j
  if(!selected.size&&devices.length){
   const acc=devices.find(v=>v.kind==='accessory');
   selected.add((acc||devices[0]).id)}
- renderDevices();updateControls();
+ renderDevices();updateControls();renderWs();
  $('modes').textContent='模式：'+JSON.stringify(status.modes||{})+(status.lastError?' · 最近错误：'+status.lastError:'');
  const t2=target(),s=(t2&&t2.screen)||status.screen||{};
  $('calib').innerHTML=(t2?'目标设备 ':'')+'生效尺寸 <b>'+s.width+'×'+s.height+'</b> · 来源 <b>'+esc(s.source)+'</b> · offset ('+s.offsetX+', '+s.offsetY+')'+
@@ -2356,6 +2915,11 @@ def make_backend_server(host: str, port: int, manager: DeviceManager):
                     result = manager.request_app_channel(
                         device=payload.get("device"),
                         confirm=bool(payload.get("confirm")))
+                elif self.path == "/api/ws/token":
+                    result = manager.set_ws_token(
+                        token=payload.get("token"),
+                        regenerate=bool(payload.get("regenerate")),
+                        no_token=bool(payload.get("noToken")))
                 elif self.path == "/api/auto-activate":
                     result = manager.set_auto_insert(
                         on=payload.get("on"),
@@ -2398,16 +2962,21 @@ def make_backend_server(host: str, port: int, manager: DeviceManager):
 
 def serve_backend(host: str, port: int, dry_run: bool = False,
                   screen_w=None, screen_h=None,
-                  auto_activate: bool = True):
+                  auto_activate: bool = True, ws_port: int = 8765,
+                  ws_token=None, ws_enabled: bool = True,
+                  ws_no_token: bool = False):
     import os
     os.environ.setdefault(
         "HID_HOST_STATE_FILE",
         os.path.expanduser("~/.hid-host-panel-state.json"))
     manager = DeviceManager(dry_run=dry_run, screen_w=screen_w,
                             screen_h=screen_h,
-                            auto_activate=auto_activate)
+                            auto_activate=auto_activate,
+                            ws_enabled=ws_enabled, ws_port=ws_port,
+                            ws_token=ws_token,
+                            ws_no_token=ws_no_token)
     server = make_backend_server(host, port, manager)
     # One process: scan + auto-take-over accessory phone + built-in
     # USB channel, so opening the panel is immediately usable.
-    manager.start()
+    manager.start(ws_host=host)
     return server, manager

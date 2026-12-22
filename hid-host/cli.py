@@ -374,10 +374,21 @@ def cmd_serve_backend(args) -> int:
     server, manager = serve_backend(
         args.host, args.port, dry_run=args.dry_run,
         screen_w=args.screen_width, screen_h=args.screen_height,
-        auto_activate=not args.no_auto_activate)
+        auto_activate=not args.no_auto_activate,
+        ws_port=args.ws_port, ws_token=args.ws_token or args.token,
+        ws_enabled=not args.no_ws, ws_no_token=args.ws_no_token)
     print("hid-host backend on http://%s:%d/ (dry-run=%s, no auth; "
-          "USB channel built in, no serve-usb needed; Ctrl-C to stop)"
+          "USB + WS channels built in, no serve/serve-usb needed; "
+          "Ctrl-C to stop)"
           % (args.host, args.port, args.dry_run))
+    ws = manager.status().get("ws") or {}
+    if ws.get("running"):
+        print("WS remote: phone HID settings -> WS, address %s, "
+              "token %s" % (ws.get("address"),
+                             ws.get("token") or "(none, LAN only)"))
+    elif not args.no_ws:
+        print("warning: WS service not running: %s" % ws.get("error"),
+              file=sys.stderr)
     if args.host not in ("127.0.0.1", "localhost", "::1"):
         print("warning: non-loopback bind without authentication; "
               "trusted LAN only", file=sys.stderr)
@@ -505,6 +516,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-auto-activate", action="store_true",
                    help="do not auto-take-over a phone already in "
                         "accessory mode on panel start")
+    p.add_argument("--ws-port", type=int, default=8765,
+                   help="built-in WS remote channel port (default "
+                        "8765); phone fills ws://<LAN IP>:<ws-port>")
+    p.add_argument("--ws-token", default=None,
+                   help="WS auth token shown in the panel for the "
+                        "phone to fill; generated+persisted if unset")
+    p.add_argument("--ws-no-token", action="store_true",
+                   help="WS without token (trusted LAN only, panel "
+                        "shows a warning)")
+    p.add_argument("--no-ws", action="store_true",
+                   help="disable the panel built-in WS service")
     p.set_defaults(func=cmd_serve_backend, port=8770)
 
     p = sub.add_parser("click")
