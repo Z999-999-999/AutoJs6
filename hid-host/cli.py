@@ -172,7 +172,9 @@ def cmd_serve(args) -> int:
         print("error: %s" % exc, file=sys.stderr)
         return 1
     executor = CommandExecutor(device, default_screen_w=args.screen_width,
-                               default_screen_h=args.screen_height)
+                               default_screen_h=args.screen_height,
+                               manual_screen=bool(args.screen_width
+                                                  and args.screen_height))
     token = args.token or os.environ.get("HID_HOST_TOKEN")
     ssl_context = None
     if bool(args.tls_cert) != bool(args.tls_key):
@@ -251,7 +253,9 @@ def cmd_serve_usb(args) -> int:
         print("error: %s" % exc, file=sys.stderr)
         return 1
     executor = CommandExecutor(device, default_screen_w=args.screen_width,
-                               default_screen_h=args.screen_height)
+                               default_screen_h=args.screen_height,
+                               manual_screen=bool(args.screen_width
+                                                  and args.screen_height))
     if args.dry_run:
         channel = _StdioChannel()
         print("[dry-run] NDJSON commands on stdin, ACKs on stdout",
@@ -305,7 +309,9 @@ def cmd_serve_ble(args) -> int:
         print("error: %s" % exc, file=sys.stderr)
         return 1
     executor = CommandExecutor(device, default_screen_w=args.screen_width,
-                               default_screen_h=args.screen_height)
+                               default_screen_h=args.screen_height,
+                               manual_screen=bool(args.screen_width
+                                                  and args.screen_height))
     reporter = make_reporter(getattr(args, "backend_url", None), "ble",
                              peer=args.ble_name)
     if reporter is not None:
@@ -383,7 +389,9 @@ def _send_command(args, command: dict) -> int:
         # Validate + execute against the recording device, no server needed.
         executor = CommandExecutor(RecordingDevice(echo=True),
                                    default_screen_w=args.screen_width,
-                                   default_screen_h=args.screen_height)
+                                   default_screen_h=args.screen_height,
+                                   manual_screen=bool(args.screen_width
+                                                      and args.screen_height))
         try:
             result = executor.execute(executor.parse(command))
             print(json.dumps({"id": command["id"], "ok": True,

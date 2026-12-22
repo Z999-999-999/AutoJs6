@@ -61,6 +61,8 @@ data class BleHidOptions(
     val screenHeight: Int = 0,
     /** Surface rotation 0..3, as reported to the peer in hello. */
     val orientation: Int = 0,
+    /** Full display geometry for host auto-calibration; wins over width/height. */
+    val screenInfo: HidScreenInfo? = null,
     val deviceId: String = "",
     /** Per-command ACK wait; long gestures extend it by their duration. */
     val ackTimeoutMs: Long = 5_000,
@@ -113,9 +115,9 @@ class BleHidTransport(
     /** Machine-readable prefix of [lastError], e.g. HID_BLE_NOT_FOUND. */
     val lastErrorCode: String? get() = lastError?.substringBefore(':', "")?.ifEmpty { null }
 
-    @Volatile private var screenWidth: Int = options.screenWidth
-    @Volatile private var screenHeight: Int = options.screenHeight
-    @Volatile private var orientation: Int = options.orientation
+    @Volatile private var screenInfo: HidScreenInfo =
+        options.screenInfo?.takeIf { it.isValid }
+            ?: HidScreenInfo(options.screenWidth, options.screenHeight, rotation = options.orientation)
 
     private val nextId = AtomicLong(1)
     private val pending = ConcurrentHashMap<Long, PendingAck>()
@@ -162,7 +164,7 @@ class BleHidTransport(
         // peer speaks this protocol (not just any NUS device) and gives
         // it the screen size needed for pixel -> Digitizer conversion.
         val helloOk = sendCommand({ id ->
-            HidJson.hello(id, screenWidth, screenHeight, orientation, options.deviceId)
+            HidJson.hello(id, screenInfo, options.deviceId)
         })
         if (!helloOk) {
             val helloError = lastError
@@ -194,12 +196,14 @@ class BleHidTransport(
     }
 
     /** Report a new screen size / rotation; call on configuration change. */
-    fun updateScreenSize(width: Int, height: Int, orientation: Int = this.orientation): Boolean {
-        screenWidth = width
-        screenHeight = height
-        this.orientation = orientation
+    fun updateScreenSize(width: Int, height: Int, orientation: Int = screenInfo.rotation): Boolean =
+        updateScreenInfo(screenInfo.copy(width = width, height = height, rotation = orientation))
+
+    /** Report new display geometry / rotation; call on configuration change. */
+    fun updateScreenInfo(info: HidScreenInfo): Boolean {
+        screenInfo = info
         if (!isConnected) return true // sent in the next hello
-        return sendCommand({ id -> HidJson.screen(id, width, height, orientation) })
+        return sendCommand({ id -> HidJson.screen(id, info) })
     }
 
     // ---- HidTransport commands (same mapping as Usb/Network) ---------------

@@ -65,6 +65,16 @@ data class HidTouchPointInput(
     val delayMs: Long,
 )
 
+/** Display geometry for HID auto-calibration; width/height are REAL size. */
+data class HidScreenInfo(
+    val width: Int = 0,
+    val height: Int = 0,
+    val densityDpi: Int = 0,
+    val statusBarHeight: Int = 0,
+    val navigationBarHeight: Int = 0,
+    val rotation: Int = 0,
+)
+
 /** Parsed hidEvent.init({...}) config handed to the transport factory. */
 data class HidInitConfig(
     val transport: String, // "ble" | "usb" | "network"
@@ -76,6 +86,11 @@ data class HidInitConfig(
     val screenWidth: Int = 0,
     val screenHeight: Int = 0,
     val orientation: Int = 0,
+    /** Auto-calibration geometry filled by the app layer, not the script. */
+    val densityDpi: Int = 0,
+    val statusBarHeight: Int = 0,
+    val navigationBarHeight: Int = 0,
+    val rotation: Int = 0,
     val deviceId: String = "",
 )
 
@@ -128,6 +143,12 @@ class FeatureBridgeConfig(
     val hidTransports: Set<String> = setOf("ble", "usb", "network"),
     /** Current screen size for the HID hello; app layer reads the display. */
     val screenSizeProvider: (() -> Pair<Int, Int>)? = null,
+    /**
+     * Full display geometry (REAL size incl. bars, density, insets,
+     * rotation) for host auto-calibration. Preferred over
+     * [screenSizeProvider]: usable-area sizes make HID taps overshoot.
+     */
+    val screenInfoProvider: (() -> HidScreenInfo?)? = null,
     /**
      * Upstream AutoJs6 already has a global `ocr` module. Keep this true
      * only if the fork replaces/merges that module; otherwise install the
@@ -292,11 +313,32 @@ class HidBridge(private val config: FeatureBridgeConfig) {
         }
         transport = created
         transportName = parsed.transport
-        val withScreen = if (parsed.screenWidth > 0 && parsed.screenHeight > 0) {
-            parsed
-        } else {
-            val size = config.screenSizeProvider?.invoke()
-            if (size != null) parsed.copy(screenWidth = size.first, screenHeight = size.second) else parsed
+        val withScreen = run {
+            val info = runCatching { config.screenInfoProvider?.invoke() }.getOrNull()
+            when {
+                // Script explicitly set a size: keep it, still fill geometry.
+                parsed.screenWidth > 0 && parsed.screenHeight > 0 ->
+                    if (info != null) parsed.copy(
+                        densityDpi = info.densityDpi,
+                        statusBarHeight = info.statusBarHeight,
+                        navigationBarHeight = info.navigationBarHeight,
+                        rotation = info.rotation,
+                        orientation = if (parsed.orientation != 0) parsed.orientation else info.rotation,
+                    ) else parsed
+                info != null && info.width > 1 && info.height > 1 -> parsed.copy(
+                    screenWidth = info.width,
+                    screenHeight = info.height,
+                    densityDpi = info.densityDpi,
+                    statusBarHeight = info.statusBarHeight,
+                    navigationBarHeight = info.navigationBarHeight,
+                    rotation = info.rotation,
+                    orientation = info.rotation,
+                )
+                else -> {
+                    val size = config.screenSizeProvider?.invoke()
+                    if (size != null) parsed.copy(screenWidth = size.first, screenHeight = size.second) else parsed
+                }
+            }
         }
         val ok = created.connect(withScreen)
         bridgeError = if (ok) null else created.lastError

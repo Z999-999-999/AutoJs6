@@ -15,6 +15,10 @@ Wire format (one JSON object per WebSocket text frame / CLI invocation)::
 
 Coordinates are phone pixels.  ``screenWidth``/``screenHeight`` may be sent
 per command or configured once on the server/executor as defaults.
+Auto-calibration: hello/screen carry the phone's REAL display size plus
+densityDpi/statusBarHeight/navigationBarHeight/rotation; the executor
+adopts them for pixel -> 0..32767 conversion unless the operator pinned
+--screen-width/--screen-height (manual override).
 Every command gets an ACK: ``{"id": ..., "ok": true}`` or
 ``{"id": ..., "ok": false, "error": "..."}`` (see :func:`make_ack`).
 """
@@ -109,6 +113,12 @@ class Command:
     type: str
     screen_w: Optional[int] = None
     screen_h: Optional[int] = None
+    # Auto-calibration geometry from hello/screen (phone-reported).
+    density_dpi: Optional[int] = None
+    status_bar_h: int = 0
+    nav_bar_h: int = 0
+    rotation: int = 0
+    screen_real: bool = False
     duration_ms: int = 0
     # click
     x: Optional[float] = None
@@ -209,6 +219,16 @@ def parse_command(raw, default_screen_w: Optional[int] = None,
                              "multiTouch", "touchDown", "touchMove", "touchUp")
     cmd.screen_w, cmd.screen_h = _screen(
         raw, default_screen_w, default_screen_h, required=needs_screen)
+    if ctype in ("hello", "screen"):
+        cmd.density_dpi = _int(raw, "densityDpi", required=False)
+        cmd.status_bar_h = _int(raw, "statusBarHeight", required=False,
+                                default=0) or 0
+        cmd.nav_bar_h = _int(raw, "navigationBarHeight", required=False,
+                             default=0) or 0
+        cmd.rotation = _int(raw, "rotation", required=False,
+                            default=_int(raw, "orientation",
+                                         required=False, default=0)) or 0
+        cmd.screen_real = raw.get("screenReal") is True
 
     if ctype in ("hello", "screen", "ping"):
         cmd.duration_ms = 0
@@ -382,10 +402,16 @@ class CommandExecutor:
     def __init__(self, device, default_screen_w: Optional[int] = None,
                  default_screen_h: Optional[int] = None,
                  sleep_fn: Callable[[float], None] = time.sleep,
-                 step_ms: int = 16):
+                 step_ms: int = 16,
+                 manual_screen: bool = False):
         self.device = device
         self.default_screen_w = default_screen_w
         self.default_screen_h = default_screen_h
+        # Operator pinned --screen-width/height: phone reports must not
+        # override it. Without it, hello/screen auto-calibrate.
+        self.manual_screen = bool(manual_screen and default_screen_w
+                                  and default_screen_h)
+        self.calibration: dict = {}
         self.sleep_fn = sleep_fn
         self.step_ms = step_ms
         self.state = ExecutionState()
@@ -451,11 +477,32 @@ class CommandExecutor:
 
     # -- command handlers --------------------------------------------------
     def _hello(self, cmd: Command, generation: int) -> dict:
-        if cmd.screen_w and cmd.screen_h:
-            self.default_screen_w = cmd.screen_w
-            self.default_screen_h = cmd.screen_h
-        return {"screenWidth": self.default_screen_w,
-                "screenHeight": self.default_screen_h}
+        adopted = False
+        if cmd.screen_w and cmd.screen_h and cmd.screen_w > 1 \
+                and cmd.screen_h > 1 and not self.manual_screen:
+            w, h = cmd.screen_w, cmd.screen_h
+            if not cmd.screen_real and (cmd.status_bar_h or cmd.nav_bar_h):
+                # Legacy report of the usable app area: bars are part of
+                # the real display screenshots/touch cover, add them back
+                # or Y mapping overshoots towards the bottom edge.
+                h = h + cmd.status_bar_h + cmd.nav_bar_h
+            if cmd.rotation in (1, 3) and w < h:
+                w, h = h, w
+            elif cmd.rotation in (0, 2) and w > h:
+                w, h = h, w
+            self.default_screen_w, self.default_screen_h = w, h
+            adopted = True
+        self.calibration = {
+            "screenWidth": self.default_screen_w,
+            "screenHeight": self.default_screen_h,
+            "densityDpi": cmd.density_dpi,
+            "statusBarHeight": cmd.status_bar_h,
+            "navigationBarHeight": cmd.nav_bar_h,
+            "rotation": cmd.rotation,
+            "source": "manual" if self.manual_screen else
+                      ("phone" if adopted else "default"),
+        }
+        return dict(self.calibration)
 
     def _double_click(self, cmd: Command, generation: int) -> dict:
         result = self._click(cmd, generation)

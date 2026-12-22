@@ -268,6 +268,74 @@ class TestExecutorAndStopAll(unittest.TestCase):
             executor.execute(cmd)
         self.assertEqual(self.device.events[-1][1][0], 0)  # finger lifted
 
+
+    def test_hello_auto_calibrates_from_phone_report(self):
+        executor = CommandExecutor(self.device, sleep_fn=lambda s: None)
+        hello = executor.parse({
+            "id": "h", "cmd": "hello", "screenWidth": 1080,
+            "screenHeight": 2400, "screenReal": True, "densityDpi": 480,
+            "statusBarHeight": 80, "navigationBarHeight": 132,
+            "rotation": 0})
+        result = executor.execute(hello)
+        self.assertEqual(result["source"], "phone")
+        self.assertEqual((executor.default_screen_w,
+                          executor.default_screen_h), (1080, 2400))
+        # Bottom-right pixel maps to the logical max on both axes.
+        click = executor.parse({"id": "c", "type": "click", "x": 1079,
+                                "y": 2399, "durationMs": 0})
+        out = executor.execute(click)
+        self.assertEqual((out["xAbs"], out["yAbs"]), (32767, 32767))
+
+    def test_hello_legacy_usable_area_adds_bars_back(self):
+        executor = CommandExecutor(self.device, sleep_fn=lambda s: None)
+        hello = executor.parse({
+            "id": "h", "cmd": "hello", "screenWidth": 1080,
+            "screenHeight": 2188, "statusBarHeight": 80,
+            "navigationBarHeight": 132, "rotation": 0})
+        executor.execute(hello)
+        self.assertEqual(executor.default_screen_h, 2400)
+
+    def test_hello_rotation_swaps_axes(self):
+        executor = CommandExecutor(self.device, sleep_fn=lambda s: None)
+        hello = executor.parse({
+            "id": "h", "cmd": "hello", "screenWidth": 1080,
+            "screenHeight": 2400, "screenReal": True, "rotation": 1})
+        executor.execute(hello)
+        self.assertEqual((executor.default_screen_w,
+                          executor.default_screen_h), (2400, 1080))
+
+    def test_manual_screen_override_wins_over_phone_report(self):
+        executor = CommandExecutor(
+            self.device, default_screen_w=720, default_screen_h=1600,
+            sleep_fn=lambda s: None, manual_screen=True)
+        hello = executor.parse({
+            "id": "h", "cmd": "hello", "screenWidth": 1080,
+            "screenHeight": 2400, "screenReal": True})
+        result = executor.execute(hello)
+        self.assertEqual(result["source"], "manual")
+        self.assertEqual((executor.default_screen_w,
+                          executor.default_screen_h), (720, 1600))
+
+    def test_hello_without_report_keeps_defaults(self):
+        executor = CommandExecutor(
+            self.device, default_screen_w=1080, default_screen_h=2400,
+            sleep_fn=lambda s: None)
+        hello = executor.parse({"id": "h", "cmd": "hello"})
+        executor.execute(hello)
+        self.assertEqual((executor.default_screen_w,
+                          executor.default_screen_h), (1080, 2400))
+
+    def test_different_resolution_click_mapping(self):
+        executor = CommandExecutor(self.device, sleep_fn=lambda s: None)
+        executor.execute(executor.parse({
+            "id": "h", "cmd": "hello", "screenWidth": 1440,
+            "screenHeight": 3200, "screenReal": True, "densityDpi": 560}))
+        click = executor.parse({"id": "c", "type": "click", "x": 720,
+                                "y": 1600, "durationMs": 0})
+        out = executor.execute(click)
+        self.assertAlmostEqual(out["xAbs"], 16384, delta=16)
+        self.assertAlmostEqual(out["yAbs"], 16384, delta=16)
+
     def test_ack_shape(self):
         self.assertEqual(commands.make_ack("1", True),
                          {"id": "1", "ok": True})

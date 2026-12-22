@@ -34,21 +34,48 @@ object HidJson {
         screenHeight: Int,
         orientation: Int,
         deviceId: String,
-    ): String = buildString {
+    ): String = hello(
+        id,
+        HidScreenInfo(screenWidth, screenHeight, rotation = orientation),
+        deviceId,
+    )
+
+    /**
+     * Hello with full display geometry for host-side auto-calibration.
+     * screenWidth/screenHeight are the REAL display size (screenReal=true);
+     * density/insets/rotation let the host sanity-check and remap on
+     * rotation instead of trusting a manual --screen-width/height.
+     */
+    fun hello(id: Long, info: HidScreenInfo, deviceId: String): String = buildString {
+        val o = info.oriented()
         append("{\"id\":").append(id)
         append(",\"cmd\":\"hello\"")
         append(",\"protocol\":").append(PROTOCOL_VERSION)
-        append(",\"screenWidth\":").append(screenWidth)
-        append(",\"screenHeight\":").append(screenHeight)
-        append(",\"orientation\":").append(orientation)
+        appendScreenFields(o)
         append(",\"deviceId\":").append(quote(deviceId))
         append('}')
     }
 
     /** Screen size / rotation changed after connect; host remaps coordinates. */
     fun screen(id: Long, screenWidth: Int, screenHeight: Int, orientation: Int): String =
-        "{\"id\":$id,\"cmd\":\"screen\",\"screenWidth\":$screenWidth," +
-            "\"screenHeight\":$screenHeight,\"orientation\":$orientation}"
+        screen(id, HidScreenInfo(screenWidth, screenHeight, rotation = orientation))
+
+    fun screen(id: Long, info: HidScreenInfo): String = buildString {
+        append("{\"id\":").append(id).append(",\"cmd\":\"screen\"")
+        appendScreenFields(info.oriented())
+        append('}')
+    }
+
+    private fun StringBuilder.appendScreenFields(info: HidScreenInfo) {
+        append(",\"screenWidth\":").append(info.width)
+        append(",\"screenHeight\":").append(info.height)
+        append(",\"screenReal\":true")
+        append(",\"densityDpi\":").append(info.densityDpi)
+        append(",\"statusBarHeight\":").append(info.statusBarHeight)
+        append(",\"navigationBarHeight\":").append(info.navigationBarHeight)
+        append(",\"rotation\":").append(info.rotation)
+        append(",\"orientation\":").append(info.rotation)
+    }"
 
     fun click(id: Long, x: Int, y: Int): String =
         "{\"id\":$id,\"cmd\":\"click\",\"x\":$x,\"y\":$y}"

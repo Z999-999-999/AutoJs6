@@ -16,6 +16,7 @@ import org.autojs.feature.hid.AndroidBleGattChannelOpener
 import org.autojs.feature.hid.BleHidOptions
 import org.autojs.feature.hid.BleHidTransport
 import org.autojs.feature.hid.HidConfig
+import org.autojs.feature.hid.HidScreenInfo as HidTransportScreenInfo
 import org.autojs.feature.hid.HidTouchPoint
 import org.autojs.feature.hid.HidTransport
 import org.autojs.feature.hid.HidTransportType
@@ -83,10 +84,7 @@ object FeatureAppWiring {
                 // the manifest permissions; empty when HID is unpackaged.
                 hidTransports = BuildConfig.FEATURE_HID_TRANSPORTS
                     .split(",").filter { it.isNotEmpty() }.toSet(),
-                screenSizeProvider = {
-                    val metrics = ScriptRuntime.applicationContext.resources.displayMetrics
-                    metrics.widthPixels to metrics.heightPixels
-                },
+                screenInfoProvider = { readDisplayGeometry() },
                 installOcrGlobal = false,
             ),
         )
@@ -109,6 +107,14 @@ private object AppHidTransportFactory : HidTransportFactory {
                     screenWidth = config.screenWidth,
                     screenHeight = config.screenHeight,
                     orientation = config.orientation,
+                    screenInfo = HidTransportScreenInfo(
+                        width = config.screenWidth,
+                        height = config.screenHeight,
+                        densityDpi = config.densityDpi,
+                        statusBarHeight = config.statusBarHeight,
+                        navigationBarHeight = config.navigationBarHeight,
+                        rotation = config.rotation,
+                    ),
                     deviceId = config.deviceId,
                     autoReconnect = config.autoReconnect,
                 ),
@@ -121,6 +127,14 @@ private object AppHidTransportFactory : HidTransportFactory {
                     screenWidth = config.screenWidth,
                     screenHeight = config.screenHeight,
                     orientation = config.orientation,
+                    screenInfo = HidTransportScreenInfo(
+                        width = config.screenWidth,
+                        height = config.screenHeight,
+                        densityDpi = config.densityDpi,
+                        statusBarHeight = config.statusBarHeight,
+                        navigationBarHeight = config.navigationBarHeight,
+                        rotation = config.rotation,
+                    ),
                     deviceId = config.deviceId,
                 ),
             )
@@ -135,6 +149,14 @@ private object AppHidTransportFactory : HidTransportFactory {
                     screenWidth = config.screenWidth,
                     screenHeight = config.screenHeight,
                     orientation = config.orientation,
+                    screenInfo = HidTransportScreenInfo(
+                        width = config.screenWidth,
+                        height = config.screenHeight,
+                        densityDpi = config.densityDpi,
+                        statusBarHeight = config.statusBarHeight,
+                        navigationBarHeight = config.navigationBarHeight,
+                        rotation = config.rotation,
+                    ),
                     deviceId = config.deviceId,
                     autoReconnect = config.autoReconnect,
                 ),
@@ -216,4 +238,45 @@ private class HidTransportHandleAdapter(
         transport?.keyPressChar(modifier, char) ?: false
 
     override fun stopAll(): Boolean = transport?.stopAll() ?: true
+}
+
+/**
+ * Real display geometry for HID auto-calibration.
+ *
+ * Must NOT use DisplayMetrics.widthPixels/heightPixels: that is the
+ * usable app area (navigation bar excluded), while screenshots and
+ * HID touch coordinates cover the full real display. Reporting the
+ * usable height made the host map Y over too small a denominator, so
+ * taps landed progressively below the target towards the bottom edge.
+ */
+private fun readDisplayGeometry(): org.autojs.feature.bridge.HidScreenInfo? {
+    val context = ScriptRuntime.applicationContext
+    val wm = context.getSystemService(android.content.Context.WINDOW_SERVICE)
+        as? android.view.WindowManager ?: return null
+    val metrics = context.resources.displayMetrics
+    val (realW, realH, rotation) = if (android.os.Build.VERSION.SDK_INT >= 30) {
+        val bounds = wm.maximumWindowMetrics.bounds
+        Triple(bounds.width(), bounds.height(), context.display?.rotation ?: 0)
+    } else {
+        @Suppress("DEPRECATION")
+        val display = wm.defaultDisplay
+        val size = android.graphics.Point()
+        @Suppress("DEPRECATION")
+        display.getRealSize(size)
+        @Suppress("DEPRECATION")
+        Triple(size.x, size.y, display.rotation)
+    }
+    if (realW <= 1 || realH <= 1) return null
+    fun dimen(name: String): Int {
+        val id = context.resources.getIdentifier(name, "dimen", "android")
+        return if (id > 0) context.resources.getDimensionPixelSize(id) else 0
+    }
+    return org.autojs.feature.bridge.HidScreenInfo(
+        width = realW,
+        height = realH,
+        densityDpi = metrics.densityDpi,
+        statusBarHeight = dimen("status_bar_height"),
+        navigationBarHeight = dimen("navigation_bar_height"),
+        rotation = rotation,
+    )
 }

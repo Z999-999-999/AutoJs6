@@ -14,6 +14,39 @@ package org.autojs.feature.hid
  */
 enum class HidTransportType { BLE, USB, NETWORK }
 
+/**
+ * Display geometry reported to the host in hello/screen so it can map
+ * script pixels to the HID Digitizer logical range (0..32767) without
+ * manual --screen-width/--screen-height on the host.
+ *
+ * [width]/[height] must be the REAL display size (including status and
+ * navigation bars), matching screenshot coordinates. Reporting the
+ * usable app area (DisplayMetrics.widthPixels/heightPixels, which
+ * excludes the navigation bar) makes the host overshoot on Y: every
+ * tap lands below its target, worse towards the bottom/right edge.
+ */
+data class HidScreenInfo(
+    val width: Int = 0,
+    val height: Int = 0,
+    val densityDpi: Int = 0,
+    val statusBarHeight: Int = 0,
+    val navigationBarHeight: Int = 0,
+    /** Surface rotation 0..3 (Surface.ROTATION_*). */
+    val rotation: Int = 0,
+) {
+    val isValid: Boolean get() = width > 1 && height > 1
+
+    /** Landscape rotations swap the axes relative to portrait reporting. */
+    fun oriented(): HidScreenInfo =
+        if ((rotation == 1 || rotation == 3) && width < height) {
+            copy(width = height, height = width)
+        } else if ((rotation == 0 || rotation == 2) && width > height && height > 1) {
+            copy(width = height, height = width)
+        } else {
+            this
+        }
+}
+
 data class HidConfig(
     val transport: HidTransportType = HidTransportType.BLE,
     val deviceName: String = "",
