@@ -1181,7 +1181,7 @@ class TestBackendRowActionsAndSelection(unittest.TestCase):
 
     def test_panel_has_selection_batch_and_row_actions(self):
         page = backend._PANEL_HTML
-        for marker in ("已选", "batchActivate", "rowAction",
+        for marker in ("已选", "batchActivate", "rowHid",
                        "toggleAll", "need-active", "need-selected",
                        "检测到外部 serve-usb", "其他 USB 设备（",
                        "单进程内置 USB 通道",
@@ -1552,3 +1552,75 @@ class TestMultiDeviceSessions(unittest.TestCase):
             self.assertEqual(by_addr._dev._serial, "AAA")
             with self.assertRaises(aoa_hid.AoaError):
                 aoa_hid.AoaDevice.find_accessory(serial="ZZZ")
+
+
+class TestUsbTwoSwitches(unittest.TestCase):
+    def _manager(self):
+        manager = backend.DeviceManager(dry_run=True, screen_w=1080,
+                                        screen_h=2400)
+        manager.scan()
+        return manager
+
+    def _usb(self, manager):
+        return manager.status()["devices"][0]["channels"]["usb"]
+
+    def test_activate_both_on_bulk_waiting_until_hello(self):
+        manager = self._manager()
+        manager.activate(confirm=True)
+        usb = self._usb(manager)
+        self.assertTrue(usb["hidRegistered"])
+        self.assertTrue(usb["appListening"])
+        self.assertTrue(usb["bulkWaiting"])
+        self.assertFalse(usb["bulkConnected"])
+        session = manager._first_session()
+        manager._note_usb_command(session, '{"type":"hello"}')
+        usb = self._usb(manager)
+        self.assertTrue(usb["bulkConnected"])
+        self.assertFalse(usb["bulkWaiting"])
+        self.assertIsNotNone(usb["lastHelloAt"])
+        overview = manager.status()["overview"]
+        self.assertEqual(overview["hidRegisteredCount"], 1)
+        self.assertEqual(overview["bulkConnectedCount"], 1)
+
+    def test_app_channel_only_no_hid_inject_blocked(self):
+        manager = self._manager()
+        manager.set_app_channel(True, confirm=True)
+        usb = self._usb(manager)
+        self.assertFalse(usb["hidRegistered"])
+        self.assertTrue(usb["appListening"])
+        self.assertTrue(usb["bulkWaiting"])
+        with self.assertRaises(backend.BackendError):
+            manager.inject({"type": "click", "x": 1, "y": 2})
+        # Registering HID later keeps listening state.
+        manager.register_hid(confirm=True)
+        self.assertTrue(self._usb(manager)["hidRegistered"])
+        self.assertTrue(manager.inject(
+            {"type": "click", "x": 1, "y": 2})["ok"])
+
+    def test_unregister_hid_keeps_app_channel(self):
+        manager = self._manager()
+        manager.activate(confirm=True)
+        manager.unregister_hid()
+        usb = self._usb(manager)
+        self.assertFalse(usb["hidRegistered"])
+        self.assertTrue(usb["appListening"])
+        self.assertEqual(manager.status()["sessionCount"], 1)
+
+    def test_close_app_channel_keeps_hid(self):
+        manager = self._manager()
+        manager.activate(confirm=True)
+        manager.set_app_channel(False)
+        usb = self._usb(manager)
+        self.assertTrue(usb["hidRegistered"])
+        self.assertFalse(usb["appListening"])
+        self.assertFalse(usb["bulkWaiting"])
+        self.assertTrue(manager.inject(
+            {"type": "click", "x": 1, "y": 2})["ok"])
+
+    def test_panel_two_switch_markers(self):
+        html = backend._PANEL_HTML
+        for marker in ("注册 HID", "开启 App 通道", "HID 注入 已注册",
+                       "App 通道 等待连接", "pill blue",
+                       "后台不能替手机点弹窗", "批量注册 HID",
+                       "/api/register-hid", "/api/app-channel"):
+            self.assertIn(marker, html)
