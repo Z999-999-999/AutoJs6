@@ -38,16 +38,30 @@ Open http://127.0.0.1:8770/ for the panel, or use the JSON API:
                         -> {logs: [{seq, time, event, detail}], nextSeq}
                            (ring buffer, incremental pull for live tail)
     POST /api/logs/clear -> empty the ring buffer
-    POST /api/scan      -> {devices: [{vid, pid, accessory, ...}], error}
-    POST /api/activate  -> {vid, pid, confirm: true} switch/register HID
-    POST /api/reset     -> stopAll + unregister + close, back to scanned
+    POST /api/scan      -> {devices: [{vid, pid, accessory, kind, id,
+                            action: {type, label, enabled, reason}, ...}]}
+                           kind is accessory|phone|other so the panel can
+                           put activate/register/reset buttons on each row
+                           and disable them (with the reason) for non-phone
+                           USB gear or while serve-usb owns the device.
+    POST /api/activate  -> {vid, pid, confirm: true} switch/register HID;
+                           or {device: {vid, pid, serial}, confirm: true}
+                           to act on the row the operator selected
+    POST /api/reset     -> stopAll + unregister + close, back to scanned;
+                           optional {device: {...}} target check
     POST /api/inject    -> {command: {type: click|doubleClick|press|swipe|
                             key|text|paste|home|back|recents|
                             openNotification|setOffset|stopAll, ...}}
                            (home/back/recents/openNotification/text/paste
                            are panel conveniences mapped onto the same
                            CommandExecutor path; text is ASCII-only, use
-                           paste = Ctrl+V for Chinese from the clipboard)
+                           paste = Ctrl+V for Chinese from the clipboard).
+                           inject/offset/five-point/reset also accept a
+                           {device: {vid, pid, serial}} target: the panel
+                           sends the checked device, and this single-
+                           session backend rejects a target that is not
+                           the active session with a readable error
+                           (multi-device sessions are a future step).
     POST /api/offset    -> {offsetX, offsetY} setOffset micro-adjustment;
                            stored panel-side and pushed to the live
                            executor when active, applied on next activate
@@ -95,6 +109,7 @@ class DeviceManager:
         self.screen_h = screen_h
         self._lock = threading.Lock()
         self._state = "idle"
+        self._scanned = False
         self._devices = []
         self._device = None        # AoaDevice or RecordingDevice
         self._executor = None
@@ -318,32 +333,185 @@ class DeviceManager:
             return {"channel": name,
                     "channels": self._channels_locked()}
 
-    @staticmethod
-    def _classify(devices, hid_registered: bool) -> list:
-        """Annotate scanned devices: normal/accessory mode, ADB interface
-        (accessory+adb PID 0x2d01), and whether this backend has HID
-        registered on the active session.  WS is served by a separate
-        `cli.py serve` process, so the backend reports it as such instead
-        of pretending to observe it."""
+    # Android phone / SoC vendor ids seen in normal (pre-accessory)
+    # mode; combined with USB interface classes this separates phones
+    # from hubs/keyboards/storage sticks in the scan list.
+    _PHONE_VIDS = {
+        "18d1", "339b", "2717", "22b8", "04e8", "12d1", "2a70", "22d9",
+        "2d95", "0fce", "1004", "0bb4", "17ef", "19d2", "05c6", "0e8d",
+        "1782", "2ae5", "0fca", "0930", "04dd", "1ebf", "2b4c", "3310",
+    }
+    # USB classes that are never a phone on their own: audio, HID,
+    # printer, mass storage, video, hub.
+    _NON_PHONE_CLASSES = {"01", "03", "07", "08", "09", "0e"}
+
+    @classmethod
+    def _device_kind(cls, item) -> str:
+        """accessory | phone | other, for row actions in the panel."""
+        if item.get("accessory"):
+            return "accessory"
+        vid = str(item.get("vid", "")).lower().replace("0x", "")
+        classes = {str(c).lower().replace("0x", "")
+                   for c in item.get("interfaceClasses") or []}
+        device_class = str(item.get("deviceClass") or "").lower()
+        device_class = device_class.replace("0x", "")
+        # ADB is vendor-specific (ff), MTP/PTP is 06, RNDIS/CDC phones
+        # expose 02/0a; any of those marks a phone candidate.
+        if classes & {"ff", "06", "02", "0a"}:
+            return "phone"
+        if vid in cls._PHONE_VIDS:
+            return "phone"
+        if device_class in cls._NON_PHONE_CLASSES:
+            return "other"
+        if classes and classes <= cls._NON_PHONE_CLASSES:
+            return "other"
+        # No class info (old scan / permission): normal-mode candidate;
+        # the confirm dialog asks the operator to verify it is the phone.
+        return "phone"
+
+    @classmethod
+    def _classify(cls, devices, hid_registered: bool,
+                  usb_external: bool = False) -> list:
+        """Annotate scanned devices for the panel: kind
+        (accessory/phone/other), stable row id, ADB interface, HID
+        registration, and the row action (activate/register/reset/
+        none + enabled + reason) so the list renders working buttons
+        instead of making the operator retype VID/PID at the top.
+        While an external serve-usb owns the AOA device the action is
+        disabled up front with the reason, not after a failed click."""
         out = []
         for dev in devices:
             item = dict(dev)
             pid = str(item.get("pid", "")).lower()
             item["mode"] = "accessory" if item.get("accessory") else "normal"
+            item["kind"] = cls._device_kind(item)
+            item["id"] = "%s:%s:%s" % (item.get("vid"), item.get("pid"),
+                                       item.get("serial") or "")
             item["adbInterface"] = bool(item.get("accessory")
                                         and pid == "2d01")
             item["hidRegistered"] = bool(hid_registered
                                          and item.get("accessory"))
+            if item["kind"] == "other":
+                action = {"type": "none", "label": "不可激活",
+                          "enabled": False,
+                          "reason": "非手机 USB 设备（hub/键盘/存储等），"
+                                    "不能切换 accessory / 注册 HID"}
+            elif item["hidRegistered"]:
+                action = {"type": "reset", "label": "已注册 · 重置",
+                          "enabled": True,
+                          "reason": "HID 已注册，重置将 stopAll 并注销"}
+            elif usb_external:
+                action = {"type": "activate" if item["kind"] == "phone"
+                          else "register",
+                          "label": "USB 通道进程占用中",
+                          "enabled": False,
+                          "reason": "serve-usb 进程正在占用 AOA 设备；"
+                                    "先停掉它再从面板激活，或继续用 "
+                                    "USB 通道注入"}
+            elif hid_registered:
+                action = {"type": "none", "label": "已有会话",
+                          "enabled": False,
+                          "reason": "面板已有 active 会话，先重置再操作"
+                                    "其他设备"}
+            elif item["kind"] == "accessory":
+                action = {"type": "register", "label": "注册 HID",
+                          "enabled": True,
+                          "reason": "已在 accessory 模式，直接注册 HID"}
+            else:
+                action = {"type": "activate", "label": "激活 / 注册 HID",
+                          "enabled": True,
+                          "reason": "切换到 accessory 模式并注册 HID，"
+                                    "可能断开 adb"}
+            item["action"] = action
+            item["activatable"] = bool(action["enabled"]
+                                       and action["type"] in
+                                       ("activate", "register"))
             out.append(item)
         return out
+
+    # -- selected-device target validation --------------------------------
+    @staticmethod
+    def _parse_usb_id(value, field):
+        """Accept 0x339b / 339b style hex ids from the panel."""
+        if value is None:
+            return None
+        if isinstance(value, int):
+            return value
+        text = str(value).strip().lower()
+        if not text:
+            return None
+        try:
+            # USB ids are hex by convention (339b, 0610, 0x18d1);
+            # a bare decimal would be ambiguous, so always hex.
+            return int(text, 16)
+        except ValueError:
+            raise BackendError("%s 不是有效的 USB id: %r" % (field, value))
+
+    def _resolve_target_locked(self, device, vid=None, pid=None):
+        """Validate an optional selected-device target against the scan
+        list.  Returns (vid, pid, matched_row_or_None); caller holds
+        the lock.  An unscanned target or non-phone USB gear is a
+        readable error instead of a blind USB switch."""
+        serial = None
+        if isinstance(device, dict):
+            vid = device.get("vid", vid)
+            pid = device.get("pid", pid)
+            serial = device.get("serial")
+        elif isinstance(device, str) and device:
+            parts = device.split(":")
+            if len(parts) >= 2:
+                vid, pid = parts[0], parts[1]
+            serial = parts[2] if len(parts) > 2 else None
+        vid_i = self._parse_usb_id(vid, "vid")
+        pid_i = self._parse_usb_id(pid, "pid")
+        matched = None
+        if vid_i is not None and pid_i is not None and self._devices:
+            for row in self._classify(self._devices,
+                                      self._state == "active",
+                                      self._usb_external):
+                if (self._parse_usb_id(row.get("vid"), "vid") == vid_i
+                        and self._parse_usb_id(row.get("pid"), "pid")
+                        == pid_i
+                        and (not serial or str(row.get("serial") or "")
+                             == str(serial))):
+                    matched = row
+                    break
+            if matched is None and device:
+                raise BackendError(
+                    "选中设备 %04x:%04x 不在最近扫描列表中，"
+                    "请重新扫描后再操作" % (vid_i, pid_i))
+            if matched is not None and matched["kind"] == "other":
+                raise BackendError(
+                    "选中设备 %04x:%04x 是非手机 USB 设备，"
+                    "不能激活 / 注册 HID" % (vid_i, pid_i))
+        return vid_i, pid_i, matched
+
+    def _check_session_target_locked(self, device, action_label):
+        """inject/offset/five-point/reset act on the one active
+        session; a checked device that is not that session gets a
+        readable error (multi-device sessions are not implemented)."""
+        if not device:
+            return
+        _vid, _pid, matched = self._resolve_target_locked(device)
+        if matched is not None and not matched.get("accessory"):
+            raise BackendError(
+                "%s 的目标设备尚未激活（普通模式）；先对选中设备点"
+                "「激活 / 注册 HID」" % action_label)
+        if self._state == "active" and matched is None and self._devices:
+            raise BackendError(
+                "%s 的目标不是当前 active 会话设备；当前单会话实现"
+                "只支持操作已激活设备" % action_label)
 
     # -- introspection ---------------------------------------------------
     def status(self) -> dict:
         with self._lock:
             hid = self._state == "active"
-            devices = self._classify(self._devices, hid)
+            devices = self._classify(self._devices, hid,
+                                 self._usb_external)
             return {
                 "state": self._state,
+                "scanned": self._scanned,
+                "usbExternal": self._usb_external,
                 "dryRun": self.dry_run,
                 "device": self._active_info,
                 "devices": devices,
@@ -442,15 +610,19 @@ class DeviceManager:
                     "usb device disappeared on scan")
             if self._state != "active":
                 self._state = "scanned"
+            self._scanned = True
             self._last_error = error
             self._log("scan", {"count": len(self._devices),
                                "error": error})
             return {"devices": self._classify(
-                        self._devices, self._state == "active"),
-                    "error": error, "state": self._state}
+                        self._devices, self._state == "active",
+                        self._usb_external),
+                    "error": error, "state": self._state,
+                    "usbExternal": self._usb_external}
 
     # -- activate ------------------------------------------------------------
-    def activate(self, vid=None, pid=None, confirm: bool = False) -> dict:
+    def activate(self, vid=None, pid=None, confirm: bool = False,
+                 device=None) -> dict:
         """Switch (if needed) + register HID.  Requires confirm=True."""
         if not confirm:
             with self._lock:
@@ -459,6 +631,8 @@ class DeviceManager:
                 "activation requires confirm=true: switching to accessory "
                 "mode can drop ADB; only activate with the phone in hand")
         with self._lock:
+            vid_i, pid_i, _matched = self._resolve_target_locked(
+                device, vid, pid)
             if self._state == "active":
                 return {"state": "active", "device": self._active_info,
                         "alreadyActive": True}
@@ -473,7 +647,7 @@ class DeviceManager:
                     info = {"vid": "18d1", "pid": "2d01", "accessory": True,
                             "dryRun": True}
                 else:
-                    device, info = self._activate_real(vid, pid)
+                    device, info = self._activate_real(vid_i, pid_i)
             except AoaError as exc:
                 self._last_error = str(exc)
                 self._log("activate-failed", str(exc))
@@ -511,7 +685,7 @@ class DeviceManager:
             raise AoaError(
                 "no accessory device found and no vid/pid given; scan "
                 "first, then activate with the phone's normal-mode ids")
-        phone = AoaDevice.find_by_ids(int(str(vid), 0), int(str(pid), 0))
+        phone = AoaDevice.find_by_ids(vid, pid)
         phone.start_accessory()
         deadline = time.time() + 10
         while True:
@@ -525,12 +699,13 @@ class DeviceManager:
         device.register_all()
         return device, {"vid": "%04x" % ACCESSORY_VID,
                         "pid": "2d00/2d01", "accessory": True,
-                        "switchedFrom": {"vid": str(vid), "pid": str(pid)}}
+                        "switchedFrom": {"vid": "%04x" % vid, "pid": "%04x" % pid}}
 
     # -- reset ---------------------------------------------------------------
-    def reset(self) -> dict:
+    def reset(self, device=None) -> dict:
         """stopAll, unregister HID, close; session back to scanned/idle."""
         with self._lock:
+            self._check_session_target_locked(device, "重置")
             errors = []
             if self._executor is not None:
                 try:
@@ -556,7 +731,7 @@ class DeviceManager:
                     "connection": self._connection_locked()}
 
     # -- offset / calibration ---------------------------------------------
-    def set_offset(self, offset_x, offset_y) -> dict:
+    def set_offset(self, offset_x, offset_y, device=None) -> dict:
         """setOffset micro-adjustment: validate, store panel-side, and
         push into the live executor when a session is active."""
         try:
@@ -568,6 +743,8 @@ class DeviceManager:
                 "offset out of range (max +/-500px); a bigger error is "
                 "a screen-size/calibration problem, not an offset")
         with self._lock:
+            if device:
+                self._resolve_target_locked(device)
             self._offset_x, self._offset_y = ox, oy
             applied = False
             if self._executor is not None:
@@ -579,7 +756,7 @@ class DeviceManager:
             return {"offsetX": ox, "offsetY": oy, "appliedLive": applied,
                     "screen": self._screen_locked()}
 
-    def five_point_test(self, hold_ms=1200) -> dict:
+    def five_point_test(self, hold_ms=1200, device=None) -> dict:
         """Press corners + centre (inset from the edges) so the
         operator can read landing spots with pointer-location on and
         judge scale/offset error before touching setOffset."""
@@ -590,6 +767,7 @@ class DeviceManager:
         if not 200 <= hold <= 3000:
             raise BackendError("holdMs must be 200..3000")
         with self._lock:
+            self._check_session_target_locked(device, "五点测试")
             screen = self._screen_locked()
         w, h = screen["width"], screen["height"]
         points = [(100, 200), (w - 100, 200), (w // 2, h // 2),
@@ -597,7 +775,7 @@ class DeviceManager:
         results = []
         for x, y in points:
             ack = self.inject({"type": "press", "x": x, "y": y,
-                               "durationMs": hold})
+                               "durationMs": hold}, device=device)
             results.append({"x": x, "y": y, "ok": ack["ok"]})
             time.sleep(0.4)
         with self._lock:
@@ -644,7 +822,7 @@ class DeviceManager:
             return [command]
         return [command]
 
-    def inject(self, command) -> dict:
+    def inject(self, command, device=None) -> dict:
         """Run one manual/test command through the same executor as
         WS/USB/BLE.  Convenience types (home/back/recents/
         openNotification/text/paste) expand onto executor commands."""
@@ -652,6 +830,7 @@ class DeviceManager:
             raise BackendError("command must be a JSON object")
         expanded = self._expand_command(dict(command))
         with self._lock:
+            self._check_session_target_locked(device, "手动操作")
             if self._state != "active" or self._executor is None:
                 if self._usb_external and not self.dry_run:
                     raise BackendError(
@@ -698,7 +877,242 @@ class DeviceManager:
 # HTTP panel + JSON API (stdlib only, no auth by design for now)
 # --------------------------------------------------------------------------
 
-_PANEL_HTML = '<!doctype html>\n<html lang="zh-CN"><head><meta charset="utf-8">\n<title>hid-host 主控后台</title>\n<meta name="viewport" content="width=device-width,initial-scale=1">\n<style>\n*{box-sizing:border-box}body{font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;margin:0;background:#f4f6f9;color:#1f2937}\nheader{background:#1e293b;color:#fff;padding:14px 20px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}\nheader h1{font-size:19px;margin:0}header .sub{font-size:12px;color:#94a3b8}\n.badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;background:#334155;color:#e2e8f0}\n.badge.on{background:#166534}.badge.warn{background:#92400e}\nmain{max-width:1180px;margin:0 auto;padding:16px}\n.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:14px}\n.card{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:14px}\n.card .num{font-size:26px;font-weight:700}.card .lab{font-size:12px;color:#64748b;margin-top:2px}\n.card .extra{font-size:12px;color:#475569;margin-top:6px;word-break:break-all}\nsection{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:16px;margin-bottom:14px}\nsection h2{font-size:16px;margin:0 0 12px}\nbutton{padding:8px 14px;margin:3px 4px 3px 0;border:1px solid #cbd5e1;border-radius:8px;background:#fff;cursor:pointer;font-size:14px}\nbutton:hover{background:#f1f5f9}button.primary{background:#2563eb;color:#fff;border-color:#2563eb}\nbutton.danger{background:#dc2626;color:#fff;border-color:#dc2626}\ninput,select{padding:7px 9px;border:1px solid #cbd5e1;border-radius:8px;font-size:14px}\ninput[type=number]{width:96px}label{font-size:13px;color:#475569;margin-right:8px}\ntable{width:100%;border-collapse:collapse;font-size:13px}\nth,td{text-align:left;padding:8px 6px;border-bottom:1px solid #e2e8f0;vertical-align:top}\nth{color:#64748b;font-weight:600}.mono{font-family:ui-monospace,Menlo,monospace}\n.pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;background:#e2e8f0}\n.pill.on{background:#dcfce7;color:#166534}.pill.off{background:#fee2e2;color:#991b1b}\n.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}\n.hint{font-size:12px;color:#64748b}.warn{color:#b91c1c}\n#logs{background:#0f172a;color:#dbeafe;border-radius:8px;padding:12px;height:300px;overflow:auto;font-family:ui-monospace,Menlo,monospace;font-size:12px;white-space:pre-wrap;word-break:break-all}\n#toast{position:fixed;right:16px;bottom:16px;background:#1e293b;color:#fff;padding:10px 16px;border-radius:8px;display:none;max-width:90vw;font-size:13px;z-index:9}\n.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}\n@media(max-width:760px){.grid2{grid-template-columns:1fr}main{padding:10px}table{font-size:12px}}\n</style></head><body>\n<header>\n <div><h1>hid-host 主控后台</h1><div class="sub">OTG / AOA HID · USB · WS · BLE 三通道 · 无鉴权（测试阶段，仅可信局域网）</div></div>\n <div><span class="badge" id="stateBadge">状态 …</span> <span class="badge" id="clock">—</span></div>\n</header>\n<main>\n <div class="cards" id="cards"></div>\n\n <section><h2>设备</h2>\n  <div class="row">\n   <button class="primary" onclick="scan()">扫描 USB 设备</button>\n   <label>VID <input id="vid" placeholder="0x339b" style="width:96px"></label>\n   <label>PID <input id="pid" placeholder="0x107d" style="width:96px"></label>\n   <label class="warn"><input type="checkbox" id="confirm"> 手机在手边（激活切 accessory 可能断 adb）</label>\n   <button onclick="activate()">激活 / 注册 HID</button>\n   <button class="danger" onclick="if(confirm(\'重置会话？将 stopAll 并注销 HID\'))api(\'/api/reset\',{})">重置</button>\n  </div>\n  <div id="devices"><p class="hint">尚未扫描。点「扫描 USB 设备」纳管本机 USB。</p></div>\n  <p class="hint" id="modes"></p>\n </section>\n\n <div class="grid2">\n <section><h2>手动操作</h2>\n  <div class="row"><label>X <input id="x" type="number" value="540"></label>\n   <label>Y <input id="y" type="number" value="1200"></label>\n   <button class="primary" onclick="inject({type:\'click\',x:+x.value,y:+y.value})">点击</button>\n   <button onclick="inject({type:\'doubleClick\',x:+x.value,y:+y.value})">双击</button>\n   <button onclick="inject({type:\'press\',x:+x.value,y:+y.value,durationMs:600})">长按</button></div>\n  <div class="row">\n   <button onclick="swipeDir(\'up\')">上滑</button><button onclick="swipeDir(\'down\')">下滑</button>\n   <button onclick="swipeDir(\'left\')">左滑</button><button onclick="swipeDir(\'right\')">右滑</button>\n   <button onclick="inject({type:\'openNotification\'})">下拉通知栏</button></div>\n  <div class="row">\n   <button onclick="inject({type:\'home\'})">Home</button>\n   <button onclick="inject({type:\'back\'})">Back</button>\n   <button onclick="inject({type:\'recents\'})">Recents</button>\n   <button class="danger" onclick="inject({type:\'stopAll\'})">stopAll 释放全部</button></div>\n  <div class="row"><label>按键 <input id="keyName" placeholder="enter / esc / tab" style="width:150px"></label>\n   <button onclick="inject({type:\'key\',key:keyName.value||\'enter\'})">发送按键</button>\n   <button onclick="inject({type:\'paste\'})">粘贴 Ctrl+V</button></div>\n  <div class="row"><label>文本 <input id="textVal" placeholder="ASCII 文本" style="width:200px"></label>\n   <button onclick="inject({type:\'text\',text:textVal.value})">逐字输入</button></div>\n  <p class="hint">HID 键盘不能直接输入中文：先在手机脚本里 setClip("哈哈哈") 写剪贴板，再点「粘贴 Ctrl+V」。</p>\n </section>\n\n <section><h2>坐标校准</h2>\n  <p id="calib" class="hint">—</p>\n  <div class="row"><label>offsetX <input id="offX" type="number" value="0"></label>\n   <label>offsetY <input id="offY" type="number" value="0"></label>\n   <button class="primary" onclick="setOffset()">下发 setOffset</button>\n   <button onclick="offX.value=0;offY.value=0;setOffset()">清零</button></div>\n  <div class="row"><label>每点按住 ms <input id="holdMs" type="number" value="1200"></label>\n   <button onclick="fivePoint()">五点落点测试</button></div>\n  <p class="hint">绝对坐标 Digitizer（0–32767）。先开手机「指针位置」，跑五点看落点：四角同向偏 = offset 问题；越靠边偏越多 = 尺寸/校准来源问题。分辨率由手机 hello 自动上报，--screen-width/height 为手动覆盖。</p>\n </section>\n </div>\n\n <section><h2>任务与实时日志</h2>\n  <div class="row">\n   <label><input type="checkbox" id="follow" checked> 跟随最新</label>\n   <button onclick="clearLogs()">清空日志</button>\n   <span class="hint" id="logMeta"></span></div>\n  <div id="logs"></div>\n </section>\n</main>\n<div id="toast"></div>\n<script>\nconst $=id=>document.getElementById(id);\nlet lastSeq=0, screenW=1080, screenH=2400;\nfunction toast(m){const t=$(\'toast\');t.textContent=m;t.style.display=\'block\';setTimeout(()=>t.style.display=\'none\',4200)}\nfunction fmtDur(s){if(s==null)return \'-\';s=Math.floor(s);return Math.floor(s/3600)+\'h\'+Math.floor(s%3600/60)+\'m\'+(s%60)+\'s\'}\nasync function api(path,body){try{const r=await fetch(path,{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body:JSON.stringify(body||{})});\n const d=await r.json();if(!r.ok||d.ok===false)toast(\'失败：\'+(d.error||r.status));else toast(\'成功\');refresh();pullLogs();return d}\n catch(e){toast(\'请求失败：\'+e)}}\nfunction scan(){api(\'/api/scan\',{})}\nfunction activate(){api(\'/api/activate\',{vid:$(\'vid\').value||null,pid:$(\'pid\').value||null,confirm:$(\'confirm\').checked})}\nfunction inject(command){api(\'/api/inject\',{command})}\nfunction swipeDir(d){const cx=screenW/2,cy=screenH/2,dx=screenW*0.35,dy=screenH*0.3;\n const m={up:[cx,cy+dy,cx,cy-dy],down:[cx,cy-dy,cx,cy+dy],left:[cx+dx,cy,cx-dx,cy],right:[cx-dx,cy,cx+dx,cy]}[d];\n inject({type:\'swipe\',x1:m[0],y1:m[1],x2:m[2],y2:m[3],durationMs:300})}\nfunction setOffset(){api(\'/api/offset\',{offsetX:+$(\'offX\').value,offsetY:+$(\'offY\').value})}\nfunction fivePoint(){toast(\'五点测试进行中，看手机落点…\');api(\'/api/calibrate/five-point\',{holdMs:+$(\'holdMs\').value})}\nasync function clearLogs(){await api(\'/api/logs/clear\',{});$(\'logs\').textContent=\'\';lastSeq=0;pullLogs()}\nfunction chanCard(name,ch){const st=ch.connected?(\'已连接 \'+fmtDur(ch.durationSeconds)):ch.reported?\'未连接\':\'未上报\';\n const extra=(ch.peer?(\'对端 \'+ch.peer+\'<br>\'):\'\')+(ch.heartbeatAgeSeconds!=null?(\'心跳 \'+Math.floor(ch.heartbeatAgeSeconds)+\'s 前<br>\'):\'\')+\n (ch.lastDisconnect?(\'上次断线 \'+ch.lastDisconnect.time+\' \'+ch.lastDisconnect.reason+\'<br>\'):\'\')+\'断线 \'+ch.disconnectCount+\' 次\';\n return \'<div class="card"><div class="num" style="font-size:19px">\'+name+\'</div><div class="lab">\'+st+\'</div><div class="extra">\'+extra+\'</div></div>\'}\nasync function refresh(){try{const r=await fetch(\'/api/status\');const d=await r.json();\n screenW=(d.screen&&d.screen.width)||1080;screenH=(d.screen&&d.screen.height)||2400;\n $(\'stateBadge\').textContent=\'状态 \'+d.state+(d.dryRun?\'（dry-run）\':\'\');\n $(\'stateBadge\').className=\'badge \'+(d.state===\'active\'?\'on\':\'warn\');\n $(\'clock\').textContent=(d.serverTime||\'\')+\' · 运行 \'+fmtDur(d.uptimeSeconds);\n const o=d.overview||{},ch=d.channels||{};\n $(\'cards\').innerHTML=\n  \'<div class="card"><div class="num">\'+(o.deviceCount??0)+\'</div><div class="lab">总设备（已扫描）</div><div class="extra">USB accessory 在线 \'+(o.usbOnline??0)+\' 台</div></div>\'+\n  chanCard(\'USB 通道\',ch.usb||{})+chanCard(\'WS network 通道\',ch.network||{})+chanCard(\'BLE 通道\',ch.ble||{})+\n  \'<div class="card"><div class="num">\'+(o.disconnectTotal??0)+\'</div><div class="lab">累计断线次数</div><div class="extra">\'+(o.usbExternal?\'serve-usb 进程占用 AOA，面板注入已禁用\':\'面板可激活注入\')+\'</div></div>\';\n const devs=d.devices||[];\n $(\'devices\').innerHTML=devs.length?(\'<table><tr><th>VID:PID</th><th>模式</th><th>产品</th><th>序列号</th><th>adb</th><th>HID</th></tr>\'+\n  devs.map(v=>\'<tr><td class="mono">\'+v.vid+\':\'+v.pid+\'</td><td><span class="pill \'+(v.accessory?\'on\':\'\')+\'">\'+(v.mode===\'accessory\'?\'配件 accessory\':\'普通 normal\')+\'</span></td><td>\'+(v.manufacturer||\'\')+\' \'+(v.product||\'\')+\'</td><td class="mono">\'+(v.serial||\'-\')+\'</td><td>\'+(v.adbInterface?\'accessory+adb\':\'-\')+\'</td><td>\'+(v.hidRegistered?\'<span class="pill on">已注册</span>\':\'未注册\')+\'</td></tr>\').join(\'\')+\'</table>\')\n  :\'<p class="hint">暂无设备。先刷新 USB 设备以纳管本机。</p>\';\n $(\'modes\').textContent=\'模式：\'+JSON.stringify(d.modes||{})+(d.lastError?\' · 最近错误：\'+d.lastError:\'\');\n const s=d.screen||{};\n $(\'calib\').innerHTML=\'生效尺寸 <b>\'+s.width+\'×\'+s.height+\'</b> · 来源 <b>\'+s.source+\'</b> · offset (\'+s.offsetX+\', \'+s.offsetY+\')\'+\n  (s.calibration?(\'<br>校准详情 <span class="mono">\'+JSON.stringify(s.calibration)+\'</span>\'):\'\');\n if(document.activeElement!==$(\'offX\'))$(\'offX\').value=s.offsetX||0;\n if(document.activeElement!==$(\'offY\'))$(\'offY\').value=s.offsetY||0;\n}catch(e){$(\'stateBadge\').textContent=\'状态获取失败\'}}\nasync function pullLogs(){try{const r=await fetch(\'/api/logs?limit=200&since=\'+lastSeq);const d=await r.json();\n if(d.logs&&d.logs.length){const el=$(\'logs\');\n  el.textContent+=d.logs.map(e=>\'#\'+e.seq+\' \'+e.time+\' [\'+e.event+\'] \'+(e.detail==null?\'\':JSON.stringify(e.detail))).join(\'\\n\')+\'\\n\';\n  if(el.textContent.length>60000)el.textContent=el.textContent.slice(-40000);\n  if($(\'follow\').checked)el.scrollTop=el.scrollHeight}\n lastSeq=d.nextSeq||lastSeq;$(\'logMeta\').textContent=\'已拉取至 #\'+lastSeq}catch(e){}}\nrefresh();pullLogs();setInterval(refresh,3000);setInterval(pullLogs,2000);\n</script></body></html>\n'
+_PANEL_HTML = r'''
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>hid-host 主控后台</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box}body{font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;margin:0;background:#f4f6f9;color:#1f2937}
+header{background:#1e293b;color:#fff;padding:14px 20px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+header h1{font-size:19px;margin:0}header .sub{font-size:12px;color:#94a3b8}
+.badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;background:#334155;color:#e2e8f0}
+.badge.on{background:#166534}.badge.warn{background:#92400e}
+main{max-width:1180px;margin:0 auto;padding:16px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:14px}
+.card{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:14px}
+.card .num{font-size:26px;font-weight:700}.card .lab{font-size:12px;color:#64748b;margin-top:2px}
+.card .extra{font-size:12px;color:#475569;margin-top:6px;word-break:break-all}
+section{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:16px;margin-bottom:14px}
+section h2{font-size:16px;margin:0 0 12px}section h2 .target{font-size:13px;color:#2563eb;font-weight:600}
+button{padding:8px 14px;margin:3px 4px 3px 0;border:1px solid #cbd5e1;border-radius:8px;background:#fff;cursor:pointer;font-size:14px}
+button:hover:not(:disabled){background:#f1f5f9}button.primary{background:#2563eb;color:#fff;border-color:#2563eb}
+button.danger{background:#dc2626;color:#fff;border-color:#dc2626}
+button:disabled{opacity:.45;cursor:not-allowed}
+button.small{padding:5px 10px;font-size:13px;margin:0}
+input,select{padding:7px 9px;border:1px solid #cbd5e1;border-radius:8px;font-size:14px}
+input[type=number]{width:96px}input[type=checkbox]{width:17px;height:17px;vertical-align:-3px}
+label{font-size:13px;color:#475569;margin-right:8px}
+.tablewrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:13px;min-width:720px}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid #e2e8f0;vertical-align:middle}
+th{color:#64748b;font-weight:600}.mono{font-family:ui-monospace,Menlo,monospace}
+tr.selected{background:#eff6ff}
+.pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;background:#e2e8f0;color:#475569}
+.pill.on{background:#dcfce7;color:#166534}.pill.off{background:#e5e7eb;color:#6b7280}
+.pill.warn{background:#fef3c7;color:#92400e}.pill.err{background:#fee2e2;color:#991b1b}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}
+.hint{font-size:12px;color:#64748b}.warn{color:#b91c1c}
+.banner{display:none;background:#fef3c7;border:1px solid #f59e0b;color:#92400e;border-radius:8px;padding:10px 12px;font-size:13px;margin:8px 0}
+.empty{border:1px dashed #cbd5e1;border-radius:8px;padding:22px;text-align:center;color:#64748b;font-size:14px}
+details{margin-top:10px}summary{cursor:pointer;font-size:13px;color:#475569}
+#logs{background:#0f172a;color:#dbeafe;border-radius:8px;padding:12px;height:300px;overflow:auto;font-family:ui-monospace,Menlo,monospace;font-size:12px;white-space:pre-wrap;word-break:break-all}
+#toast{position:fixed;right:16px;bottom:16px;background:#1e293b;color:#fff;padding:10px 16px;border-radius:8px;display:none;max-width:90vw;font-size:13px;z-index:9}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media(max-width:760px){.grid2{grid-template-columns:1fr}main{padding:10px}table{font-size:12px}}
+</style></head><body>
+<header>
+ <div><h1>hid-host 主控后台</h1><div class="sub">OTG / AOA HID · USB · WS · BLE 三通道 · 无鉴权（测试阶段，仅可信局域网）</div></div>
+ <div><span class="badge" id="stateBadge">状态 …</span> <span class="badge" id="clock">—</span></div>
+</header>
+<main>
+ <div class="cards" id="cards"></div>
+
+ <section><h2>设备</h2>
+  <div class="banner" id="extBanner">⚠ USB 通道进程（serve-usb）占用中：面板激活/注入已禁用。先停掉 serve-usb 再从面板操作，或继续通过 USB 通道注入。</div>
+  <div class="row">
+   <button class="primary" onclick="scan()">扫描 USB 设备</button>
+   <span class="hint" id="selInfo">已选 0 台</span>
+   <button id="batchActivate" onclick="batch('activate')">激活 / 注册 HID（选中）</button>
+   <button id="batchReset" class="danger" onclick="batch('reset')">重置（选中）</button>
+   <button id="batchStop" onclick="batch('stopAll')">stopAll（选中）</button>
+  </div>
+  <div id="devices"><div class="empty">正在自动扫描 USB 设备…</div></div>
+  <p class="hint" id="modes"></p>
+  <details><summary>高级：手动填写 VID/PID 激活</summary>
+   <div class="row">
+    <label>VID <input id="vid" placeholder="0x339b" style="width:96px"></label>
+    <label>PID <input id="pid" placeholder="0x107d" style="width:96px"></label>
+    <label class="warn"><input type="checkbox" id="confirm"> 手机在手边（激活切 accessory 可能断 adb）</label>
+    <button id="manualActivate" onclick="activateManual()">激活 / 注册 HID</button>
+   </div>
+  </details>
+ </section>
+
+ <div class="grid2">
+ <section><h2>手动操作 <span class="target" id="targetLabel1"></span></h2>
+  <p class="hint" id="manualHint"></p>
+  <div class="row"><label>X <input id="x" type="number" value="540"></label>
+   <label>Y <input id="y" type="number" value="1200"></label>
+   <button class="primary need-active" onclick="inject({type:'click',x:+x.value,y:+y.value})">点击</button>
+   <button class="need-active" onclick="inject({type:'doubleClick',x:+x.value,y:+y.value})">双击</button>
+   <button class="need-active" onclick="inject({type:'press',x:+x.value,y:+y.value,durationMs:600})">长按</button></div>
+  <div class="row">
+   <button class="need-active" onclick="swipeDir('up')">上滑</button><button class="need-active" onclick="swipeDir('down')">下滑</button>
+   <button class="need-active" onclick="swipeDir('left')">左滑</button><button class="need-active" onclick="swipeDir('right')">右滑</button>
+   <button class="need-active" onclick="inject({type:'openNotification'})">下拉通知栏</button></div>
+  <div class="row">
+   <button class="need-active" onclick="inject({type:'home'})">Home</button>
+   <button class="need-active" onclick="inject({type:'back'})">Back</button>
+   <button class="need-active" onclick="inject({type:'recents'})">Recents</button>
+   <button class="danger need-active" onclick="inject({type:'stopAll'})">stopAll 释放全部</button></div>
+  <div class="row"><label>按键 <input id="keyName" placeholder="enter / esc / tab" style="width:150px"></label>
+   <button class="need-active" onclick="inject({type:'key',key:keyName.value||'enter'})">发送按键</button>
+   <button class="need-active" onclick="inject({type:'paste'})">粘贴 Ctrl+V</button></div>
+  <div class="row"><label>文本 <input id="textVal" placeholder="ASCII 文本" style="width:200px"></label>
+   <button class="need-active" onclick="inject({type:'text',text:textVal.value})">逐字输入</button></div>
+  <p class="hint">HID 键盘不能直接输入中文：先在手机脚本里 setClip("哈哈哈") 写剪贴板，再点「粘贴 Ctrl+V」。</p>
+ </section>
+
+ <section><h2>坐标校准 <span class="target" id="targetLabel2"></span></h2>
+  <p id="calib" class="hint">—</p>
+  <div class="row"><label>offsetX <input id="offX" type="number" value="0"></label>
+   <label>offsetY <input id="offY" type="number" value="0"></label>
+   <button class="primary need-selected" onclick="setOffset()">下发 setOffset</button>
+   <button class="need-selected" onclick="offX.value=0;offY.value=0;setOffset()">清零</button></div>
+  <div class="row"><label>每点按住 ms <input id="holdMs" type="number" value="1200"></label>
+   <button class="need-active" onclick="fivePoint()">五点落点测试</button></div>
+  <p class="hint">绝对坐标 Digitizer（0–32767）。先开手机「指针位置」，跑五点看落点：四角同向偏 = offset 问题；越靠边偏越多 = 尺寸/校准来源问题。分辨率由手机 hello 自动上报，--screen-width/height 为手动覆盖。</p>
+ </section>
+ </div>
+
+ <section><h2>任务与实时日志</h2>
+  <div class="row">
+   <label><input type="checkbox" id="follow" checked> 跟随最新</label>
+   <button onclick="clearLogs()">清空日志</button>
+   <span class="hint" id="logMeta"></span></div>
+  <div id="logs"></div>
+ </section>
+</main>
+<div id="toast"></div>
+<script>
+const $=id=>document.getElementById(id);
+let lastSeq=0, screenW=1080, screenH=2400, devices=[], status={}, busy=false, autoScanned=false;
+const selected=new Set();
+function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',4200)}
+function fmtDur(s){if(s==null)return '-';s=Math.floor(s);return Math.floor(s/3600)+'h'+Math.floor(s%3600/60)+'m'+(s%60)+'s'}
+function devName(v){return ((v.manufacturer||'')+' '+(v.product||'')).trim()||'USB 设备'}
+function devLabel(v){return devName(v)+'（'+v.vid+':'+v.pid+' · '+(v.kind==='accessory'?'配件':v.kind==='phone'?'普通':'其他')+'）'}
+function devPayload(v){return {vid:v.vid,pid:v.pid,serial:v.serial||null}}
+function selectedDevices(){return devices.filter(v=>selected.has(v.id))}
+function target(){const s=selectedDevices();return s.length===1?s[0]:null}
+async function apiRaw(path,body){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+ const d=await r.json();if(!r.ok||d.ok===false)throw new Error(d.error||('HTTP '+r.status));return d}
+async function api(path,body,label){if(busy)return;busy=true;updateControls();
+ try{const d=await apiRaw(path,body);toast((label||'操作')+'成功');return d}
+ catch(e){toast((label||'操作')+'失败：'+e.message)}
+ finally{busy=false;await refresh();pullLogs()}}
+function scan(){return api('/api/scan',{},'扫描')}
+function activateManual(){api('/api/activate',{vid:$('vid').value||null,pid:$('pid').value||null,confirm:$('confirm').checked},'激活')}
+function confirmActivate(v){return confirm('对 '+devLabel(v)+' 执行「激活 / 注册 HID」？\n\n'+(v.kind==='accessory'?'设备已在 accessory 模式，将直接注册 HID。':'将切换手机到 accessory 模式，可能断开 adb；请确认手机在手边、能现场恢复。'))}
+async function rowAction(id){const v=devices.find(d=>d.id===id);if(!v||!v.action.enabled)return;
+ if(v.action.type==='reset'){if(confirm('重置 '+devLabel(v)+'？\n\n将 stopAll 释放全部触摸/按键并注销 HID。'))api('/api/reset',{device:devPayload(v)},'重置')}
+ else if(confirmActivate(v))api('/api/activate',{device:devPayload(v),confirm:true},'激活 / 注册 HID')}
+async function batch(kind){const sel=selectedDevices();if(!sel.length||busy)return;
+ const names=sel.map(devLabel).join('\n');
+ if(kind==='activate'&&!confirm('对已选 '+sel.length+' 台执行「激活 / 注册 HID」？\n'+names+'\n\n普通模式设备将切换 accessory，可能断开 adb；请确认手机在手边。'))return;
+ if(kind==='reset'&&!confirm('重置已选 '+sel.length+' 台？\n'+names+'\n\n将 stopAll 并注销 HID。'))return;
+ busy=true;updateControls();let ok=0,fail=[];
+ try{for(const v of sel){try{
+   if(kind==='activate')await apiRaw('/api/activate',{device:devPayload(v),confirm:true});
+   else if(kind==='reset')await apiRaw('/api/reset',{device:devPayload(v)});
+   else await apiRaw('/api/inject',{command:{type:'stopAll'},device:devPayload(v)});
+   ok++}catch(e){fail.push(devLabel(v)+'：'+e.message)}}}
+ finally{busy=false;await refresh();pullLogs()}
+ toast('批量操作完成：成功 '+ok+' 台'+(fail.length?'，失败 '+fail.length+' 台（'+fail[0]+'）':''))}
+function inject(command){const t=target();if(!t)return toast('请先勾选一台目标设备');
+ api('/api/inject',{command,device:devPayload(t)},'手动操作')}
+function swipeDir(d){const cx=screenW/2,cy=screenH/2,dx=screenW*0.35,dy=screenH*0.3;
+ const m={up:[cx,cy+dy,cx,cy-dy],down:[cx,cy-dy,cx,cy+dy],left:[cx+dx,cy,cx-dx,cy],right:[cx-dx,cy,cx+dx,cy]}[d];
+ inject({type:'swipe',x1:m[0],y1:m[1],x2:m[2],y2:m[3],durationMs:300})}
+function setOffset(){const t=target();if(!t)return toast('请先勾选一台目标设备');
+ api('/api/offset',{offsetX:+$('offX').value,offsetY:+$('offY').value,device:devPayload(t)},'setOffset')}
+function fivePoint(){const t=target();if(!t)return toast('请先勾选一台目标设备');
+ toast('五点测试进行中，看手机落点…');api('/api/calibrate/five-point',{holdMs:+$('holdMs').value,device:devPayload(t)},'五点测试')}
+async function clearLogs(){await api('/api/logs/clear',{},'清空日志');$('logs').textContent='';lastSeq=0;pullLogs()}
+function toggleSel(id,on){on?selected.add(id):selected.delete(id);renderDevices();updateControls()}
+function toggleAll(on){devices.forEach(v=>on?selected.add(v.id):selected.delete(v.id));renderDevices();updateControls()}
+function kindPill(v){if(v.kind==='accessory')return '<span class="pill on">配件 accessory</span>';
+ if(v.kind==='phone')return '<span class="pill warn">普通 normal</span>';
+ return '<span class="pill off">其他 USB</span>'}
+function renderDevices(){
+ const el=$('devices');
+ if(!devices.length){el.innerHTML='<div class="empty">暂无设备。插好 USB 线后点「扫描 USB 设备」纳管本机。</div>';return}
+ const allSel=devices.every(v=>selected.has(v.id));
+ el.innerHTML='<div class="tablewrap"><table><tr><th><input type="checkbox" '+(allSel?'checked':'')+' onchange="toggleAll(this.checked)" title="全选"></th><th>VID:PID</th><th>类型</th><th>产品</th><th>序列号</th><th>adb</th><th>HID</th><th>操作</th></tr>'+
+  devices.map(v=>{const a=v.action||{label:'-',enabled:false,reason:''};
+   return '<tr class="'+(selected.has(v.id)?'selected':'')+'"><td><input type="checkbox" '+(selected.has(v.id)?'checked':'')+' onchange="toggleSel(\''+esc(v.id)+'\',this.checked)"></td>'+
+   '<td class="mono">'+esc(v.vid)+':'+esc(v.pid)+'</td><td>'+kindPill(v)+'</td>'+
+   '<td>'+esc(devName(v))+'</td><td class="mono">'+esc(v.serial||'-')+'</td>'+
+   '<td>'+(v.adbInterface?'<span class="pill on">accessory+adb</span>':'<span class="pill off">-</span>')+'</td>'+
+   '<td>'+(v.hidRegistered?'<span class="pill on">已注册</span>':'<span class="pill off">未注册</span>')+'</td>'+
+   '<td><button class="small '+(a.type==='reset'?'danger':a.enabled?'primary':'')+'" '+(a.enabled&&!busy?'':'disabled')+' title="'+esc(a.reason||'')+'" onclick="rowAction(\''+esc(v.id)+'\')">'+esc(a.label)+'</button>'+
+   (a.enabled?'':'<div class="hint">'+esc(a.reason||'')+'</div>')+'</td></tr>'}).join('')+'</table></div>'}
+function updateControls(){
+ const sel=selectedDevices(),t=target(),ext=!!status.usbExternal,active=status.state==='active';
+ $('selInfo').textContent='已选 '+sel.length+' 台'+(t?' · 目标 '+devLabel(t):sel.length>1?' · 手动/校准需只选 1 台':'');
+ $('extBanner').style.display=ext?'block':'none';
+ $('batchActivate').disabled=busy||!sel.length||ext;
+ $('batchActivate').title=ext?'USB 通道进程占用中，先停 serve-usb':sel.length?'':'先勾选设备';
+ $('batchReset').disabled=busy||!sel.length;
+ $('batchStop').disabled=busy||!sel.length||!active;
+ $('manualActivate').disabled=busy||ext;
+ const label=t?'· 目标：'+devLabel(t):'· 未选目标设备';
+ $('targetLabel1').textContent=label;$('targetLabel2').textContent=label;
+ $('manualHint').textContent=ext?'USB 通道进程占用中，面板手动操作已禁用。':
+  !t?'先在设备列表勾选一台目标设备。':!active?'目标设备尚未激活，先点行内「激活 / 注册 HID」。':'操作将下发到目标设备。';
+ document.querySelectorAll('.need-active').forEach(b=>{b.disabled=busy||!t||!active||ext;
+  b.title=ext?'USB 通道进程占用中':!t?'先勾选目标设备':!active?'先激活目标设备':''});
+ document.querySelectorAll('.need-selected').forEach(b=>{b.disabled=busy||!t;
+  b.title=t?'':'先勾选目标设备'})}
+function chanCard(name,ch){const st=ch.connected?('已连接 '+fmtDur(ch.durationSeconds)):ch.reported?'未连接':'未上报';
+ const extra=(ch.peer?('对端 '+esc(ch.peer)+'<br>'):'')+(ch.heartbeatAgeSeconds!=null?('心跳 '+Math.floor(ch.heartbeatAgeSeconds)+'s 前<br>'):'')+
+ (ch.lastDisconnect?('上次断线 '+esc(ch.lastDisconnect.time)+' '+esc(ch.lastDisconnect.reason)+'<br>'):'')+'断线 '+ch.disconnectCount+' 次';
+ return '<div class="card"><div class="num" style="font-size:19px">'+name+'</div><div class="lab">'+st+'</div><div class="extra">'+extra+'</div></div>'}
+async function refresh(){try{const r=await fetch('/api/status');status=await r.json();
+ if(!status.scanned&&!autoScanned){autoScanned=true;try{await apiRaw('/api/scan',{})}catch(e){}
+  const r2=await fetch('/api/status');status=await r2.json()}
+ screenW=(status.screen&&status.screen.width)||1080;screenH=(status.screen&&status.screen.height)||2400;
+ $('stateBadge').textContent='状态 '+status.state+(status.dryRun?'（dry-run）':'');
+ $('stateBadge').className='badge '+(status.state==='active'?'on':'warn');
+ $('clock').textContent=(status.serverTime||'')+' · 运行 '+fmtDur(status.uptimeSeconds);
+ const o=status.overview||{},ch=status.channels||{};
+ $('cards').innerHTML=
+  '<div class="card"><div class="num">'+(o.deviceCount??0)+'</div><div class="lab">总设备（已扫描）</div><div class="extra">USB accessory 在线 '+(o.usbOnline??0)+' 台</div></div>'+
+  chanCard('USB 通道',ch.usb||{})+chanCard('WS network 通道',ch.network||{})+chanCard('BLE 通道',ch.ble||{})+
+  '<div class="card"><div class="num">'+(o.disconnectTotal??0)+'</div><div class="lab">累计断线次数</div><div class="extra">'+(o.usbExternal?'serve-usb 进程占用 AOA，面板注入已禁用':'面板可激活注入')+'</div></div>';
+ devices=status.devices||[];
+ const ids=new Set(devices.map(v=>v.id));
+ [...selected].forEach(id=>{if(!ids.has(id))selected.delete(id)});
+ if(!selected.size&&devices.length===1)selected.add(devices[0].id);
+ renderDevices();updateControls();
+ $('modes').textContent='模式：'+JSON.stringify(status.modes||{})+(status.lastError?' · 最近错误：'+status.lastError:'');
+ const s=status.screen||{};
+ $('calib').innerHTML='生效尺寸 <b>'+s.width+'×'+s.height+'</b> · 来源 <b>'+esc(s.source)+'</b> · offset ('+s.offsetX+', '+s.offsetY+')'+
+  (s.calibration?('<br>校准详情 <span class="mono">'+esc(JSON.stringify(s.calibration))+'</span>'):'');
+ if(document.activeElement!==$('offX'))$('offX').value=s.offsetX||0;
+ if(document.activeElement!==$('offY'))$('offY').value=s.offsetY||0;
+}catch(e){$('stateBadge').textContent='状态获取失败'}}
+async function pullLogs(){try{const r=await fetch('/api/logs?limit=200&since='+lastSeq);const d=await r.json();
+ if(d.logs&&d.logs.length){const el=$('logs');
+  el.textContent+=d.logs.map(e=>'#'+e.seq+' '+e.time+' ['+e.event+'] '+(e.detail==null?'':JSON.stringify(e.detail))).join('\n')+'\n';
+  if(el.textContent.length>60000)el.textContent=el.textContent.slice(-40000);
+  if($('follow').checked)el.scrollTop=el.scrollHeight}
+ lastSeq=d.nextSeq||lastSeq;$('logMeta').textContent='已拉取至 #'+lastSeq}catch(e){}}
+refresh();pullLogs();setInterval(refresh,3000);setInterval(pullLogs,2000);
+</script></body></html>
+'''
 
 
 def make_backend_server(host: str, port: int, manager: DeviceManager):
@@ -756,17 +1170,21 @@ def make_backend_server(host: str, port: int, manager: DeviceManager):
                 elif self.path == "/api/activate":
                     result = manager.activate(
                         vid=payload.get("vid"), pid=payload.get("pid"),
-                        confirm=bool(payload.get("confirm")))
+                        confirm=bool(payload.get("confirm")),
+                        device=payload.get("device"))
                 elif self.path == "/api/reset":
-                    result = manager.reset()
+                    result = manager.reset(device=payload.get("device"))
                 elif self.path == "/api/inject":
-                    result = manager.inject(payload.get("command"))
+                    result = manager.inject(payload.get("command"),
+                                            device=payload.get("device"))
                 elif self.path == "/api/offset":
-                    result = manager.set_offset(payload.get("offsetX"),
-                                                payload.get("offsetY"))
+                    result = manager.set_offset(
+                        payload.get("offsetX"), payload.get("offsetY"),
+                        device=payload.get("device"))
                 elif self.path == "/api/calibrate/five-point":
                     result = manager.five_point_test(
-                        payload.get("holdMs", 1200))
+                        payload.get("holdMs", 1200),
+                        device=payload.get("device"))
                 elif self.path == "/api/logs/clear":
                     result = manager.clear_logs()
                 elif self.path.startswith("/api/channels/"):

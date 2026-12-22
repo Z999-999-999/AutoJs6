@@ -1056,3 +1056,128 @@ class TestBleChannel(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestBackendRowActionsAndSelection(unittest.TestCase):
+    """Row activate/register/reset + checked-device target (biao:
+    设备列表后面直接点击激活/注册，勾选设备再操作)."""
+
+    def _manager_with(self, devices, dry_run=False):
+        manager = backend.DeviceManager(dry_run=dry_run, screen_w=1080,
+                                        screen_h=2400)
+        manager._devices = devices
+        manager._scanned = True
+        manager._state = "scanned"
+        return manager
+
+    _PHONE = {"vid": "339b", "pid": "107d", "accessory": False,
+              "manufacturer": "HONOR", "product": "RMO-AN00",
+              "serial": "S1", "deviceClass": "00",
+              "interfaceClasses": ["ff", "06"]}
+    _ACCESSORY = {"vid": "18d1", "pid": "2d01", "accessory": True,
+                  "manufacturer": "Google", "product": "Android",
+                  "serial": "S1", "deviceClass": "00",
+                  "interfaceClasses": ["ff"]}
+    _HUB = {"vid": "05e3", "pid": "0610", "accessory": False,
+            "manufacturer": "Genesys", "product": "USB Hub",
+            "serial": None, "deviceClass": "09",
+            "interfaceClasses": ["09"]}
+
+    def test_row_actions_by_kind(self):
+        manager = self._manager_with(
+            [dict(self._PHONE), dict(self._ACCESSORY), dict(self._HUB)])
+        rows = {r["vid"]: r for r in manager.status()["devices"]}
+        phone = rows["339b"]
+        self.assertEqual(phone["kind"], "phone")
+        self.assertEqual(phone["id"], "339b:107d:S1")
+        self.assertEqual(phone["action"]["type"], "activate")
+        self.assertTrue(phone["action"]["enabled"])
+        self.assertTrue(phone["activatable"])
+        acc = rows["18d1"]
+        self.assertEqual(acc["kind"], "accessory")
+        self.assertEqual(acc["action"]["type"], "register")
+        self.assertTrue(acc["action"]["enabled"])
+        hub = rows["05e3"]
+        self.assertEqual(hub["kind"], "other")
+        self.assertEqual(hub["action"]["type"], "none")
+        self.assertFalse(hub["action"]["enabled"])
+        self.assertIn("非手机", hub["action"]["reason"])
+        self.assertFalse(hub["activatable"])
+
+    def test_registered_row_offers_reset(self):
+        manager = backend.DeviceManager(dry_run=True, screen_w=1080,
+                                        screen_h=2400)
+        manager.scan()
+        manager.activate(confirm=True,
+                         device={"vid": "18d1", "pid": "2d01",
+                                 "serial": "0001"})
+        row = manager.status()["devices"][0]
+        self.assertTrue(row["hidRegistered"])
+        self.assertEqual(row["action"]["type"], "reset")
+        self.assertTrue(row["action"]["enabled"])
+
+    def test_external_serve_usb_disables_row_action_up_front(self):
+        manager = self._manager_with([dict(self._ACCESSORY)])
+        manager.report_channel("usb", "connected", peer="aoa-bulk")
+        status = manager.status()
+        self.assertTrue(status["usbExternal"])
+        row = status["devices"][0]
+        self.assertFalse(row["action"]["enabled"])
+        self.assertIn("占用", row["action"]["label"])
+        self.assertIn("serve-usb", row["action"]["reason"])
+        with self.assertRaises(backend.BackendError):
+            manager.activate(confirm=True,
+                             device={"vid": "18d1", "pid": "2d01"})
+
+    def test_activate_with_row_vid_pid_and_device_target(self):
+        # Bare hex row ids parse; non-phone target is refused before
+        # any USB switch is attempted.
+        manager = self._manager_with([dict(self._HUB)])
+        with self.assertRaises(backend.BackendError) as ctx:
+            manager.activate(confirm=True,
+                             device={"vid": "05e3", "pid": "0610"})
+        self.assertIn("非手机", str(ctx.exception))
+        with self.assertRaises(backend.BackendError) as ctx:
+            manager.activate(confirm=True,
+                             device={"vid": "339b", "pid": "107d"})
+        self.assertIn("不在最近扫描列表", str(ctx.exception))
+        dry = backend.DeviceManager(dry_run=True, screen_w=1080,
+                                    screen_h=2400)
+        dry.scan()
+        result = dry.activate(vid="18d1", pid="2d01", confirm=True)
+        self.assertEqual(result["state"], "active")
+
+    def test_selected_target_validation_for_ops(self):
+        manager = backend.DeviceManager(dry_run=True, screen_w=1080,
+                                        screen_h=2400)
+        manager.scan()
+        target = {"vid": "18d1", "pid": "2d01", "serial": "0001"}
+        # Offset can be stored for the checked device pre-activation.
+        self.assertEqual(
+            manager.set_offset(1, 2, device=target)["offsetX"], 1)
+        with self.assertRaises(backend.BackendError):
+            manager.set_offset(1, 2, device={"vid": "339b",
+                                             "pid": "107d"})
+        manager.activate(confirm=True, device=target)
+        self.assertTrue(manager.inject(
+            {"type": "click", "x": 1, "y": 2}, device=target)["ok"])
+        self.assertEqual(manager.reset(device=target)["state"],
+                         "scanned")
+        # Normal-mode checked device: inject explains activate first.
+        phone_mgr = self._manager_with([dict(self._PHONE)])
+        with self.assertRaises(backend.BackendError) as ctx:
+            phone_mgr.inject({"type": "click", "x": 1, "y": 2},
+                             device={"vid": "339b", "pid": "107d",
+                                     "serial": "S1"})
+        self.assertIn("尚未激活", str(ctx.exception))
+
+    def test_panel_has_selection_batch_and_row_actions(self):
+        page = backend._PANEL_HTML
+        for marker in ("已选", "batchActivate", "rowAction",
+                       "toggleAll", "need-active", "need-selected",
+                       "USB 通道进程（serve-usb）占用中",
+                       "正在自动扫描", "autoScanned",
+                       "高级：手动填写 VID/PID"):
+            self.assertIn(marker, page)
+        self.assertNotIn("http://cdn", page)
+        self.assertNotIn("https://cdn", page)

@@ -354,9 +354,12 @@ def _import_pyusb():
 def scan_usb_devices() -> list:
     """List USB devices for the host backend panel (scan step).
 
-    Returns [{vid, pid, accessory, manufacturer, product, serial}] with
-    hex-string ids; string descriptors are best-effort (permission or
-    no-string devices yield None).  Raises AoaError if pyusb is missing.
+    Returns [{vid, pid, accessory, manufacturer, product, serial,
+    deviceClass, interfaceClasses, bus, address}] with hex-string ids;
+    string descriptors are best-effort (permission or no-string devices
+    yield None).  The class fields let the panel tell a phone (ADB/MTP/
+    vendor-specific interfaces) from a hub/keyboard/storage stick.
+    Raises AoaError if pyusb is missing.
     """
     usb_core, usb_util = _import_pyusb()
     devices = []
@@ -368,6 +371,13 @@ def scan_usb_devices() -> list:
                 return usb_util.get_string(dev, index)
             except Exception:
                 return None
+        interface_classes = []
+        try:
+            for cfg in dev:
+                for intf in cfg:
+                    interface_classes.append("%02x" % intf.bInterfaceClass)
+        except Exception:
+            interface_classes = []
         devices.append({
             "vid": "%04x" % dev.idVendor,
             "pid": "%04x" % dev.idProduct,
@@ -376,6 +386,10 @@ def scan_usb_devices() -> list:
             "manufacturer": _string(getattr(dev, "iManufacturer", 0)),
             "product": _string(getattr(dev, "iProduct", 0)),
             "serial": _string(getattr(dev, "iSerialNumber", 0)),
+            "deviceClass": "%02x" % getattr(dev, "bDeviceClass", 0),
+            "interfaceClasses": sorted(set(interface_classes)),
+            "bus": getattr(dev, "bus", None),
+            "address": getattr(dev, "address", None),
         })
     return devices
 
