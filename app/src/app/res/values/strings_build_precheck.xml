@@ -18,7 +18,7 @@
     <string name="text_feature_packaging_precheck_tick_hint">Feature ticks (pre-ticked from the script scan; adjust, then apply):</string>
     <string name="text_feature_packaging_precheck_tick_ocr">OCR (PP-OCRv6)</string>
     <string name="text_feature_packaging_precheck_tick_yolo">YOLO object detection</string>
-    <string name="text_feature_packaging_precheck_tick_hid">HID input (USB direct + WebSocket remote)</string>
+    <string name="text_feature_packaging_precheck_tick_hid">HID input (USB direct + WebSocket remote + Bluetooth BLE)</string>
     <string name="text_feature_packaging_precheck_apply_ticks">Apply ticks and continue</string>
     <string name="text_feature_packaging_precheck_applied_ticks">Feature ticks saved to project.json</string>
     <string name="text_feature_selection_title">Feature selection (OCR / YOLO / HID)</string>
