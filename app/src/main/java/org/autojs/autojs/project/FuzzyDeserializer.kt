@@ -91,30 +91,49 @@ class FuzzyDeserializer<T> @JvmOverloads constructor(
             throw IllegalArgumentException("Conflicting keys for \"$canonicalKey\": $keys")
         }
 
-        val matched = matchedJsonEntries.lastOrNull() ?: return
-        val (jsonKey, jsonValue, isReversed) = matched
-
-        // Record the original key for later serialization if the target supports it.
-        // zh-CN: 如果目标对象支持记录, 则记录原始 key, 用于后续写回时保留原 key.
-        if (instance is OriginalJsonKeyAware) {
-            instance.recordOriginalJsonKey(canonicalKey, jsonKey, isReversed)
-        }
-
-        when {
-            deserializedAnnotation != null -> {
-                handleDeserializedMethod(field, instance, jsonValue, deserializedAnnotation)
-            }
-            field.type == Boolean::class.javaPrimitiveType || field.type == Boolean::class.java -> {
-                if (jsonValue.isJsonPrimitive && jsonValue.asJsonPrimitive.isBoolean) {
-                    val value = jsonValue.asBoolean
-                    field.set(instance, if (isReversed) !value else value)
+        // Try matched entries from last to first. An alias key may carry a value of an
+        // incompatible shape owned by another feature (e.g. project.json `features` is the
+        // OCR/YOLO/HID selection object, while `useFeatures` lists script feature names);
+        // such an entry must not fail the whole parse, so fall back to an earlier matched
+        // entry, and finally to the field default.
+        // zh-CN: 从最后一个匹配项往前尝试. 别名 key 可能携带属于其他功能的不兼容形状
+        // (例如 project.json 的 `features` 是 OCR/YOLO/HID 勾选对象, 而 `useFeatures`
+        // 是脚本功能名列表); 这种条目不能让整个解析失败, 应回退到更早的匹配项,
+        // 最后回退到字段默认值.
+        for ((jsonKey, jsonValue, isReversed) in matchedJsonEntries.asReversed()) {
+            val applied = try {
+                when {
+                    deserializedAnnotation != null -> {
+                        handleDeserializedMethod(field, instance, jsonValue, deserializedAnnotation)
+                        true
+                    }
+                    field.type == Boolean::class.javaPrimitiveType || field.type == Boolean::class.java -> {
+                        if (jsonValue.isJsonPrimitive && jsonValue.asJsonPrimitive.isBoolean) {
+                            val value = jsonValue.asBoolean
+                            field.set(instance, if (isReversed) !value else value)
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    else -> {
+                        if (!jsonValue.isJsonNull) {
+                            val value = context?.deserialize<Any>(jsonValue, field.genericType)
+                            field.set(instance, value)
+                        }
+                        true
+                    }
                 }
+            } catch (e: Exception) {
+                false
             }
-            else -> {
-                if (!jsonValue.isJsonNull) {
-                    val value = context?.deserialize<Any>(jsonValue, field.genericType)
-                    field.set(instance, value)
+            if (applied) {
+                // Record the original key for later serialization if the target supports it.
+                // zh-CN: 如果目标对象支持记录, 则记录原始 key, 用于后续写回时保留原 key.
+                if (instance is OriginalJsonKeyAware) {
+                    instance.recordOriginalJsonKey(canonicalKey, jsonKey, isReversed)
                 }
+                return
             }
         }
     }

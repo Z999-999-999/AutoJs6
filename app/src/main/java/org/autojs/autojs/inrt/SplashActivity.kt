@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.autojs.autojs.inrt.autojs.AutoJs
 import org.autojs.autojs.inrt.launch.GlobalProjectLauncher
+import org.autojs.autojs.project.LaunchConfig
 import org.autojs.autojs.project.ProjectConfig
 import org.autojs.autojs6.R
 import org.autojs.autojs6.databinding.ActivitySplashInrtBinding
@@ -38,7 +39,11 @@ class SplashActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val projectConfig = ProjectConfig.fromAssets(this, ProjectConfig.configFileOfDir("project"))
-        val launchConfig = projectConfig.launchConfig
+        // A packaged app must not crash on launch when its project.json cannot be parsed;
+        // fall back to the default launch config and let the launcher surface the error.
+        // zh-CN: 打包应用的 project.json 解析失败时不能启动崩溃; 回退默认启动配置,
+        // 由启动器把错误呈现出来.
+        val launchConfig = projectConfig?.launchConfig ?: LaunchConfig()
 
         val shouldHideMainPage = Pref.shouldHideLogs() || !launchConfig.isLogsVisible
         val shouldShowSplash = launchConfig.isSplashVisible && !shouldHideMainPage
