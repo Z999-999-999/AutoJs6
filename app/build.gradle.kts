@@ -2486,21 +2486,30 @@ afterEvaluate {
 // 2. lintVitalAnalyzeInrtReleaseObfuscated crashes inside lint itself
 //    (findFirCompiledSymbol on the new build type's source set); the plain
 //    release variant already runs lint vital, so skip it for the twin.
-gradle.taskGraph.whenReady {
-    // Reflective by name only: resolving every file collection of the task
-    // breaks artifact transforms; the R8 classpath property name is
-    // AGP-internal and differs across versions.
-    tasks.findByName("minifyInrtReleaseObfuscatedWithR8")?.let { task ->
+// Filter in doFirst (execution time, right before the R8 worker reads its
+// inputs) and log what was found: filtering at taskGraph.whenReady did not
+// take effect (CI runs 51298273776, 51306008809).
+tasks.matching { it.name == "minifyInrtReleaseObfuscatedWithR8" }.configureEach {
+    doFirst {
+        val task = this
         task.javaClass.methods
-            .filter { it.parameterCount == 0 && it.name.contains("Classpath", ignoreCase = true) }
-            .forEach { getter ->
-            val value = getter?.let { runCatching { it.invoke(task) }.getOrNull() }
-            if (value is org.gradle.api.file.ConfigurableFileCollection &&
-                value.files.any { it.name.startsWith("gradle-api") }
-            ) {
-                value.setFrom(value.files.filter { !it.name.startsWith("gradle-api") })
+            .filter {
+                it.parameterCount == 0 && it.name.startsWith("get") &&
+                    listOf("classpath", "boot", "referenced", "library", "compile")
+                        .any { key -> it.name.contains(key, ignoreCase = true) }
             }
-        }
+            .forEach { getter ->
+                val value = runCatching { getter.invoke(task) }.getOrNull()
+                if (value is org.gradle.api.file.ConfigurableFileCollection) {
+                    val gradleApi = value.files.filter { it.name.startsWith("gradle-api") }
+                    logger.lifecycle(
+                        "R8 classpath filter: ${getter.name} files=${value.files.size} gradleApi=$gradleApi",
+                    )
+                    if (gradleApi.isNotEmpty()) {
+                        value.setFrom(value.files.filter { !it.name.startsWith("gradle-api") })
+                    }
+                }
+            }
     }
 }
 tasks.matching { it.name.startsWith("lintVital") && it.name.endsWith("InrtReleaseObfuscated") }
