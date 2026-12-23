@@ -163,9 +163,17 @@ class CloudSettingsActivity : Activity() {
         root.addView(foregroundCheck)
 
         connectButton = Button(this).apply {
-            setOnClickListener { toggleConnection() }
+            text = "保存并连接"
+            setOnClickListener { saveAndConnect() }
         }
         root.addView(connectButton)
+        root.addView(Button(this).apply {
+            text = "断开连接"
+            setOnClickListener {
+                CloudRuntime.disconnect(this@CloudSettingsActivity)
+                refreshStatus()
+            }
+        })
 
         root.addView(Button(this).apply {
             text = "忽略电池优化（长驻推荐）"
@@ -177,7 +185,13 @@ class CloudSettingsActivity : Activity() {
                 "手动断开后自动/开机连接暂停，直到再次手动连接。",
         ))
 
-        setContentView(ScrollView(this).apply { addView(root) })
+        window.setSoftInputMode(
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
+        )
+        setContentView(ScrollView(this).apply {
+            isFillViewport = true
+            addView(root)
+        })
         requestNotificationPermissionIfNeeded()
     }
 
@@ -214,13 +228,6 @@ class CloudSettingsActivity : Activity() {
         headerView.text = deviceLabel + " · " + CloudSettings.deviceId(this) +
             " · " + if (CloudRuntime.isConnected) "网络正常" else "未连接"
         renderTaskList()
-        connectButton.text = if (CloudRuntime.connectionState ==
-            CloudClient.State.DISCONNECTED
-        ) {
-            "保存并连接"
-        } else {
-            "断开连接"
-        }
     }
 
     private fun renderTaskList() {
@@ -263,13 +270,16 @@ class CloudSettingsActivity : Activity() {
         }
     }
 
-    private fun toggleConnection() {
-        if (CloudRuntime.connectionState != CloudClient.State.DISCONNECTED) {
-            CloudRuntime.disconnect(this)
-            refreshStatus()
-            return
+    private fun saveAndConnect() {
+        // Always save + (re)connect with the fields as shown, even
+        // while reconnecting with stale settings.
+        var serverUrl = serverUrlInput.text.toString().trim()
+            .replace("：", ":").replace("。", ".").replace("，", ",")
+            .replace(" ", "")
+        if (serverUrl.isNotEmpty() && !serverUrl.contains("://")) {
+            serverUrl = "ws://$serverUrl"
         }
-        val serverUrl = serverUrlInput.text.toString().trim()
+        serverUrlInput.setText(serverUrl)
         if (serverUrl.isEmpty()) {
             Toast.makeText(this, "请先填写中控地址", Toast.LENGTH_SHORT).show()
             return
