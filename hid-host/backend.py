@@ -2005,10 +2005,23 @@ class DeviceManager:
             raise BackendError(str(exc))
 
     def _cloud_state_changed(self, state):
-        # CloudManager callback (outside its lock): persist pairing
-        # codes + device-token hashes with the rest of panel state.
-        with self._lock:
-            self._save_auto_state_locked()
+        # CloudManager callback: it may run while the cloud lock is
+        # held, so never take the backend lock here (lock inversion
+        # with status(), which holds backend -> cloud). Write the
+        # state file directly from the snapshot we were handed.
+        if not self.state_file:
+            return
+        try:
+            with open(self.state_file, "w", encoding="utf-8") as fh:
+                json.dump({"autoHid": self.auto_hid,
+                           "autoApp": self.auto_app,
+                           "wsToken": self.ws_token,
+                           "wsNoToken": self.ws_no_token,
+                           "cloudToken": self.cloud_token,
+                           "cloudNoToken": self.cloud_no_token,
+                           "cloudAuth": state}, fh)
+        except Exception:
+            pass
 
     def cloud_create_pairing(self, payload: dict) -> dict:
         cloud = self._require_cloud()
