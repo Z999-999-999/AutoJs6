@@ -832,16 +832,6 @@ androidComponents {
     }
 }
 
-android {
-    sourceSets {
-        // Same release-only sources as the plain release build type
-        // (the LeakCanary no-op stub main code references).
-        getByName(buildTypeReleaseObfuscated) {
-            java.directories.add("src/release/java")
-        }
-    }
-}
-
 androidComponents {
     onVariants { variant ->
         val packageRoomSchemas = tasks.register<PackageRoomSchemasTask>("package${variant.name.asGradleTaskNamePart()}RoomSchemaAssets") {
@@ -2044,6 +2034,15 @@ android {
             )
             matchingFallbacks += buildTypeRelease
             niceSigningConfig?.let { signingConfig = it }
+        }
+    }
+
+    sourceSets {
+        // Same release-only sources as the plain release build type
+        // (the LeakCanary no-op stub main code references). Declared
+        // after buildTypes so the source set exists.
+        getByName(buildTypeReleaseObfuscated) {
+            java.directories.add("src/release/java")
         }
     }
 
