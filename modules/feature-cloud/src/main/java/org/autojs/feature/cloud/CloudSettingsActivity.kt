@@ -37,6 +37,7 @@ class CloudSettingsActivity : Activity() {
     private lateinit var statusView: TextView
     private lateinit var serverUrlInput: EditText
     private lateinit var tokenInput: EditText
+    private lateinit var pairingInput: EditText
     private lateinit var deviceNameInput: EditText
     private lateinit var groupInput: EditText
     private lateinit var heartbeatInput: EditText
@@ -94,7 +95,33 @@ class CloudSettingsActivity : Activity() {
         }
         root.addView(serverUrlInput)
 
-        root.addView(label("Token（可空，仅可信局域网）"))
+        val pairedOwner = CloudSettings.pairedOwner(this)
+        val hasDeviceToken = CloudSettings.loadDeviceToken(this).isNotEmpty()
+        root.addView(label(
+            if (hasDeviceToken) {
+                "已配对" + (if (pairedOwner.isNotEmpty()) "（用户 $pairedOwner）" else "") +
+                    "，设备 token 自动续期，无需再填配对码"
+            } else {
+                "未配对：在中控面板生成配对码后填入"
+            },
+        ))
+        root.addView(label("配对码（首次配对/换用户后台时填）"))
+        pairingInput = input("如 AB3K9XYZ").apply { setText(settings.pairingCode) }
+        root.addView(pairingInput)
+        root.addView(Button(this).apply {
+            text = "重新配对（清除本机设备 token）"
+            setOnClickListener {
+                CloudSettings.clearDeviceToken(this@CloudSettingsActivity)
+                pairingInput.setText("")
+                Toast.makeText(
+                    this@CloudSettingsActivity,
+                    "已清除，填新地址+配对码后保存并连接",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        })
+
+        root.addView(label("高级：旧共享 Token（可空，兼容旧方式）"))
         tokenInput = input("token").apply { setText(settings.token) }
         root.addView(tokenInput)
 
@@ -202,6 +229,7 @@ class CloudSettingsActivity : Activity() {
             CloudConnectionSettings(
                 serverUrl = serverUrl,
                 token = tokenInput.text.toString().trim(),
+                pairingCode = pairingInput.text.toString().trim().uppercase(),
                 deviceName = deviceNameInput.text.toString().trim(),
                 group = groupInput.text.toString().trim(),
                 autoStart = autoStartCheck.isChecked,
