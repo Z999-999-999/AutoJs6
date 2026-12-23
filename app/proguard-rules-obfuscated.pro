@@ -27,6 +27,9 @@
 -dontwarn com.pushtorefresh.storio.**
 -dontwarn java.lang.invoke.*
 -dontwarn **$$Lambda$*
+# Optional deps not packaged in inrt (R8 missing-class, CI 51318062999)
+-dontwarn org.joda.convert.**
+-dontwarn org.slf4j.impl.**
 
 # Rhino engine: scripts and host code reflect over it by name.
 -keep class org.mozilla.javascript.** { *; }
