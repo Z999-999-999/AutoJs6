@@ -153,6 +153,12 @@ class CloudTaskQueue(
     @Synchronized
     fun record(taskId: String): Record? = records[taskId]
 
+    /** Recent tasks for the device task-list UI, newest first. */
+    @Synchronized
+    fun records(): List<Record> = records.values.sortedByDescending {
+        maxOf(it.enqueuedAtMs, it.startedAtMs, it.finishedAtMs)
+    }
+
     @Synchronized
     fun running(): Record? = runningId?.let { records[it] }
 
@@ -209,6 +215,9 @@ class CloudTaskQueue(
                 "requires" to record.task.requires,
                 "timeoutMs" to record.task.timeoutMs,
                 "expireAt" to record.task.expireAt,
+                "scheduleType" to record.task.scheduleType,
+                "scheduleNextRunAt" to record.task.scheduleNextRunAt,
+                "scheduleEnabled" to record.task.scheduleEnabled,
             )
         },
     )
@@ -245,6 +254,9 @@ class CloudTaskQueue(
                     timeoutMs = CloudJson.longOf(map, "timeoutMs")
                         ?: CloudProtocol.DEFAULT_TASK_TIMEOUT_MS,
                     expireAt = CloudJson.longOf(map, "expireAt") ?: 0L,
+                    scheduleType = CloudJson.stringOf(map, "scheduleType") ?: "",
+                    scheduleNextRunAt = CloudJson.longOf(map, "scheduleNextRunAt") ?: 0L,
+                    scheduleEnabled = map["scheduleEnabled"] as? Boolean ?: false,
                 ),
                 status = status,
                 progress = CloudJson.doubleOf(map, "progress"),
