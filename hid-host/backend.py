@@ -308,7 +308,8 @@ class DeviceManager:
                             else "cloud.py 不可用，云控已禁用")
         self.cloud = (CloudManager(
             token=self.cloud_token, no_token=self.cloud_no_token,
-            on_event=self._cloud_event) if CloudManager else None)
+            on_event=self._cloud_event,
+            on_state_change=self._cloud_state_changed) if CloudManager else None)
         # Persisted panel state (auto switches + WS token) loads last:
         # _load_auto_state reads self.ws_token, so it must run after the
         # WS fields above exist. Loading earlier raised AttributeError,
@@ -1320,6 +1321,8 @@ class DeviceManager:
                 self.ws_no_token = True
             if not self.cloud_token and data.get("cloudToken"):
                 self.cloud_token = data["cloudToken"]
+            if self.cloud is not None and data.get("cloudAuth"):
+                self.cloud.import_state(data["cloudAuth"])
             if not cloud_token_explicit \
                     and not cloud_no_token_explicit \
                     and data.get("cloudNoToken"):
@@ -1337,7 +1340,9 @@ class DeviceManager:
                            "wsToken": self.ws_token,
                            "wsNoToken": self.ws_no_token,
                            "cloudToken": self.cloud_token,
-                           "cloudNoToken": self.cloud_no_token}, fh)
+                           "cloudNoToken": self.cloud_no_token,
+                           "cloudAuth": (self.cloud.export_state()
+                                         if self.cloud else None)}, fh)
         except Exception:
             pass
 
@@ -1841,9 +1846,9 @@ class DeviceManager:
                         "签名，见云控设计稿 §7）"),
             "clients": counts.get("online", 0),
             "error": self.cloud_error,
-            "phoneHint": "手机打包勾选「云控」或本体云控设置里填上面"
-                         "的 ws://局域网IP:端口 与 token，启动后自动"
-                         "注册到下方设备列表",
+            "phoneHint": "手机只填中控地址 + 配对码（下方生成），"
+                         "首次配对后自动保存设备 token 并续期；"
+                         "旧共享 token 仍可连接并自动迁移",
         }
 
     def _cloud_status_locked(self) -> dict:
@@ -1994,6 +1999,36 @@ class DeviceManager:
         try:
             return cloud.task_logs(task_id, device_id=device_id,
                                    after_seq=after_seq, limit=limit)
+        except CloudError as exc:
+            raise BackendError(str(exc))
+
+    def _cloud_state_changed(self, state):
+        # CloudManager callback (outside its lock): persist pairing
+        # codes + device-token hashes with the rest of panel state.
+        with self._lock:
+            self._save_auto_state_locked()
+
+    def cloud_create_pairing(self, payload: dict) -> dict:
+        cloud = self._require_cloud()
+        try:
+            return cloud.create_pairing_code(
+                owner=payload.get("owner") or "default",
+                ttl_hours=payload.get("ttlHours") or 24,
+                max_uses=payload.get("maxUses") or 1)
+        except (CloudError, ValueError, TypeError) as exc:
+            raise BackendError(str(exc))
+
+    def cloud_delete_pairing(self, payload: dict) -> dict:
+        cloud = self._require_cloud()
+        try:
+            return cloud.delete_pairing_code(payload.get("id"))
+        except CloudError as exc:
+            raise BackendError(str(exc))
+
+    def cloud_revoke_device(self, payload: dict) -> dict:
+        cloud = self._require_cloud()
+        try:
+            return cloud.revoke_device(payload.get("deviceId"))
         except CloudError as exc:
             raise BackendError(str(exc))
 
@@ -2971,7 +3006,17 @@ details{margin-top:10px}summary{cursor:pointer;font-size:13px;color:#475569}
    <button onclick="regenCloudToken()">生成新云控 token</button>
    <button onclick="if(confirm('关闭云控 token？同局域网任何人都能冒充设备连入接收任务，仅可信局域网可用。'))noCloudToken()">关闭云控 token（仅可信局域网）</button>
   </div>
-  <div id="cloudDevices"><div class="empty">暂无云控设备注册。手机打包勾选「云控」并填上面的地址/token 后启动，即会出现在这里。</div></div>
+  <h3 style="font-size:14px;margin:14px 0 6px">设备配对（配对码）</h3>
+  <div class="row">
+   <label>用户 <input id="pairOwner" value="default" style="width:120px"></label>
+   <label>有效期(小时) <input id="pairTtl" type="number" value="24" style="width:70px"></label>
+   <label>可用次数 <input id="pairUses" type="number" value="1" style="width:70px"></label>
+   <button class="primary" onclick="createPairing()">生成配对码</button>
+   <span class="hint" id="pairCodeOut"></span>
+  </div>
+  <div id="pairingCodes"></div>
+  <div id="pairedDevices"></div>
+  <div id="cloudDevices"><div class="empty">暂无云控设备注册。手机填中控地址+配对码后启动，即会出现在这里。</div></div>
   <h3 style="font-size:14px;margin:14px 0 6px">下发任务（inline 源码）</h3>
   <div class="row">
    <label>目标 <select id="cloudTargetType" onchange="cloudTargetTypeChanged()">
@@ -3074,6 +3119,10 @@ function noWsToken(){api('/api/ws/token',{noToken:true},'关闭 WS token')}
 let cloudLogTask=null;
 function regenCloudToken(){if(confirm('生成新云控 token？已连接手机需改填新 token 重连。'))api('/api/cloud/token',{regenerate:true},'生成云控 token')}
 function noCloudToken(){api('/api/cloud/token',{noToken:true},'关闭云控 token')}
+async function createPairing(){const d=await apiRaw('/api/cloud/pairing',{owner:$('pairOwner').value||'default',ttlHours:+$('pairTtl').value||24,maxUses:+$('pairUses').value||1}).catch(e=>{toast('生成配对码失败：'+e.message);return null});
+ if(d){$('pairCodeOut').innerHTML='配对码（只显示一次）：<b class="mono" style="font-size:18px">'+esc(d.code)+'</b> · 用户 '+esc(d.owner)+' · 到期 '+esc(d.expiresAt);await refresh()}}
+async function deletePairing(id){if(confirm('作废该配对码？'))api('/api/cloud/pairing/delete',{id},'作废配对码')}
+async function revokeCloudDevice(deviceId){if(confirm('吊销该设备 token？设备需重新配对才能连接。'))api('/api/cloud/device/revoke',{deviceId},'吊销设备')}
 function cloudTargetTypeChanged(){const t=$('cloudTargetType').value;
  $('cloudDeviceWrap').style.display=t==='device'?'':'none';
  $('cloudGroupWrap').style.display=t==='group'?'':'none'}
@@ -3104,6 +3153,12 @@ function cloudStatusPill(st){const m={pending:['warn','待发（离线排队）'
 function renderCloud(){const c=status.cloud||{};const el=$('cloudInfo');if(!el)return;
  el.innerHTML=c.running?('云控服务运行中：<b class="mono">'+esc(c.address||'')+'</b>'+(c.addresses&&c.addresses.length>1?'（另：'+esc(c.addresses.slice(1).join('、'))+'）':'')+' · token：<b class="mono">'+esc(c.tokenSet?c.token:'（未设置）')+'</b> · 在线设备 '+(c.clients||0)+' 台<br><span class="warn">'+esc(c.warning||'')+'</span><br>'+esc(c.phoneHint||''))
   :'云控服务未运行'+(c.error?'：'+esc(c.error):'（--no-cloud 已关闭或尚未启动）')+'<br><span class="warn">'+esc(c.warning||'')+'</span>';
+ const pcs=c.pairingCodes||[];
+ $('pairingCodes').innerHTML=pcs.length?'<div class="tablewrap"><table style="min-width:640px"><tr><th>配对码</th><th>用户</th><th>到期</th><th>已用/上限</th><th>状态</th><th>操作</th></tr>'+
+  pcs.map(x=>'<tr><td class="mono">••••••••</td><td>'+esc(x.owner)+'</td><td>'+esc(x.expiresAt)+'</td><td>'+x.usedCount+'/'+x.maxUses+'</td><td>'+(x.active?'<span class="pill on">可用</span>':'<span class="pill off">失效</span>')+'</td><td><button class="small danger" onclick="deletePairing(\''+esc(x.id)+'\')">作废</button></td></tr>').join('')+'</table></div>':'<div class="empty">暂无配对码</div>';
+ const pds=c.pairedDevices||[];
+ $('pairedDevices').innerHTML=pds.length?'<div class="tablewrap"><table style="min-width:640px"><tr><th>已配对设备</th><th>用户</th><th>token 到期</th><th>状态</th><th>操作</th></tr>'+
+  pds.map(x=>'<tr><td class="mono">'+esc(x.deviceId)+'</td><td>'+esc(x.owner||'')+'</td><td>'+esc(x.expiresAt||'-')+'</td><td>'+(x.revoked?'<span class="pill err">已吊销</span>':'<span class="pill on">已配对</span>')+'</td><td>'+(x.revoked?'':'<button class="small danger" onclick="revokeCloudDevice(\''+esc(x.deviceId)+'\')">吊销</button>')+'</td></tr>').join('')+'</table></div>':'';
  const devs=c.devices||[];
  $('cloudDevices').innerHTML=devs.length?'<div class="tablewrap"><table style="min-width:760px"><tr><th>设备</th><th>分组</th><th>状态</th><th>能力</th><th>型号 / 版本</th><th>当前任务 / 队列</th><th>最后心跳</th></tr>'+
   devs.map(d=>'<tr><td>'+esc(d.deviceName||d.model||'云控手机')+'<br><span class="hint mono">'+esc(d.deviceId)+'</span></td><td>'+esc(d.group||'（未分组）')+'</td><td>'+(d.online?'<span class="pill on">在线</span>':'<span class="pill warn">离线</span>')+(d.imeDefault===false?'<br><span class="pill warn" title="双模式输入法未设为默认，脚本输入可能弹窗">IME 非默认</span>':'')+'</td><td>'+esc((d.capabilities||[]).join(' / ')||'-')+'</td><td>'+esc(d.model||'-')+'<br><span class="hint">Android '+esc(d.androidVersion||'-')+' · App '+esc(d.appVersion||'-')+(d.screen&&d.screen.width?' · '+d.screen.width+'×'+d.screen.height:'')+'</span></td><td>'+(d.currentTaskId?'<span class="mono">'+esc(d.currentTaskId)+'</span>':'-')+'<br><span class="hint">队列 '+d.queueLength+' · 待发 '+d.pendingTasks+'</span></td><td>'+esc(d.lastSeenAt||'-')+(d.lastSeenAgoSeconds!=null?'<br><span class="hint">'+Math.floor(d.lastSeenAgoSeconds)+'s 前</span>':'')+'</td></tr>').join('')+'</table></div>'
@@ -3397,6 +3452,12 @@ def make_backend_server(host: str, port: int, manager: DeviceManager):
                     result = manager.cloud_dispatch(payload)
                 elif self.path == "/api/cloud/task/stop":
                     result = manager.cloud_stop_task(payload)
+                elif self.path == "/api/cloud/pairing":
+                    result = manager.cloud_create_pairing(payload)
+                elif self.path == "/api/cloud/pairing/delete":
+                    result = manager.cloud_delete_pairing(payload)
+                elif self.path == "/api/cloud/device/revoke":
+                    result = manager.cloud_revoke_device(payload)
                 elif self.path == "/api/cloud/token":
                     result = manager.set_cloud_token(
                         token=payload.get("token"),
