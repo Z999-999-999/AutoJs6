@@ -237,6 +237,19 @@ public class BuildActivity extends BaseActivity {
 
     private FlexboxLayout mFlexboxAbisView;
     private FlexboxLayout mFlexboxLibsView;
+    // Resident OCR/YOLO/HID ticks on the build page (PACKAGING.md section
+    // 8/9): always visible, synced from project.json features, written
+    // back before a build. mFeatureSelectionBase keeps the sub-config
+    // (model tier, transports, HID preset) of the synced selection so
+    // toggling a tick never drops it; ticks are only written back once
+    // synced or explicitly toggled, never from the unchecked defaults.
+    private CheckBox mFeatureOcrView;
+    private CheckBox mFeatureYoloView;
+    private CheckBox mFeatureHidView;
+    @Nullable
+    private ProjectFeatures mFeatureSelectionBase;
+    private boolean mFeatureTicksSynced = false;
+    private boolean mFeatureTicksDirty = false;
     private Spinner mSignatureSchemesView;
     private Spinner mVerifiedKeyStoresView;
     private FlexboxLayout mFlexboxPermissionsView;
@@ -392,6 +405,19 @@ public class BuildActivity extends BaseActivity {
 
         mFlexboxLibsView = binding.flexboxLibraries;
         initLibsChildren();
+
+        mFeatureOcrView = binding.checkboxFeatureOcr;
+        mFeatureYoloView = binding.checkboxFeatureYolo;
+        mFeatureHidView = binding.checkboxFeatureHid;
+        android.widget.CompoundButton.OnCheckedChangeListener featureTickListener = (buttonView, isChecked) -> {
+            if (!mSuppressBuildStateTracking) {
+                mFeatureTicksDirty = true;
+            }
+            onBuildUiControlChanged();
+        };
+        mFeatureOcrView.setOnCheckedChangeListener(featureTickListener);
+        mFeatureYoloView.setOnCheckedChangeListener(featureTickListener);
+        mFeatureHidView.setOnCheckedChangeListener(featureTickListener);
 
         mApkContentsView = binding.apkContents;
         mApkLocalesLabelView = binding.apkContentsLocalesLabel;
@@ -2167,7 +2193,17 @@ public class BuildActivity extends BaseActivity {
         }
         String finalSourcePath = sourcePath;
         List<File> excludedDirs = runtimeDexExcludedDirs();
-        Observable.fromCallable(() -> FeaturePackagingPrecheck.check(new File(finalSourcePath), excludedDirs))
+        // Persist the resident build-page ticks first (only once synced
+        // or explicitly toggled), so the precheck, the request preparer
+        // and the packaged project.json all see the user's selection.
+        boolean writeTicks = mFeatureTicksSynced || mFeatureTicksDirty;
+        ProjectFeatures tickSelection = writeTicks ? currentFeatureSelection() : null;
+        Observable.fromCallable(() -> {
+                    if (tickSelection != null) {
+                        FeaturePackagingPrecheck.writeSelection(new File(finalSourcePath), tickSelection);
+                    }
+                    return FeaturePackagingPrecheck.check(new File(finalSourcePath), excludedDirs);
+                })
                 .subscribeOn(Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(result -> {
@@ -2265,17 +2301,20 @@ public class BuildActivity extends BaseActivity {
                     };
                     hidTick.setOnCheckedChangeListener((buttonView, isChecked) -> syncHidPresetVisibility.run());
                     syncHidPresetVisibility.run();
+                    // Primary button applies the dialog ticks (pre-ticked
+                    // from the scan) and builds; "build as-is" keeps the
+                    // resident/configured selection untouched.
                     MaterialDialog.Builder builder = new MaterialDialog.Builder(this)
                             .title(R.string.text_feature_packaging_precheck_title)
                             .customView(tickContainer, true)
-                            .positiveText(R.string.dialog_button_continue)
-                            .positiveColorRes(R.color.dialog_button_attraction)
                             .negativeText(R.string.dialog_button_cancel)
-                            .negativeColorRes(R.color.dialog_button_default)
-                            .onPositive((dialog, which) -> next.run());
-                    builder.neutralText(R.string.text_feature_packaging_precheck_apply_ticks)
-                            .neutralColorRes(R.color.dialog_button_attraction)
-                            .onNeutral((dialog, which) -> Observable
+                            .negativeColorRes(R.color.dialog_button_default);
+                    builder.neutralText(R.string.text_feature_packaging_precheck_continue_as_is)
+                            .neutralColorRes(R.color.dialog_button_default)
+                            .onNeutral((dialog, which) -> next.run());
+                    builder.positiveText(R.string.text_feature_packaging_precheck_apply_ticks)
+                            .positiveColorRes(R.color.dialog_button_attraction)
+                            .onPositive((dialog, which) -> Observable
                                     .fromCallable(() -> FeaturePackagingPrecheck.writeSelection(
                                             new File(finalSourcePath),
                                             mergedSelection.withEnabled(
@@ -2656,6 +2695,53 @@ public class BuildActivity extends BaseActivity {
 
         mAppConfigView.setVisibility(View.VISIBLE);
         mSourcePathContainerView.setVisibility(View.VISIBLE);
+        syncFeatureTicksFromSource();
+    }
+
+    /**
+     * Loads the resident OCR/YOLO/HID ticks from the source's
+     * project.json `features` (all off when absent). Runs off the UI
+     * thread; a user toggle that lands first wins over the sync.
+     * zh-CN: 从源的 project.json features 载入常驻勾选 (无则全关);
+     * 用户先手动改动时以用户为准.
+     */
+    @SuppressLint("CheckResult")
+    private void syncFeatureTicksFromSource() {
+        String sourcePath = mSourcePathView.getText() == null ? "" : mSourcePathView.getText().toString().trim();
+        if (sourcePath.isEmpty() && mSource != null) {
+            sourcePath = mSource;
+        }
+        if (sourcePath.isEmpty()) {
+            return;
+        }
+        String finalSourcePath = sourcePath;
+        Observable.fromCallable(() -> FeaturePackagingPrecheck.check(new File(finalSourcePath)))
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(result -> {
+                    mFeatureSelectionBase = result.getConfigured();
+                    if (!mFeatureTicksDirty) {
+                        boolean previousSuppress = mSuppressBuildStateTracking;
+                        mSuppressBuildStateTracking = true;
+                        try {
+                            mFeatureOcrView.setChecked(result.getConfigured().isEnabled(Feature.OCR));
+                            mFeatureYoloView.setChecked(result.getConfigured().isEnabled(Feature.YOLO));
+                            mFeatureHidView.setChecked(result.getConfigured().isEnabled(Feature.HID));
+                        } finally {
+                            mSuppressBuildStateTracking = previousSuppress;
+                        }
+                    }
+                    mFeatureTicksSynced = true;
+                }, error -> Log.w(LOG_TAG, "Feature tick sync failed", error));
+    }
+
+    /** Resident ticks over the synced base selection (sub-config kept). */
+    private ProjectFeatures currentFeatureSelection() {
+        ProjectFeatures base = mFeatureSelectionBase != null ? mFeatureSelectionBase : ProjectFeatures.NONE;
+        return base.withEnabled(
+                mFeatureOcrView.isChecked(),
+                mFeatureYoloView.isChecked(),
+                mFeatureHidView.isChecked());
     }
 
     void selectOutputDirPath() {
