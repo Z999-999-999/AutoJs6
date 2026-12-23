@@ -1981,7 +1981,9 @@ class DeviceManager:
                 device_ids=payload.get("deviceIds"),
                 group=payload.get("group"),
                 all_devices=bool(payload.get("all")),
-                task_id=payload.get("taskId"))
+                task_id=payload.get("taskId"),
+                schedule=payload.get("schedule")
+                if isinstance(payload.get("schedule"), dict) else None)
         except CloudError as exc:
             raise BackendError(str(exc))
 
