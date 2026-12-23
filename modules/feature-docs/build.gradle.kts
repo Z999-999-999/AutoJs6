@@ -132,23 +132,78 @@ val prepareOfflineDocsAssets by tasks.registering {
         docsOwnPages.listFiles { file -> file.isFile && file.extension == "html" }
             ?.forEach { page -> page.copyTo(File(ownTarget, page.name), overwrite = true) }
 
-        // Link the fork pages from the official index navigation.
-        val index = File(docsRoot, "index.html")
-        if (index.isFile) {
-            val html = index.readText(Charsets.UTF_8)
-            val link = "<li><a class=\"nav-ocrYoloHid\" href=\"ocr-yolo-hid/index.html\">" +
-                "OCR / YOLO / HID / IME - 新增功能</a></li>\n"
-            if (!html.contains("ocr-yolo-hid/index.html")) {
-                val patched = when {
-                    html.contains("<li><a class=\"nav-overview\"") ->
+        // Link the fork pages from the sidebar of every official page.
+        // The docs entry point is coverpage/overview, not index.html, so
+        // patching only the index left the fork pages unreachable in the UI.
+        val navLink = "<li><a class=\"nav-ocrYoloHid\" href=\"ocr-yolo-hid/index.html\">" +
+            "OCR / YOLO / HID / IME - 新增功能</a></li>\n"
+        docsRoot.listFiles { file -> file.isFile && file.extension == "html" }
+            ?.forEach { page ->
+                val html = page.readText(Charsets.UTF_8)
+                if (!html.contains("ocr-yolo-hid/index.html") &&
+                    html.contains("<li><a class=\"nav-overview\"")
+                ) {
+                    page.writeText(
                         html.replaceFirst(
                             Regex("<li><a class=\"nav-overview\"[^<]*</a></li>\n"),
-                            "$0$link",
-                        )
-                    html.contains("</ul>") -> html.replaceFirst("</ul>", "$link</ul>")
-                    else -> html.replaceFirst("</body>", "<ul>$link</ul></body>")
+                            "$0$navLink",
+                        ),
+                        Charsets.UTF_8,
+                    )
                 }
-                index.writeText(patched, Charsets.UTF_8)
+            }
+
+        // Make the fork pages searchable: append entries to the offline
+        // search index ([url, title, heading, text] tuples).
+        val searchIndex = File(docsRoot, "assets/offline-search-index.js")
+        if (searchIndex.isFile) {
+            val indexJs = searchIndex.readText(Charsets.UTF_8)
+            if (!indexJs.contains("ocr-yolo-hid/")) {
+                fun jsonString(value: String): String = buildString {
+                    append('"')
+                    value.forEach { ch ->
+                        when (ch) {
+                            '"' -> append("\\\"")
+                            '\\' -> append("\\\\")
+                            '\n' -> append("\\n")
+                            '\r' -> append("\\r")
+                            '\t' -> append("\\t")
+                            else -> if (ch < ' ') {
+                                append("\\u%04x".format(ch.code))
+                            } else {
+                                append(ch)
+                            }
+                        }
+                    }
+                    append('"')
+                }
+                val entries = ownTarget.listFiles { file ->
+                    file.isFile && file.extension == "html"
+                }?.sortedBy { it.name }?.joinToString(",") { page ->
+                    val html = page.readText(Charsets.UTF_8)
+                    val title = Regex("<title>([^<]*)</title>")
+                        .find(html)?.groupValues?.get(1)?.trim()
+                        ?: page.nameWithoutExtension
+                    val text = html
+                        .replace(Regex("(?s)<style.*?</style>"), " ")
+                        .replace(Regex("(?s)<script.*?</script>"), " ")
+                        .replace(Regex("<[^>]+>"), " ")
+                        .replace("&amp;", "&").replace("&lt;", "<")
+                        .replace("&gt;", ">").replace("&quot;", "\"")
+                        .replace(Regex("\\s+"), " ").trim()
+                        .take(4000)
+                    "[" + jsonString("ocr-yolo-hid/" + page.name) + "," +
+                        jsonString(title) + "," + jsonString(title) + "," +
+                        jsonString(text) + "]"
+                }.orEmpty()
+                val marker = "]}"
+                val trimmed = indexJs.trimEnd().removeSuffix(";")
+                if (entries.isNotEmpty() && trimmed.endsWith(marker)) {
+                    searchIndex.writeText(
+                        trimmed.removeSuffix(marker) + "," + entries + marker + ";\n",
+                        Charsets.UTF_8,
+                    )
+                }
             }
         }
 
