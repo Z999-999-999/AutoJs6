@@ -298,17 +298,25 @@ fun verifyOfflineDocsPluginSeparation(apkDirectory: File) {
             val entries = zip.entries().asSequence()
                 .filterNot { it.isDirectory }
                 .map { it.name }
-                .filter { it == "assets/docs" || it.startsWith("assets/docs/") }
-                .toList()
-            if (entries.isNotEmpty()) {
-                violations[apk.name] = entries
+                .toSet()
+            // The host packages the built-in offline documentation
+            // (modules/feature-docs): official pages, this fork's
+            // OCR/YOLO/HID/IME pages, and the contract inventory.
+            val required = listOf(
+                "assets/docs/index.html",
+                "assets/docs/ocr-yolo-hid/index.html",
+                "assets/offline-docs-inventory-v1.txt",
+            )
+            val missing = required.filterNot { it in entries }
+            if (missing.isNotEmpty()) {
+                violations[apk.name] = missing
             }
         }
     }
     if (violations.isNotEmpty()) {
-        throw GradleException("AutoJs6 host APKs still package Offline Docs assets: $violations")
+        throw GradleException("AutoJs6 host APKs are missing built-in Offline Docs assets: $violations")
     }
-    println("Verified ${apkFiles.size} AutoJs6 host APK(s) without assets/docs")
+    println("Verified ${apkFiles.size} AutoJs6 host APK(s) with built-in assets/docs")
 }
 
 val resourcePickFirstPatterns = listOf(
@@ -359,10 +367,14 @@ val prunedChangelogAssets = listOf("ar", "es", "fr", "ja", "ko", "ru", "zh-Hans"
     .filterNot { it in bundledChangelogLanguageTags }
     .map { "doc/CHANGELOG-$it.md" } + "doc/CHANGELOG.md"
 
+// docs/** is intentionally not pruned from the host: the offline
+// documentation is built into the app flavor (modules/feature-docs).
+// The inrt prune list below still drops it from packaged apps.
+// zh-CN: 宿主不剪 docs/**: 离线文档已内置 app 风味
+// (modules/feature-docs); 下面的 inrt 剪除清单仍会从打包应用中去掉.
 val appMergedAssetPruneIncludes = listOf(
     "declarations/**/*",
     "default_key_store.bks",
-    "docs/**/*",
     "sample/declarations/**/*",
 ) + prunedChangelogAssets
 
@@ -2844,7 +2856,7 @@ tasks {
     ).map { (variantTitle, outputPath) ->
         register("verifyOfflineDocsPluginSeparation$variantTitle") {
             group = "verification"
-            description = "Verifies that $variantTitle host APKs use the external Offline Docs plugin"
+            description = "Verifies that $variantTitle host APKs package the built-in Offline Docs content"
             dependsOn("assemble$variantTitle")
 
             doLast {
@@ -2857,7 +2869,7 @@ tasks {
 
     register("verifyOfflineDocsPluginSeparation") {
         group = "verification"
-        description = "Verifies that debug and release host APKs do not package Offline Docs assets"
+        description = "Verifies that debug and release host APKs package the built-in Offline Docs assets"
         dependsOn(offlineDocsSeparationTasks)
     }
 
