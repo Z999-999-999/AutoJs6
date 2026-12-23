@@ -198,6 +198,10 @@ object CloudProtocol {
         val timeoutMs: Long,
         /** Epoch ms after which a still-queued task must not start; 0 = no expiry. */
         val expireAt: Long,
+        /** Schedule display info (定时任务): type/nextRunAt/enabled, empty for one-shot. */
+        val scheduleType: String = "",
+        val scheduleNextRunAt: Long = 0L,
+        val scheduleEnabled: Boolean = false,
     )
 
     const val DEFAULT_TASK_TIMEOUT_MS: Long = 30 * 60 * 1000L
@@ -221,6 +225,12 @@ object CloudProtocol {
             requires = CloudJson.stringListOf(payload, "requires").map { it.lowercase() },
             timeoutMs = timeoutMs,
             expireAt = CloudJson.longOf(payload, "expireAt") ?: 0L,
+            scheduleType = CloudJson.objectOf(payload, "schedule")
+                ?.let { CloudJson.stringOf(it, "type") } ?: "",
+            scheduleNextRunAt = CloudJson.objectOf(payload, "schedule")
+                ?.let { CloudJson.longOf(it, "nextRunAt") } ?: 0L,
+            scheduleEnabled = CloudJson.objectOf(payload, "schedule")
+                ?.get("enabled") as? Boolean ?: false,
         )
     }
 
