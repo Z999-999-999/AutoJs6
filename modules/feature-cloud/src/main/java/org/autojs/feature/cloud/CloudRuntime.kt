@@ -86,6 +86,10 @@ object CloudRuntime {
 
     fun queuedCount(): Int = if (initialized.get()) runner.queue.queuedCount() else 0
 
+    /** Recent received tasks (persisted), newest first, for the task-list UI. */
+    fun taskRecords(): List<CloudTaskQueue.Record> =
+        if (initialized.get()) runner.queue.records() else emptyList()
+
     /** Live task context for the `cloud` script global; null outside cloud tasks. */
     fun currentContext(): CloudTaskContext? =
         if (initialized.get()) runner.currentContext() else null
