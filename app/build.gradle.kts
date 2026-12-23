@@ -2042,7 +2042,10 @@ android {
         // (the LeakCanary no-op stub main code references). Declared
         // after buildTypes so the source set exists.
         getByName(buildTypeReleaseObfuscated) {
+            // Both: the stub is Kotlin, and a non-default directory added
+            // only to java is not picked up by the Kotlin compile task.
             java.directories.add("src/release/java")
+            kotlin.directories.add("src/release/java")
         }
     }
 
