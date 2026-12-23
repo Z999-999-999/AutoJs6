@@ -141,11 +141,11 @@ val prepareOfflineDocsAssets by tasks.registering {
             ?.forEach { page ->
                 val html = page.readText(Charsets.UTF_8)
                 if (!html.contains("ocr-yolo-hid/index.html") &&
-                    html.contains("<li><a class=\"nav-overview\"")
+                    html.contains("<li><a class=\"nav-overview")
                 ) {
                     page.writeText(
                         html.replaceFirst(
-                            Regex("<li><a class=\"nav-overview\"[^<]*</a></li>\n"),
+                            Regex("<li><a class=\"nav-overview[^\"]*\"[^<]*</a></li>\n"),
                             "$0$navLink",
                         ),
                         Charsets.UTF_8,
