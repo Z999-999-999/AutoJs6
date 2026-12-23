@@ -357,3 +357,28 @@ interface ImeApi {
 }
 
 declare const ime: ImeApi;
+
+/** 云控任务信息（EC 风格 getTaskInfo 返回值）。 */
+interface CloudTaskInfo {
+    taskId: string;
+    /** 任务名称（task.assign.name），任务外为空字符串。 */
+    name: string;
+    deviceId: string;
+    params: Record<string, unknown>;
+}
+
+interface CloudApi {
+    /** 下发参数快照，任务外为 {}。 */
+    readonly params: Record<string, unknown>;
+    readonly taskId: string;
+    readonly deviceId: string;
+    /** EC 风格任务信息一次取齐，任务外各字段读空、永不抛错。 */
+    getTaskInfo(): CloudTaskInfo;
+    isInTask(): boolean;
+    reportProgress(progress: number, message?: string): void;
+    heartbeat(): void;
+    log(text: string): void;
+    isCancelled(): boolean;
+}
+
+declare const cloud: CloudApi;

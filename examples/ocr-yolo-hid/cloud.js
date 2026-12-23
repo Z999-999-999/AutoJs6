@@ -21,12 +21,15 @@
  */
 
 let inTask = cloud.isInTask();
-let params = inTask ? cloud.params : {};
+// EC 风格写法（对齐 ecloud.getTaskInfo()）：一次取齐任务信息与参数，
+// 与 cloud.params / cloud.taskId / cloud.deviceId 等价，二选一即可。
+let taskInfo = cloud.getTaskInfo();
+let params = inTask ? taskInfo.params : {};
 let keyword = params.keyword || "哈哈哈";
 let rounds = params.rounds || 3;
 
 log("云控示例开始 inTask=" + inTask +
-    " taskId=" + cloud.taskId +
+    " taskId=" + taskInfo.taskId + " name=" + taskInfo.name +
     " deviceId=" + cloud.deviceId +
     " keyword=" + keyword + " rounds=" + rounds);
 

@@ -12,6 +12,7 @@ import kotlin.concurrent.thread
  */
 class CloudTaskContext internal constructor(
     val taskId: String,
+    val taskName: String,
     val deviceId: String,
     val params: Map<String, Any?>,
     private val record: CloudTaskQueue.Record,
@@ -265,6 +266,7 @@ class TaskRunner(
 
         val context = CloudTaskContext(
             taskId = task.taskId,
+            taskName = task.name,
             deviceId = deviceIdProvider(),
             params = task.params,
             record = record,

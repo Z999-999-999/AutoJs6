@@ -104,6 +104,7 @@ object CloudAppWiring {
         val context = CloudRuntime.currentContext() ?: return null
         return object : CloudTaskHandle {
             override val taskId: String get() = context.taskId
+            override val taskName: String get() = context.taskName
             override val deviceId: String get() = context.deviceId
             override val params: Map<String, Any?> get() = context.params
             override fun reportProgress(progress: Double, message: String?) =

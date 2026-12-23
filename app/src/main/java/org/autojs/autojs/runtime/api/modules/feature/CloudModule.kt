@@ -45,6 +45,13 @@ class CloudModule(private val runtime: ScriptRuntime) {
             )
         }
 
+    /**
+     * EC-style task info (cf. ecloud.getTaskInfo()):
+     * {taskId, name, deviceId, params}; fields read empty outside a task.
+     */
+    @ScriptFunction
+    fun getTaskInfo(): Any = jsValue(bridge.getTaskInfo())
+
     /** True when this script is running as a cloud task. Never throws. */
     @ScriptFunction
     fun isInTask(): Boolean = bridge.isInTask()

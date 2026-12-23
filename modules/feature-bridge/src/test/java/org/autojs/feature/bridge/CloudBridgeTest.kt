@@ -10,6 +10,7 @@ class CloudBridgeTest {
 
     private class FakeHandle : CloudTaskHandle {
         override val taskId = "task-1"
+        override val taskName = "示例任务"
         override val deviceId = "dev-abc"
         override val params = mapOf<String, Any?>("keyword" to "哈哈哈")
         var progress: Double? = null
@@ -41,6 +42,12 @@ class CloudBridgeTest {
         assertEquals("", bridge.taskId())
         assertEquals("", bridge.deviceId())
         assertTrue(bridge.params().isEmpty())
+        // EC-style getTaskInfo reads empty outside a task, never throws.
+        val empty = bridge.getTaskInfo()
+        assertEquals("", empty["taskId"])
+        assertEquals("", empty["name"])
+        assertEquals("", empty["deviceId"])
+        assertTrue((empty["params"] as Map<*, *>).isEmpty())
         // Calls fail readably instead of missing-symbol crashes.
         assertNotInTask { bridge.reportProgress(0.5, null) }
         assertNotInTask { bridge.heartbeat() }
@@ -58,6 +65,11 @@ class CloudBridgeTest {
         assertEquals("task-1", bridge.taskId())
         assertEquals("dev-abc", bridge.deviceId())
         assertEquals("哈哈哈", bridge.params()["keyword"])
+        val info = bridge.getTaskInfo()
+        assertEquals("task-1", info["taskId"])
+        assertEquals("示例任务", info["name"])
+        assertEquals("dev-abc", info["deviceId"])
+        assertEquals("哈哈哈", (info["params"] as Map<*, *>)["keyword"])
         bridge.reportProgress(1.5, "done") // clamped to 1.0
         assertEquals(1.0, handle.progress)
         assertEquals("done", handle.message)

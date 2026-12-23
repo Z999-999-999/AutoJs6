@@ -159,6 +159,8 @@ interface ImeProvider {
  */
 interface CloudTaskHandle {
     val taskId: String
+    /** Task display name (task.assign.name); empty when unknown. */
+    val taskName: String get() = ""
     val deviceId: String
     /** Task params as a JSON-shaped map (cloud.params). */
     val params: Map<String, Any?>
@@ -974,6 +976,21 @@ class CloudBridge(private val config: FeatureBridgeConfig = FeatureBridgeConfig(
 
     fun params(): Map<String, Any?> =
         config.cloudTaskProvider?.invoke()?.params ?: emptyMap()
+
+    /**
+     * EC-style task info snapshot (cf. ecloud.getTaskInfo()): one call
+     * returns taskId/name/deviceId/params. Outside a cloud task every
+     * field reads empty, same placeholder pattern as the properties.
+     */
+    fun getTaskInfo(): Map<String, Any?> {
+        val handle = config.cloudTaskProvider?.invoke()
+        return linkedMapOf(
+            "taskId" to (handle?.taskId ?: ""),
+            "name" to (handle?.taskName ?: ""),
+            "deviceId" to (handle?.deviceId ?: ""),
+            "params" to (handle?.params ?: emptyMap<String, Any?>()),
+        )
+    }
 
     /** Progress 0.0..1.0 + optional message, reported to the center panel. */
     fun reportProgress(progress: Double, message: String?) {

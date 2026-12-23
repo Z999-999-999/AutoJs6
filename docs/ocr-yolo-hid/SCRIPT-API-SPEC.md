@@ -377,6 +377,7 @@ ble：`HID_BLE_UNSUPPORTED`、`HID_BLE_DISABLED`、`HID_BLE_PERMISSION_DENIED`�
 | `cloud.params` | `object` | 下发参数（`task.assign.params`），如 `cloud.params.keyword`；任务开始时快照 |
 | `cloud.taskId` | `string` | 本任务 id |
 | `cloud.deviceId` | `string` | 本机设备 id（ANDROID_ID 哈希派生，注册上报同一值） |
+| `cloud.getTaskInfo()` | `object` | EC 风格任务信息一次取齐：`{taskId, name, deviceId, params}`（对齐 EC `ecloud.getTaskInfo()`）；任务外各字段读空、永不抛错 |
 | `cloud.isInTask()` | `boolean` | 是否在云控任务内，永不抛错 |
 | `cloud.reportProgress(progress, message?)` | 方法 | 进度 `0.0–1.0`（越界钳制）+ 可选文案，回传中控面板；同时续命看门狗 |
 | `cloud.heartbeat()` | 方法 | 长等待续命：无日志/进度/心跳超 10 分钟判定卡死并停任务 |
@@ -395,6 +396,10 @@ ble：`HID_BLE_UNSUPPORTED`、`HID_BLE_DISABLED`、`HID_BLE_PERMISSION_DENIED`�
 - 每个任务独立脚本引擎实例，全局变量互不污染；任务结束统一
   释放 OCR/YOLO/HID/IME 资源（同本地脚本退出兜底）。
 - 完整示例见 `examples/ocr-yolo-hid/cloud.js`。
+- EC 云控概念对齐（设备/脚本/任务/参数/数据映射、数据分发与
+  `cloud.data` CRUD 设计）见
+  [CLOUD-CONTROL-DESIGN.md §10](CLOUD-CONTROL-DESIGN.md)；
+  数据接口为二期，一期脚本只能回传日志/进度/结果摘要。
 
 ## 7. 与打包勾选的关系
 
