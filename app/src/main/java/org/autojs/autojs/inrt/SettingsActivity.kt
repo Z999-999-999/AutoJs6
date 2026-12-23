@@ -98,6 +98,22 @@ class SettingsActivity : AppCompatActivity() {
                     true
                 }
             }
+            findPreference<Preference>("inrt_cloud")?.let { preference ->
+                // Only packaged apps that ticked cloud carry the entry.
+                preference.isVisible =
+                    org.autojs.autojs.runtime.api.modules.feature.CloudAppWiring.isIncluded
+                preference.summary =
+                    org.autojs.autojs.runtime.api.modules.feature.CloudAppWiring.statusText()
+                preference.setOnPreferenceClickListener {
+                    startActivity(
+                        Intent(
+                            requireContext(),
+                            org.autojs.feature.cloud.CloudSettingsActivity::class.java,
+                        ),
+                    )
+                    true
+                }
+            }
             findPreference<Preference>("inrt_ime")?.let { preference ->
                 // Built-in dual-mode IME is always packaged.
                 preference.summary =

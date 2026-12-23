@@ -2823,6 +2823,8 @@
     <string name="warning_apk_build_runtime_dex_addon_missing">\"%1$s\" was not packaged: the Runtime Kit of the template has no DEX compiler add-on, so the app was packaged as if it was not selected. Update the template plugin in AutoJs6 > Plugin center, then build again.</string>
     <string name="warning_apk_native_page_alignment_unsupported">Native library %1$s has %2$d byte alignment. The generated APK may not run on devices with 16 KB pages. Update the library or plugin.</string>
     <string name="text_hid_connection">HID 连接</string>
+    <string name="text_cloud_control">云控</string>
+    <string name="description_cloud_control">连接中控（WS 长连接），接收并串行执行云端下发的 JS 任务；前台服务保活、断线自动重连，当前任务与日志实时回传。</string>
     <string name="text_ime">输入法</string>
     <string name="description_ime">双模式输入法：正常模式简单拼音键盘，脚本模式不弹键盘、脚本直接输入，脚本结束自动恢复。首次需开启并设为默认一次。</string>
     <string name="description_hid_connection">选择 HID 连接模式（USB App 通道 / WS 远程 / 蓝牙 BLE）并由手机端发起连接；脚本 hidEvent.init() 不传参时使用此设置。</string>

@@ -132,13 +132,57 @@ class ProjectFeaturesTest {
     }
 
     @Test
-    fun `all eight templates have stable ids in fixed order`() {
+    fun `all sixteen templates have stable ids in fixed order`() {
         assertEquals(
             listOf(
                 "none", "ocr", "yolo", "ocr-yolo",
                 "hid", "ocr-hid", "yolo-hid", "ocr-yolo-hid",
+                "cloud", "ocr-cloud", "yolo-cloud", "ocr-yolo-cloud",
+                "hid-cloud", "ocr-hid-cloud", "yolo-hid-cloud", "ocr-yolo-hid-cloud",
             ),
             ProjectFeatures.allTemplates().map { it.templateId() },
+        )
+    }
+
+    @Test
+    fun `cloud selection and preset parse with defaults`() {
+        val result = ProjectFeaturesParser.parseProjectJson(
+            """
+            {"features": {"cloud": {"enabled": true, "preset": {
+              "serverUrl": "ws://172.16.100.211:8766", "token": "t",
+              "deviceName": "荣耀-01", "group": "douyin-a",
+              "bootStart": false, "heartbeatMs": 20000
+            }}}}
+            """.trimIndent()
+        )
+        assertTrue(result.isClean)
+        val cloud = result.features.cloud
+        assertTrue(cloud.enabled)
+        assertEquals("cloud", result.features.templateId())
+        assertEquals(setOf(Feature.CLOUD), result.features.enabledFeatures())
+        val preset = cloud.preset!!
+        assertEquals("ws://172.16.100.211:8766", preset.serverUrl)
+        assertEquals("douyin-a", preset.group)
+        assertTrue(preset.autoStart)
+        assertFalse(preset.bootStart)
+        assertTrue(preset.foregroundService)
+        assertEquals(20_000L, preset.heartbeatMs)
+        // Cloud permissions ride along with the tick.
+        val permissions = result.features.additionalPermissions()
+        assertTrue("android.permission.FOREGROUND_SERVICE" in permissions)
+        assertTrue("android.permission.RECEIVE_BOOT_COMPLETED" in permissions)
+        assertTrue("android.permission.WAKE_LOCK" in permissions)
+    }
+
+    @Test
+    fun `cloud preset heartbeat clamps and unknown keys are reported`() {
+        val result = ProjectFeaturesParser.parseFeaturesJson(
+            """{"cloud":{"enabled":true,"preset":{"heartbeatMs":1000,"bogus":1}}}"""
+        )
+        assertFalse(result.isClean)
+        assertEquals(
+            CloudConnectionSettings.MIN_HEARTBEAT_MS,
+            result.features.cloud.preset!!.heartbeatMs,
         )
     }
 
@@ -245,6 +289,19 @@ class ProjectFeaturesTest {
             ocr = OcrFeature(true, OcrModelTier.TINY, false),
             yolo = YoloFeature(true, YoloFamily.YOLO26, YoloVariant.X, false, "models\\y\"olo"),
             hid = HidFeature(true, listOf(HidTransportKind.USB, HidTransportKind.BLE)),
+            cloud = CloudFeature(
+                true,
+                CloudConnectionSettings(
+                    serverUrl = "ws://172.16.100.211:8766",
+                    token = "tok\"en",
+                    deviceName = "荣耀-01",
+                    group = "douyin-a",
+                    autoStart = true,
+                    bootStart = false,
+                    foregroundService = true,
+                    heartbeatMs = 20_000,
+                ),
+            ),
         )
         val reparsed = ProjectFeaturesParser.parseFeaturesJson(original.toJson())
         assertTrue(reparsed.isClean)

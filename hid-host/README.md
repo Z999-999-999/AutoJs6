@@ -151,7 +151,7 @@ version `1.0` / uri 空 / serial `0001`，见 aoa_hid.py）。安卓按 accessor
 
 ```bash
 cd hid-host
-python3 -m py_compile aoa_hid.py commands.py server.py cli.py usb_channel.py tests/test_hid_host.py
+python3 -m py_compile aoa_hid.py commands.py server.py cli.py usb_channel.py backend.py cloud.py tests/test_hid_host.py tests/test_cloud.py
 python3 -m unittest discover -s tests -v
 ```
 
@@ -176,6 +176,45 @@ python3 cli.py serve-backend --dry-run   # 无设备模拟，同样单进程
 
 API：`GET /api/status|health|logs?limit=&since=`、`POST /api/scan|activate|reset|inject|offset|calibrate/five-point|logs/clear`。`inject` 除 click/doubleClick/press/swipe/key/stopAll 外支持面板便捷动作 home/back/recents/openNotification/text（仅 ASCII，中文走剪贴板+paste Ctrl+V）/paste/setOffset，均走同一 CommandExecutor 真注入路径；每台手机一个独立会话（自己的 AoaDevice/CommandExecutor/bulk 通道线程/校准/offset），可同时激活多台、同时注入互不干扰；面板勾选哪台，手动操作/校准/重置就打到哪台（API 带 device:{vid,pid,serial,bus,address}，serial 优先、bus/address 兜底区分同为 18d1:2d01 的多台）；普通 USB 模式不能直接注册 HID（AOA 协议限制，HID 注册只在配件模式可用），行内「激活 / 注册 HID」一步切配件模式+注册，之后手动操作直接走 HID；若旧 serve-usb 进程还在上报，面板顶部横幅提示停掉它，行内按钮保留为「接管激活」，不整页禁用。设备列表主表只含手机类设备，其他 USB 在 `otherDevices` 折叠返回，概览计数只算手机。日志带递增 `seq`，`since` 增量拉取实现实时尾随。状态含 `connection`：USB 是否已连接、连接起始时间与已持续时长、上次断线的时间/原因/该次持续时长与累计断线次数（面板每 5 秒自动刷新显示，断线同时进环形日志 `disconnect` 事件；断线在扫描发现设备消失、注入传输失败或重置时记录）。 状态另含 `channels{usb,network,ble}` 三通道同口径可见性（是否已连接/对端/连接起始与时长/最近心跳与心跳年龄/上次断线时间·原因·时长/累计断线次数）：USB 由后台直接观察；WS 已内置面板进程直接观察；蓝牙是独立 `serve-ble` 进程，启动时加 `--backend-url http://127.0.0.1:8770` 即向后台上报连接/心跳（20 秒）/断线/注入失败（`POST /api/channels/<通道>`，上报失败不影响注入），未上报的通道如实显示「未上报」；上报通道心跳超过 75 秒未到，后台在下次读状态时判定断线（原因 `heartbeat timeout`）并记日志。连接/断线/注入失败均进环形日志（`channel-connected`/`channel-disconnect`/`channel-inject-failed`，带时间戳）。
 注入走与 WS/USB 相同的 `CommandExecutor`，未激活时拒绝注入。
+
+## 云控（一期 MVP）
+
+面板同进程内置云控服务（`cloud.py`）：独立 WS 端口 **8766**，与 HID WS
+（8765）分开。手机打包勾选「云控」（或本体云控设置）填面板「云控」区显示的
+`ws://<局域网IP>:8766` 与云控 token，启动后自动注册（deviceId/设备名/单标签
+分组/能力 ocr·yolo·hid·cloud/型号/版本/分辨率/IME 是否默认），面板设备行
+通道列并列显示「云控 已连接/离线」pill（按 deviceId/序列号与 USB/WS 行合并，
+匹配不上时新建云控行），云控区有完整设备表。
+
+```bash
+python3 cli.py serve-backend --host 0.0.0.0 --port 8770
+# --cloud-port 改端口（默认 8766）、--cloud-token 指定 token（未设自动生成并
+# 持久化到面板状态文件，与 WS token 同模式）、--cloud-no-token 无 token
+# （仅可信局域网，面板警告）、--no-cloud 关闭云控服务。
+```
+
+用法：面板「云控」区选目标（单台设备 / 按分组 / 全部）→ 填任务名、JS 源码
+（inline 下发，带 sha256 校验）、params JSON（脚本内 `cloud.params` 读取）、
+勾选 requires 能力、超时与待发过期分钟数 →「下发任务」。设备侧默认串行排队
+执行；状态（待发/排队/运行中/成功/失败/停止/超时/过期作废/设备拒绝）、进度、
+回传日志在任务列表实时可见，点「日志」看该任务日志，「远程停止」下发
+`control.stopTask`。离线设备（或尚未注册、按 deviceId 下发）的任务进待发
+队列，上线注册后自动补发；超过 expireAt 自动作废不补发。同一 taskId 重复
+下发到同一设备不重复入队（幂等）。心跳：应用层 ping/pong，45 秒无帧判定
+离线（记录保留，待发任务不丢）；同一 deviceId 重连顶替旧连接。token 不对
+在 WS 握手阶段以 401 拒绝；面板可轮换 token（已连手机需改填重连）。
+
+API：`GET /api/cloud/status`（服务信息+设备+分组+任务）、
+`POST /api/cloud/task`（`{name, source, params, requires, timeoutMs,
+expireAt|expireMinutes, deviceId|deviceIds|group|all, taskId?}`）、
+`POST /api/cloud/task/stop`（`{taskId, deviceId?}`）、
+`GET /api/cloud/logs?taskId=&deviceId=&afterSeq=&limit=`、
+`POST /api/cloud/token`（`{regenerate|noToken|token}`）。
+
+一期不含：定时任务、bundle 脚本包、任务重试、失败截图、APK 自更新
+（二期）；云控可下发任意 JS 执行，明文 ws:// + 无鉴权面板仅可信局域网，
+**勿映射公网**（公网需 wss + 每设备 token + 任务签名，见
+`docs/ocr-yolo-hid/CLOUD-CONTROL-DESIGN.md` §7）。
 
 ## 真机验证清单（尚未执行）
 

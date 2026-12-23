@@ -19,9 +19,10 @@
     <string name="text_feature_packaging_precheck_tick_ocr">OCR (PP-OCRv6)</string>
     <string name="text_feature_packaging_precheck_tick_yolo">YOLO object detection</string>
     <string name="text_feature_packaging_precheck_tick_hid">HID input (USB direct + WebSocket remote + Bluetooth BLE)</string>
+    <string name="text_feature_packaging_precheck_tick_cloud">Cloud control （云控： WS long connection, remote task execution)</string>
     <string name="text_feature_packaging_precheck_apply_ticks">Apply ticks and continue</string>
     <string name="text_feature_packaging_precheck_applied_ticks">Feature ticks saved to project.json</string>
-    <string name="text_feature_selection_title">Feature selection (OCR / YOLO / HID)</string>
+    <string name="text_feature_selection_title">Feature selection (OCR / YOLO / HID / Cloud)</string>
     <string name="text_feature_selection_hint">Ticked features are packaged into the standalone APK; unticked ones are pruned at packaging time (smaller size, fewer permissions). Ticking none produces the smallest package. If a script calls an unticked feature, a warning appears before building.</string>
     <string name="text_feature_packaging_precheck_continue_as_is">Build as-is</string>
     <string name="text_antifingerprint_title">Reduce fingerprint</string>

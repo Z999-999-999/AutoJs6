@@ -1,0 +1,1192 @@
+#!/usr/bin/env python3
+"""Cloud-control (云控) server module for hid-host, phase-1 MVP.
+
+Runs inside the serve-backend panel process (see backend.py): a
+dedicated WebSocket endpoint (default :8766) where phones running the
+cloud runtime connect in, register, heartbeat, receive inline JS
+tasks and report status/logs back.  The panel dispatches tasks by
+device / group / all, watches the task list and logs, and can stop a
+task remotely.  Scheduling (定时) and bundle script packages are
+phase 2 and deliberately not here.
+
+Wire protocol (v1, fixed with the phone client):
+
+    envelope  {"v": 1, "id": "<uuid>", "type": "...", "ts": <ms>,
+               "payload": {...}}
+    device -> device.register   {deviceId, deviceName, group,
+               capabilities: [ocr|yolo|hid|cloud], appVersion, model,
+               androidVersion, screen: {width, height}, imeDefault}
+    server -> device.registered {sessionId, serverTime, pendingTasks}
+    both    <-> ping / pong     (pong carries currentTaskId,
+                                 queueLength)
+    server -> task.assign       {taskId, name, script: {mode: "inline",
+               source, sha256}, params, requires, timeoutMs, expireAt}
+    device -> task.ack          {taskId, accepted, reason}
+    device -> task.status       {taskId, status: queued|running|
+               succeeded|failed|stopped|timeout, progress, message,
+               result}
+    device -> log.batch         {taskId, lines: [{ts, level, text}]}
+    server -> control.stopTask  {taskId}
+    both    <-> error           {code, message}
+
+Auth mirrors the HID WS channel: ``?token=xxx`` on the connect URL
+(Authorization: Bearer / X-Cloud-Token headers also accepted); a
+wrong token is refused at handshake with HTTP 401.  The panel
+generates + persists the token and can rotate it.
+
+Semantics:
+  * taskId is idempotent per device: re-dispatching the same taskId
+    to the same device never queues/sends twice.
+  * Tasks for offline (or not-yet-seen, when addressed by deviceId)
+    devices wait in a pending queue and are delivered on register;
+    past expireAt they are voided (status "expired") instead.
+  * 45s without any frame (app ping/pong or other message) marks a
+    device offline; the record (and its pending tasks) is kept.
+  * Same deviceId reconnecting replaces the old session; the old
+    connection gets an error {code: "SESSION_REPLACED"} and is closed.
+  * Unknown message types get error {code: "UNKNOWN_TYPE"} and the
+    connection stays up (forward compatibility).
+
+Pure standard library, thread-safe.  CloudManager is transport-free
+(connections are send/close callables) so it is unit-testable without
+sockets; CloudWebSocketServer is the RFC 6455 endpoint.
+"""
+
+from __future__ import annotations
+
+import base64
+import collections
+import hashlib
+import hmac
+import json
+import socket
+import socketserver
+import struct
+import threading
+import time
+import uuid
+from urllib.parse import parse_qs, urlsplit
+
+PROTOCOL_VERSION = 1
+DEFAULT_CLOUD_PORT = 8766
+HEARTBEAT_TIMEOUT_SECONDS = 45.0
+PING_INTERVAL_SECONDS = 15.0
+MAX_FRAME_PAYLOAD = 8 << 20          # inline scripts can be large
+MAX_SOURCE_CHARS = 2 << 20
+MAX_LOG_LINES_PER_TASK = 2000
+MAX_TASKS_KEPT = 500                 # terminal tasks pruned beyond this
+DEFAULT_TIMEOUT_MS = 30 * 60 * 1000
+DEFAULT_EXPIRE_MS = 60 * 60 * 1000
+CAPABILITIES = ("ocr", "yolo", "hid", "cloud")
+TASK_STATUSES = ("queued", "running", "succeeded", "failed",
+                 "stopped", "timeout")
+TERMINAL_STATUSES = frozenset(
+    ("succeeded", "failed", "stopped", "timeout", "expired",
+     "rejected"))
+
+
+class CloudError(RuntimeError):
+    """Client-safe cloud error (bad target, bad payload, ...)."""
+
+
+def now_ms(now=None) -> int:
+    return int((time.time() if now is None else now) * 1000)
+
+
+def make_envelope(msg_type: str, payload: dict = None,
+                  msg_id: str = None, ts: int = None) -> dict:
+    return {"v": PROTOCOL_VERSION, "id": msg_id or uuid.uuid4().hex,
+            "type": msg_type,
+            "ts": now_ms() if ts is None else ts,
+            "payload": payload or {}}
+
+
+def _fmt_ts(epoch):
+    if not epoch:
+        return None
+    return time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(epoch))
+
+
+class _Device:
+    __slots__ = ("device_id", "device_name", "group", "capabilities",
+                 "app_version", "model", "android_version", "screen",
+                 "ime_default", "serial", "peer", "session_id",
+                 "connected", "registered_at", "last_seen_at",
+                 "disconnected_at", "disconnect_reason",
+                 "current_task_id", "queue_length", "last_error",
+                 "conn")
+
+    def __init__(self, device_id):
+        self.device_id = device_id
+        self.device_name = ""
+        self.group = ""
+        self.capabilities = []
+        self.app_version = ""
+        self.model = ""
+        self.android_version = ""
+        self.screen = {}
+        self.ime_default = None
+        self.serial = None
+        self.peer = None
+        self.session_id = None
+        self.connected = False
+        self.registered_at = None
+        self.last_seen_at = None
+        self.disconnected_at = None
+        self.disconnect_reason = None
+        self.current_task_id = None
+        self.queue_length = 0
+        self.last_error = None
+        self.conn = None        # current _Connection or None
+
+
+class _Task:
+    __slots__ = ("task_id", "device_id", "name", "source", "sha256",
+                 "params", "requires", "timeout_ms", "expire_at",
+                 "status", "progress", "message", "result",
+                 "created_at", "updated_at", "dispatched_at",
+                 "ack_accepted", "ack_reason", "stop_requested",
+                 "logs", "log_seq", "history")
+
+    def __init__(self, task_id, device_id, name, source, params,
+                 requires, timeout_ms, expire_at, created_at):
+        self.task_id = task_id
+        self.device_id = device_id
+        self.name = name
+        self.source = source
+        self.sha256 = hashlib.sha256(
+            source.encode("utf-8")).hexdigest()
+        self.params = params
+        self.requires = requires
+        self.timeout_ms = timeout_ms
+        self.expire_at = expire_at          # epoch ms
+        self.status = "pending"             # not yet sent to device
+        self.progress = None
+        self.message = ""
+        self.result = None
+        self.created_at = created_at        # epoch seconds
+        self.updated_at = created_at
+        self.dispatched_at = None
+        self.ack_accepted = None
+        self.ack_reason = ""
+        self.stop_requested = False
+        self.logs = collections.deque(maxlen=MAX_LOG_LINES_PER_TASK)
+        self.log_seq = 0
+        self.history = []                   # [{status, at, message}]
+
+
+class _Connection:
+    """One phone WS connection bound (after register) to a device.
+
+    ``send(envelope_dict) -> bool`` and ``close(reason)`` are supplied
+    by the transport (real socket handler or a test fake)."""
+
+    def __init__(self, manager, peer, send, close=None):
+        self.manager = manager
+        self.peer = peer
+        self._send = send
+        self._close = close
+        self.device_id = None
+        self.session_id = uuid.uuid4().hex
+        self.closed = False
+
+    def send(self, envelope) -> bool:
+        if self.closed:
+            return False
+        try:
+            return self._send(envelope) is not False
+        except Exception:
+            return False
+
+    def close(self, reason="closed"):
+        if self.closed:
+            return
+        self.closed = True
+        if self._close is not None:
+            try:
+                self._close(reason)
+            except Exception:
+                pass
+
+    def receive(self, message) -> None:
+        """Feed one inbound frame (dict envelope or JSON text)."""
+        self.manager._on_message(self, message)
+
+    def disconnected(self, reason="connection closed") -> None:
+        self.closed = True
+        self.manager._on_disconnect(self, reason)
+
+
+class CloudManager:
+    """Device registry + task queue/state/logs + pending delivery.
+
+    All public methods are thread-safe.  Sends and event callbacks
+    run outside the internal lock."""
+
+    def __init__(self, token=None, no_token=False,
+                 heartbeat_timeout=HEARTBEAT_TIMEOUT_SECONDS,
+                 now_fn=time.time, on_event=None):
+        self._lock = threading.RLock()
+        self._devices = {}              # device_id -> _Device
+        self._tasks = {}                # (device_id, task_id) -> _Task
+        self.token = token or None
+        self.no_token = bool(no_token)
+        self.heartbeat_timeout = float(heartbeat_timeout)
+        self._now = now_fn
+        self._on_event = on_event       # fn(event, detail) or None
+
+    # -- auth ---------------------------------------------------------
+    def check_token(self, provided) -> bool:
+        if self.no_token or not self.token:
+            return True
+        if not provided:
+            return False
+        return hmac.compare_digest(str(provided), self.token)
+
+    def set_token(self, token=None, no_token=False):
+        with self._lock:
+            self.no_token = bool(no_token)
+            if token:
+                self.token = token
+            elif no_token:
+                pass                    # keep value, just disabled
+        return {"tokenSet": bool(self.token) and not self.no_token}
+
+    # -- connection lifecycle -----------------------------------------
+    def connect(self, peer, send, close=None) -> _Connection:
+        return _Connection(self, peer, send, close)
+
+    def _emit(self, events):
+        if self._on_event is None:
+            return
+        for event, detail in events:
+            try:
+                self._on_event(event, detail)
+            except Exception:
+                pass
+
+    def _deliver(self, actions):
+        """actions: [(conn, envelope, task_or_None)] sent outside lock.
+
+        A failed task.assign send puts the task back to pending and
+        marks the device offline (the socket is evidently dead)."""
+        events = []
+        for conn, envelope, task in actions:
+            if conn.send(envelope):
+                continue
+            with self._lock:
+                dev = self._devices.get(conn.device_id or "")
+                if dev is not None and dev.conn is conn:
+                    dev.connected = False
+                    dev.disconnected_at = self._now()
+                    dev.disconnect_reason = "send failed"
+                    dev.conn = None
+                    events.append(("cloud-device-offline",
+                                   {"deviceId": dev.device_id,
+                                    "reason": "send failed"}))
+                if task is not None and task.status == "queued" \
+                        and task.ack_accepted is None:
+                    task.status = "pending"
+                    task.dispatched_at = None
+                    task.updated_at = self._now()
+            conn.close("send failed")
+        self._emit(events)
+
+    # -- inbound messages ----------------------------------------------
+    def _on_message(self, conn, message):
+        actions, events = [], []
+        with self._lock:
+            now = self._now()
+            envelope, error = self._parse_envelope(message)
+            if error is not None:
+                actions.append((conn, make_envelope(
+                    "error", {"code": "BAD_MESSAGE",
+                              "message": error}), None))
+            else:
+                self._handle_locked(conn, envelope, now,
+                                    actions, events)
+        self._deliver(actions)
+        self._emit(events)
+
+    @staticmethod
+    def _parse_envelope(message):
+        if isinstance(message, (bytes, bytearray)):
+            try:
+                message = bytes(message).decode("utf-8")
+            except UnicodeDecodeError:
+                return None, "message is not UTF-8"
+        if isinstance(message, str):
+            try:
+                message = json.loads(message)
+            except ValueError:
+                return None, "message is not JSON"
+        if not isinstance(message, dict):
+            return None, "envelope must be a JSON object"
+        if message.get("v") not in (PROTOCOL_VERSION, None):
+            return None, "unsupported protocol version %r" % (
+                message.get("v"),)
+        if not isinstance(message.get("type"), str) \
+                or not message["type"]:
+            return None, "envelope type missing"
+        payload = message.get("payload")
+        if payload is None:
+            message = dict(message, payload={})
+        elif not isinstance(payload, dict):
+            return None, "envelope payload must be an object"
+        return message, None
+
+    def _reply_error(self, conn, actions, code, message):
+        actions.append((conn, make_envelope(
+            "error", {"code": code, "message": message}), None))
+
+    def _handle_locked(self, conn, envelope, now, actions, events):
+        msg_type = envelope["type"]
+        payload = envelope["payload"]
+        if msg_type == "device.register":
+            self._register_locked(conn, payload, now, actions, events)
+            return
+        dev = self._devices.get(conn.device_id or "")
+        if dev is None or dev.conn is not conn:
+            self._reply_error(conn, actions, "NOT_REGISTERED",
+                              "send device.register first")
+            return
+        dev.last_seen_at = now
+        if msg_type == "ping":
+            self._note_pong_locked(dev, payload)
+            actions.append((conn, make_envelope("pong", {
+                "currentTaskId": dev.current_task_id,
+                "queueLength": dev.queue_length}), None))
+        elif msg_type == "pong":
+            self._note_pong_locked(dev, payload)
+        elif msg_type == "task.ack":
+            self._task_ack_locked(dev, payload, now, events)
+        elif msg_type == "task.status":
+            self._task_status_locked(dev, payload, now, events)
+        elif msg_type == "log.batch":
+            self._log_batch_locked(dev, payload, now)
+        elif msg_type == "error":
+            dev.last_error = {"code": payload.get("code"),
+                              "message": payload.get("message"),
+                              "at": _fmt_ts(now)}
+            events.append(("cloud-device-error",
+                           {"deviceId": dev.device_id,
+                            "code": payload.get("code"),
+                            "message": payload.get("message")}))
+        else:
+            self._reply_error(conn, actions, "UNKNOWN_TYPE",
+                              "unknown type %r" % msg_type)
+
+    @staticmethod
+    def _note_pong_locked(dev, payload):
+        if "currentTaskId" in payload:
+            dev.current_task_id = payload.get("currentTaskId")
+        if isinstance(payload.get("queueLength"), int):
+            dev.queue_length = payload["queueLength"]
+
+    def _register_locked(self, conn, payload, now, actions, events):
+        device_id = payload.get("deviceId")
+        if not isinstance(device_id, str) or not device_id.strip():
+            self._reply_error(conn, actions, "REGISTER_INVALID",
+                              "device.register needs a deviceId")
+            return
+        device_id = device_id.strip()
+        dev = self._devices.get(device_id)
+        if dev is None:
+            dev = _Device(device_id)
+            self._devices[device_id] = dev
+        old_conn = dev.conn
+        if old_conn is not None and old_conn is not conn:
+            # Same device reconnected: old session is replaced.
+            actions.append((old_conn, make_envelope("error", {
+                "code": "SESSION_REPLACED",
+                "message": "同一设备已重新注册，旧连接关闭"}), None))
+            events.append(("cloud-session-replaced",
+                           {"deviceId": device_id}))
+        caps = payload.get("capabilities")
+        dev.device_name = str(payload.get("deviceName") or "")
+        dev.group = str(payload.get("group") or "")
+        dev.capabilities = [str(c).lower() for c in caps] \
+            if isinstance(caps, list) else []
+        dev.app_version = str(payload.get("appVersion") or "")
+        dev.model = str(payload.get("model") or "")
+        dev.android_version = str(payload.get("androidVersion") or "")
+        screen = payload.get("screen")
+        dev.screen = dict(screen) if isinstance(screen, dict) else {}
+        dev.ime_default = payload.get("imeDefault")
+        if payload.get("serial"):
+            dev.serial = str(payload["serial"])
+        dev.peer = conn.peer
+        dev.session_id = conn.session_id
+        dev.connected = True
+        dev.registered_at = now
+        dev.last_seen_at = now
+        dev.disconnected_at = None
+        dev.disconnect_reason = None
+        dev.conn = conn
+        conn.device_id = device_id
+        self._expire_locked(now, actions, events)
+        pending = [t for t in self._device_tasks_locked(device_id)
+                   if t.status == "pending"]
+        actions.append((conn, make_envelope("device.registered", {
+            "sessionId": conn.session_id,
+            "serverTime": now_ms(now),
+            "pendingTasks": len(pending)}), None))
+        # Deliver the pending queue + any stop requested while away.
+        for task in pending:
+            self._assign_locked(dev, task, now, actions)
+        for task in self._device_tasks_locked(device_id):
+            if task.stop_requested \
+                    and task.status in ("queued", "running"):
+                actions.append((conn, make_envelope(
+                    "control.stopTask",
+                    {"taskId": task.task_id}), None))
+        events.append(("cloud-device-registered", {
+            "deviceId": device_id, "deviceName": dev.device_name,
+            "group": dev.group, "peer": conn.peer,
+            "pendingTasks": len(pending)}))
+        if old_conn is not None and old_conn is not conn:
+            # Close after the error frame above has been delivered:
+            # _deliver runs actions in order, so queue a sentinel.
+            actions.append((_CloseAfter(old_conn), None, None))
+
+    def _on_disconnect(self, conn, reason):
+        events = []
+        with self._lock:
+            dev = self._devices.get(conn.device_id or "")
+            if dev is not None and dev.conn is conn:
+                dev.connected = False
+                dev.disconnected_at = self._now()
+                dev.disconnect_reason = reason
+                dev.conn = None
+                events.append(("cloud-device-offline",
+                               {"deviceId": dev.device_id,
+                                "reason": reason}))
+        self._emit(events)
+
+    # -- tasks: inbound -------------------------------------------------
+    def _task_locked(self, device_id, task_id, create=False, now=None):
+        task = self._tasks.get((device_id, task_id))
+        if task is None and create and task_id:
+            # Status/log for a task this process never dispatched
+            # (e.g. panel restarted mid-task): keep a stub record so
+            # the panel still shows the outcome (对账).
+            task = _Task(task_id, device_id, "(未知任务)", "", {},
+                         [], DEFAULT_TIMEOUT_MS,
+                         now_ms(now) + DEFAULT_EXPIRE_MS,
+                         now or self._now())
+            task.status = "queued"
+            self._tasks[(device_id, task_id)] = task
+        return task
+
+    def _task_ack_locked(self, dev, payload, now, events):
+        task = self._task_locked(dev.device_id,
+                                 payload.get("taskId"))
+        if task is None:
+            return
+        accepted = bool(payload.get("accepted"))
+        task.ack_accepted = accepted
+        task.ack_reason = str(payload.get("reason") or "")
+        task.updated_at = now
+        if not accepted:
+            if task.status not in TERMINAL_STATUSES:
+                self._set_status_locked(
+                    task, "rejected", now,
+                    task.ack_reason or "设备拒绝任务")
+            events.append(("cloud-task-rejected", {
+                "deviceId": dev.device_id, "taskId": task.task_id,
+                "reason": task.ack_reason}))
+        elif task.status == "pending":
+            self._set_status_locked(task, "queued", now, "")
+
+    def _task_status_locked(self, dev, payload, now, events):
+        status = payload.get("status")
+        if status not in TASK_STATUSES:
+            return
+        task = self._task_locked(dev.device_id, payload.get("taskId"),
+                                 create=True, now=now)
+        if task is None:
+            return
+        if task.status in TERMINAL_STATUSES \
+                and status != task.status:
+            return            # no regression out of a terminal state
+        if isinstance(payload.get("progress"), (int, float)):
+            task.progress = payload["progress"]
+        if payload.get("message") is not None:
+            task.message = str(payload["message"])
+        if "result" in payload:
+            task.result = payload["result"]
+        self._set_status_locked(task, status, now, task.message)
+        if status == "running":
+            dev.current_task_id = task.task_id
+        elif status in TERMINAL_STATUSES \
+                and dev.current_task_id == task.task_id:
+            dev.current_task_id = None
+        events.append(("cloud-task-status", {
+            "deviceId": dev.device_id, "taskId": task.task_id,
+            "status": status}))
+
+    def _log_batch_locked(self, dev, payload, now):
+        task = self._task_locked(dev.device_id, payload.get("taskId"),
+                                 create=True, now=now)
+        if task is None:
+            return
+        lines = payload.get("lines")
+        if not isinstance(lines, list):
+            return
+        for line in lines:
+            if not isinstance(line, dict):
+                continue
+            task.log_seq += 1
+            task.logs.append({
+                "seq": task.log_seq,
+                "ts": line.get("ts"),
+                "level": str(line.get("level") or "info"),
+                "text": str(line.get("text") or "")})
+        task.updated_at = now
+
+    def _set_status_locked(self, task, status, now, message=""):
+        task.status = status
+        task.updated_at = now
+        if message:
+            task.message = message
+        task.history.append({"status": status, "at": _fmt_ts(now),
+                             "message": message or ""})
+        del task.history[:-50]
+
+    # -- tasks: dispatch / stop -----------------------------------------
+    def dispatch(self, name, source, params=None, requires=None,
+                 timeout_ms=None, expire_at=None, device_id=None,
+                 device_ids=None, group=None, all_devices=False,
+                 task_id=None) -> dict:
+        """Create (idempotently) and deliver a task per target device.
+
+        Target is exactly one of device_id / device_ids / group /
+        all_devices.  An unknown device_id creates an offline
+        placeholder so the task is delivered when it first registers;
+        group/all only cover already-known devices."""
+        if not isinstance(source, str) or not source.strip():
+            raise CloudError("脚本源码不能为空")
+        if len(source) > MAX_SOURCE_CHARS:
+            raise CloudError("脚本源码过大（上限 %d 字符）"
+                             % MAX_SOURCE_CHARS)
+        if params is None:
+            params = {}
+        if not isinstance(params, dict):
+            raise CloudError("params 必须是 JSON 对象")
+        requires = [str(r).lower() for r in (requires or [])]
+        unknown = [r for r in requires if r not in CAPABILITIES]
+        if unknown:
+            raise CloudError("requires 含未知能力: %s"
+                             % ", ".join(unknown))
+        task_id = str(task_id) if task_id else uuid.uuid4().hex
+        name = str(name or "云控任务")
+        timeout_ms = int(timeout_ms or DEFAULT_TIMEOUT_MS)
+        actions, events, results = [], [], []
+        with self._lock:
+            now = self._now()
+            if expire_at is None:
+                expire_at = now_ms(now) + DEFAULT_EXPIRE_MS
+            expire_at = int(expire_at)
+            self._expire_locked(now, actions, events)
+            targets = self._targets_locked(device_id, device_ids,
+                                           group, all_devices)
+            for dev in targets:
+                existing = self._tasks.get((dev.device_id, task_id))
+                if existing is not None:
+                    view = self._task_view_locked(existing)
+                    view["duplicate"] = True
+                    results.append(view)
+                    continue
+                task = _Task(task_id, dev.device_id, name, source,
+                             params, requires, timeout_ms, expire_at,
+                             now)
+                self._tasks[(dev.device_id, task_id)] = task
+                missing = [r for r in requires
+                           if dev.capabilities
+                           and r not in dev.capabilities]
+                if missing:
+                    task.ack_accepted = False
+                    task.ack_reason = "设备缺少能力: %s" % (
+                        ", ".join(missing))
+                    self._set_status_locked(task, "rejected", now,
+                                            task.ack_reason)
+                elif expire_at <= now_ms(now):
+                    self._set_status_locked(task, "expired", now,
+                                            "下发时已过期")
+                elif dev.connected and dev.conn is not None:
+                    self._assign_locked(dev, task, now, actions)
+                # else: stays pending until the device registers
+                view = self._task_view_locked(task)
+                view["duplicate"] = False
+                results.append(view)
+            self._prune_locked()
+            events.append(("cloud-task-dispatched", {
+                "taskId": task_id, "name": name,
+                "devices": [r["deviceId"] for r in results]}))
+        self._deliver(actions)
+        self._emit(events)
+        # Views were taken pre-delivery; refresh statuses post-send.
+        with self._lock:
+            for view in results:
+                task = self._tasks.get((view["deviceId"], task_id))
+                if task is not None:
+                    view["status"] = task.status
+        return {"taskId": task_id, "name": name, "tasks": results}
+
+    def _targets_locked(self, device_id, device_ids, group,
+                        all_devices):
+        chosen = [bool(device_id), bool(device_ids),
+                  group is not None, bool(all_devices)]
+        if sum(chosen) != 1:
+            raise CloudError(
+                "下发目标需且仅需一个：deviceId / deviceIds / "
+                "group / all")
+        if device_id:
+            return [self._device_or_placeholder_locked(
+                str(device_id))]
+        if device_ids:
+            return [self._device_or_placeholder_locked(str(d))
+                    for d in device_ids]
+        if group is not None:
+            targets = [d for d in self._devices.values()
+                       if d.group == str(group)]
+            if not targets:
+                raise CloudError("分组 %r 下暂无已注册设备" % group)
+            return targets
+        targets = list(self._devices.values())
+        if not targets:
+            raise CloudError("暂无已注册云控设备，无法按全部下发")
+        return targets
+
+    def _device_or_placeholder_locked(self, device_id):
+        dev = self._devices.get(device_id)
+        if dev is None:
+            dev = _Device(device_id)
+            self._devices[device_id] = dev
+        return dev
+
+    def _assign_locked(self, dev, task, now, actions):
+        task.status = "queued"
+        task.dispatched_at = now
+        task.updated_at = now
+        task.history.append({"status": "queued", "at": _fmt_ts(now),
+                             "message": "已下发"})
+        actions.append((dev.conn, make_envelope("task.assign", {
+            "taskId": task.task_id, "name": task.name,
+            "script": {"mode": "inline", "source": task.source,
+                       "sha256": task.sha256},
+            "params": task.params, "requires": task.requires,
+            "timeoutMs": task.timeout_ms,
+            "expireAt": task.expire_at}), task))
+
+    def stop_task(self, task_id, device_id=None) -> dict:
+        """Remote stop.  Pending (never sent) tasks stop in place;
+        queued/running tasks get control.stopTask (now if online, on
+        next register if offline) and finish when the device reports
+        task.status stopped."""
+        if not task_id:
+            raise CloudError("stop 需要 taskId")
+        actions, events, results = [], [], []
+        with self._lock:
+            now = self._now()
+            tasks = [t for (did, tid), t in self._tasks.items()
+                     if tid == str(task_id)
+                     and (device_id is None
+                          or did == str(device_id))]
+            if not tasks:
+                raise CloudError("任务不存在: %s" % task_id)
+            for task in tasks:
+                dev = self._devices.get(task.device_id)
+                if task.status == "pending":
+                    self._set_status_locked(task, "stopped", now,
+                                            "待发队列中已取消")
+                elif task.status in ("queued", "running"):
+                    task.stop_requested = True
+                    task.updated_at = now
+                    if dev is not None and dev.connected \
+                            and dev.conn is not None:
+                        actions.append((dev.conn, make_envelope(
+                            "control.stopTask",
+                            {"taskId": task.task_id}), None))
+                results.append(self._task_view_locked(task))
+            events.append(("cloud-task-stop", {
+                "taskId": str(task_id),
+                "devices": [r["deviceId"] for r in results]}))
+        self._deliver(actions)
+        self._emit(events)
+        return {"taskId": str(task_id), "tasks": results}
+
+    # -- sweeps ---------------------------------------------------------
+    def _expire_locked(self, now, actions, events):
+        now_epoch_ms = now_ms(now)
+        for task in list(self._tasks.values()):
+            if task.status in ("pending", "queued") \
+                    and task.expire_at <= now_epoch_ms:
+                self._set_status_locked(task, "expired", now,
+                                        "expireAt 已过期，任务作废")
+                dev = self._devices.get(task.device_id)
+                if dev is not None and dev.connected \
+                        and dev.conn is not None \
+                        and task.dispatched_at is not None:
+                    actions.append((dev.conn, make_envelope(
+                        "control.stopTask",
+                        {"taskId": task.task_id}), None))
+                events.append(("cloud-task-expired", {
+                    "deviceId": task.device_id,
+                    "taskId": task.task_id}))
+
+    def check_expired(self) -> int:
+        actions, events = [], []
+        with self._lock:
+            before = len(events)
+            self._expire_locked(self._now(), actions, events)
+            count = len(events) - before
+        self._deliver(actions)
+        self._emit(events)
+        return count
+
+    def check_offline(self) -> list:
+        """Mark devices silent for > heartbeat_timeout as offline."""
+        actions, events, dropped = [], [], []
+        with self._lock:
+            now = self._now()
+            self._expire_locked(now, actions, events)
+            for dev in self._devices.values():
+                if dev.connected and dev.last_seen_at is not None \
+                        and now - dev.last_seen_at \
+                        > self.heartbeat_timeout:
+                    dev.connected = False
+                    dev.disconnected_at = now
+                    dev.disconnect_reason = "heartbeat-timeout"
+                    conn, dev.conn = dev.conn, None
+                    dropped.append(dev.device_id)
+                    events.append(("cloud-device-offline", {
+                        "deviceId": dev.device_id,
+                        "reason": "heartbeat-timeout"}))
+                    if conn is not None:
+                        actions.append((_CloseAfter(conn), None, None))
+        self._deliver(actions)
+        self._emit(events)
+        return dropped
+
+    def ping_devices(self) -> int:
+        actions = []
+        with self._lock:
+            for dev in self._devices.values():
+                if dev.connected and dev.conn is not None:
+                    actions.append((dev.conn,
+                                    make_envelope("ping", {}), None))
+        self._deliver(actions)
+        return len(actions)
+
+    def _prune_locked(self):
+        if len(self._tasks) <= MAX_TASKS_KEPT:
+            return
+        terminal = sorted(
+            (t for t in self._tasks.values()
+             if t.status in TERMINAL_STATUSES),
+            key=lambda t: t.updated_at)
+        for task in terminal[:len(self._tasks) - MAX_TASKS_KEPT]:
+            self._tasks.pop((task.device_id, task.task_id), None)
+
+    # -- views ------------------------------------------------------------
+    def _device_tasks_locked(self, device_id):
+        return sorted(
+            (t for (did, _), t in self._tasks.items()
+             if did == device_id),
+            key=lambda t: t.created_at)
+
+    def _device_view_locked(self, dev, now):
+        tasks = self._device_tasks_locked(dev.device_id)
+        return {
+            "deviceId": dev.device_id,
+            "deviceName": dev.device_name,
+            "group": dev.group,
+            "capabilities": list(dev.capabilities),
+            "appVersion": dev.app_version,
+            "model": dev.model,
+            "androidVersion": dev.android_version,
+            "screen": dict(dev.screen),
+            "imeDefault": dev.ime_default,
+            "serial": dev.serial,
+            "peer": dev.peer,
+            "online": bool(dev.connected),
+            "registeredAt": _fmt_ts(dev.registered_at),
+            "lastSeenAt": _fmt_ts(dev.last_seen_at),
+            "lastSeenAgoSeconds": (
+                round(now - dev.last_seen_at, 1)
+                if dev.last_seen_at else None),
+            "disconnectedAt": _fmt_ts(dev.disconnected_at),
+            "disconnectReason": dev.disconnect_reason,
+            "currentTaskId": dev.current_task_id,
+            "queueLength": dev.queue_length,
+            "pendingTasks": sum(1 for t in tasks
+                                if t.status == "pending"),
+            "activeTasks": sum(1 for t in tasks
+                               if t.status in ("queued", "running")),
+            "lastError": dev.last_error,
+        }
+
+    def _task_view_locked(self, task):
+        dev = self._devices.get(task.device_id)
+        return {
+            "taskId": task.task_id,
+            "deviceId": task.device_id,
+            "deviceName": dev.device_name if dev else "",
+            "group": dev.group if dev else "",
+            "name": task.name,
+            "status": task.status,
+            "progress": task.progress,
+            "message": task.message,
+            "result": task.result,
+            "params": task.params,
+            "requires": list(task.requires),
+            "sha256": task.sha256,
+            "timeoutMs": task.timeout_ms,
+            "expireAt": task.expire_at,
+            "createdAt": _fmt_ts(task.created_at),
+            "updatedAt": _fmt_ts(task.updated_at),
+            "dispatchedAt": _fmt_ts(task.dispatched_at),
+            "ackAccepted": task.ack_accepted,
+            "ackReason": task.ack_reason,
+            "stopRequested": task.stop_requested,
+            "logCount": task.log_seq,
+            "history": list(task.history),
+        }
+
+    def status(self, task_limit=100) -> dict:
+        actions, events = [], []
+        with self._lock:
+            now = self._now()
+            self._expire_locked(now, actions, events)
+            devices = [self._device_view_locked(d, now)
+                       for d in self._devices.values()]
+            devices.sort(key=lambda d: (not d["online"],
+                                        d["group"], d["deviceName"],
+                                        d["deviceId"]))
+            groups = {}
+            for dev in devices:
+                entry = groups.setdefault(
+                    dev["group"], {"group": dev["group"], "total": 0,
+                                   "online": 0})
+                entry["total"] += 1
+                entry["online"] += 1 if dev["online"] else 0
+            tasks = sorted(self._tasks.values(),
+                           key=lambda t: t.created_at, reverse=True)
+            counts = collections.Counter(t.status for t in tasks)
+            result = {
+                "devices": devices,
+                "groups": sorted(groups.values(),
+                                 key=lambda g: g["group"]),
+                "tasks": [self._task_view_locked(t)
+                          for t in tasks[:task_limit]],
+                "counts": {
+                    "devices": len(devices),
+                    "online": sum(1 for d in devices if d["online"]),
+                    "tasks": len(tasks),
+                    "pending": counts.get("pending", 0),
+                    "queued": counts.get("queued", 0),
+                    "running": counts.get("running", 0),
+                },
+                "heartbeatTimeoutSeconds": self.heartbeat_timeout,
+            }
+        self._deliver(actions)
+        self._emit(events)
+        return result
+
+    def device_view(self, device_id):
+        with self._lock:
+            dev = self._devices.get(str(device_id))
+            return (self._device_view_locked(dev, self._now())
+                    if dev else None)
+
+    def task_logs(self, task_id, device_id=None, after_seq=0,
+                  limit=500) -> dict:
+        if not task_id:
+            raise CloudError("logs 需要 taskId")
+        with self._lock:
+            matches = [t for (did, tid), t in self._tasks.items()
+                       if tid == str(task_id)
+                       and (device_id is None
+                            or did == str(device_id))]
+            if not matches:
+                raise CloudError("任务不存在: %s" % task_id)
+            if len(matches) > 1 and device_id is None:
+                # Same taskId on several devices: merge is confusing,
+                # ask the caller to pick (panel always passes both).
+                raise CloudError(
+                    "taskId 在多台设备上存在，请带 deviceId 查询")
+            task = matches[0]
+            lines = [dict(line) for line in task.logs
+                     if line["seq"] > int(after_seq or 0)]
+            return {"taskId": task.task_id,
+                    "deviceId": task.device_id,
+                    "status": task.status,
+                    "lines": lines[:max(0, int(limit))],
+                    "nextSeq": task.log_seq,
+                    "logCount": task.log_seq}
+
+
+class _CloseAfter:
+    """Action sentinel: close this connection when reached."""
+
+    def __init__(self, conn):
+        self.conn = conn
+
+    @property
+    def device_id(self):
+        return self.conn.device_id
+
+    def send(self, _envelope):
+        self.conn.close("session replaced / heartbeat timeout")
+        return True
+
+    def close(self, _reason):
+        pass
+
+
+# ----------------------------------------------------------------------
+# WebSocket endpoint (RFC 6455 subset, stdlib only; mirrors server.py
+# but with a larger frame cap for inline scripts)
+# ----------------------------------------------------------------------
+
+_WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+_OP_CONT, _OP_TEXT, _OP_BINARY, _OP_CLOSE, _OP_PING, _OP_PONG = \
+    0, 1, 2, 8, 9, 10
+
+
+def _accept_key(client_key: str) -> str:
+    digest = hashlib.sha1(
+        (client_key + _WS_GUID).encode("ascii")).digest()
+    return base64.b64encode(digest).decode("ascii")
+
+
+def encode_frame(payload: bytes, opcode: int = _OP_TEXT,
+                 mask_key: bytes = None) -> bytes:
+    if isinstance(payload, str):
+        payload = payload.encode("utf-8")
+    header = bytearray([0x80 | opcode])
+    mask_bit = 0x80 if mask_key else 0
+    length = len(payload)
+    if length < 126:
+        header.append(mask_bit | length)
+    elif length <= 0xFFFF:
+        header.append(mask_bit | 126)
+        header += struct.pack(">H", length)
+    else:
+        header.append(mask_bit | 127)
+        header += struct.pack(">Q", length)
+    if mask_key:
+        header += mask_key
+        payload = bytes(b ^ mask_key[i % 4]
+                        for i, b in enumerate(payload))
+    return bytes(header) + payload
+
+
+def _decode_frame_header(data: bytes):
+    if len(data) < 2:
+        return None
+    b0, b1 = data[0], data[1]
+    fin = bool(b0 & 0x80)
+    opcode = b0 & 0x0F
+    masked = bool(b1 & 0x80)
+    length = b1 & 0x7F
+    offset = 2
+    if length == 126:
+        if len(data) < offset + 2:
+            return None
+        length = struct.unpack(">H", data[offset:offset + 2])[0]
+        offset += 2
+    elif length == 127:
+        if len(data) < offset + 8:
+            return None
+        length = struct.unpack(">Q", data[offset:offset + 8])[0]
+        offset += 8
+    if length > MAX_FRAME_PAYLOAD:
+        raise ValueError("frame payload too large: %d" % length)
+    if masked:
+        offset += 4
+    if len(data) < offset:
+        return None
+    return fin, opcode, masked, length, offset
+
+
+class CloudWebSocketServer(socketserver.ThreadingTCPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, address, manager: CloudManager,
+                 ping_interval=PING_INTERVAL_SECONDS,
+                 sweep_interval=5.0):
+        self.manager = manager
+        self.ping_interval = ping_interval
+        self.sweep_interval = sweep_interval
+        self._handlers = set()
+        self._handlers_lock = threading.Lock()
+        self._stop = threading.Event()
+        super().__init__(address, _CloudHandler)
+        self._sweeper = threading.Thread(
+            target=self._sweep_loop, name="cloud-sweeper",
+            daemon=True)
+        self._sweeper.start()
+
+    def _sweep_loop(self):
+        last_ping = 0.0
+        while not self._stop.wait(self.sweep_interval):
+            try:
+                self.manager.check_offline()   # also expires tasks
+                if time.monotonic() - last_ping >= self.ping_interval:
+                    last_ping = time.monotonic()
+                    self.manager.ping_devices()
+            except Exception:
+                pass
+
+    def shutdown(self):
+        self._stop.set()
+        with self._handlers_lock:
+            handlers = list(self._handlers)
+        for handler in handlers:
+            handler.close_socket()
+        super().shutdown()
+
+
+class _CloudHandler(socketserver.BaseRequestHandler):
+    def setup(self):
+        self._send_lock = threading.Lock()
+        self._conn = None
+        self._close_reason = "ws client closed"
+
+    # transport callbacks handed to CloudManager
+    def _send_envelope(self, envelope) -> bool:
+        return self._send_frame(
+            json.dumps(envelope, ensure_ascii=False).encode("utf-8"),
+            _OP_TEXT)
+
+    def _send_frame(self, payload: bytes, opcode: int) -> bool:
+        try:
+            with self._send_lock:
+                self.request.sendall(encode_frame(payload, opcode))
+            return True
+        except OSError:
+            return False
+
+    def close_socket(self):
+        try:
+            self.request.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        try:
+            self.request.close()
+        except OSError:
+            pass
+
+    def _close_conn(self, reason):
+        self._close_reason = reason
+        self._send_frame(b"", _OP_CLOSE)
+        self.close_socket()
+
+    def _handshake(self) -> bool:
+        data = b""
+        self.request.settimeout(10)
+        while b"\r\n\r\n" not in data:
+            chunk = self.request.recv(4096)
+            if not chunk:
+                return False
+            data += chunk
+            if len(data) > 65536:
+                return False
+        head = data.split(b"\r\n\r\n", 1)[0].decode("iso-8859-1")
+        lines = head.split("\r\n")
+        request_line = lines[0] if lines else ""
+        headers = {}
+        for line in lines[1:]:
+            if ":" in line:
+                name, value = line.split(":", 1)
+                headers[name.strip().lower()] = value.strip()
+        key = headers.get("sec-websocket-key")
+        if not key or "websocket" not in \
+                headers.get("upgrade", "").lower():
+            self.request.sendall(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+            return False
+        candidates = []
+        parts = request_line.split(" ")
+        if len(parts) >= 2:
+            candidates += parse_qs(
+                urlsplit(parts[1]).query).get("token", [])
+        auth = headers.get("authorization", "")
+        if auth.lower().startswith("bearer "):
+            candidates.append(auth[7:].strip())
+        for name in ("x-cloud-token", "x-auth-token"):
+            if name in headers:
+                candidates.append(headers[name])
+        manager = self.server.manager
+        if not any(manager.check_token(c) for c in candidates) \
+                and not manager.check_token(None):
+            self.request.sendall(
+                b"HTTP/1.1 401 Unauthorized\r\n\r\n")
+            return False
+        response = (
+            "HTTP/1.1 101 Switching Protocols\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            "Sec-WebSocket-Accept: %s\r\n\r\n" % _accept_key(key))
+        self.request.sendall(response.encode("ascii"))
+        return True
+
+    def handle(self):
+        try:
+            if not self._handshake():
+                return
+        except OSError:
+            return
+        peer = "%s:%s" % self.client_address[:2]
+        conn = self.server.manager.connect(
+            peer, self._send_envelope, self._close_conn)
+        self._conn = conn
+        with self.server._handlers_lock:
+            self.server._handlers.add(self)
+        self.request.settimeout(None)
+        buffer = b""
+        fragments = bytearray()
+        try:
+            while True:
+                chunk = self.request.recv(65536)
+                if not chunk:
+                    break
+                buffer += chunk
+                while True:
+                    parsed = _decode_frame_header(buffer)
+                    if parsed is None:
+                        break
+                    fin, opcode, masked, length, header_len = parsed
+                    if len(buffer) < header_len + length:
+                        break
+                    payload = buffer[header_len:header_len + length]
+                    if masked:
+                        mask = buffer[header_len - 4:header_len]
+                        payload = bytes(
+                            b ^ mask[i % 4]
+                            for i, b in enumerate(payload))
+                    buffer = buffer[header_len + length:]
+                    if opcode == _OP_PING:
+                        self._send_frame(payload, _OP_PONG)
+                    elif opcode == _OP_CLOSE:
+                        self._close_reason = "ws client closed"
+                        self._send_frame(b"", _OP_CLOSE)
+                        return
+                    elif opcode in (_OP_TEXT, _OP_BINARY, _OP_CONT):
+                        if opcode != _OP_CONT:
+                            fragments = bytearray(payload)
+                        else:
+                            fragments += payload
+                        if fin:
+                            conn.receive(bytes(fragments))
+                            fragments = bytearray()
+                    # WS pong / unknown opcodes: liveness is tracked
+                    # at the app layer (ping/pong envelopes).
+        except (OSError, ValueError):
+            pass
+        finally:
+            with self.server._handlers_lock:
+                self.server._handlers.discard(self)
+            conn.disconnected(self._close_reason)

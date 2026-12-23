@@ -1,4 +1,4 @@
-# 脚本 API 规范（OCR / YOLO / HID / IME / features）
+# 脚本 API 规范（OCR / YOLO / HID / IME / 云控 / features）
 
 > 状态：正式版。2026-12-23 按分支 `feature/ocr-yolo-hid` 的实现逐方法核对
 > （参数名/类型/默认值/返回值/错误码），与实现不一致处在文末「已知不一致」
@@ -7,6 +7,7 @@
 > 输入法专题见 [IME.md](IME.md)，打包勾选见 [PACKAGING.md](PACKAGING.md)。
 > 验证状态：OCR、YOLO、HID `network`/`usb`、IME 已真机验证；
 > HID `ble` 代码+单测完成，真机配对/注入待人在场验证。
+> 云控一期（§6）为新增实现，代码+单测完成，真机/中控联调待验证。
 
 ## 1. 总体规范
 
@@ -21,6 +22,7 @@
 | 蓝牙 HID（兼容别名） | `bleEvent` | 单例，强制 BLE transport | HID |
 | 功能预检 | `features` | `isAvailable()` / `hidTransports()` | 无 |
 | 输入法 | `ime` | 单例，脚本模式不弹键盘直输 | 无（默认内置） |
+| 云控 | `cloud` | 任务上下文（仅云控任务内可用） | 云控 |
 
 - 全局对象永远存在。未勾选对应功能时，**入口调用**抛
   `FEATURE_NOT_INCLUDED`（`ocr.newOcr()`、`yolov8Api.newYolov8()` /
@@ -59,7 +61,7 @@ instance.releaseAll();                // 4. 释放；脚本退出时自动兜底
 
 | 方法 | 参数 | 返回 | 说明 |
 |---|---|---|---|
-| `features.isAvailable(feature)` | `feature: string`，`"ocr" \| "yolo" \| "hid"`（小写，大小写敏感） | `boolean` | 未知字符串返回 `false`，不抛错。打包未勾选或被裁剪时为 `false` |
+| `features.isAvailable(feature)` | `feature: string`，`"ocr" \| "yolo" \| "hid" \| "cloud"`（小写，大小写敏感） | `boolean` | 未知字符串返回 `false`，不抛错。打包未勾选或被裁剪时为 `false` |
 | `features.hidTransports()` | 无 | `string[]` | 本包实际打包的 HID 通道，固定顺序 `["ble","usb","network"]` 的子集；HID 未打包时 `[]`。`init` 用未打包通道返回 `false` + `HID_TRANSPORT_NOT_INCLUDED` |
 
 ## 2. OCR：`ocr.newOcr()`
@@ -356,16 +358,56 @@ ble：`HID_BLE_UNSUPPORTED`、`HID_BLE_DISABLED`、`HID_BLE_PERMISSION_DENIED`�
 可能已失焦）、`IME_PROVIDER_MISSING`（构建接线错误）。
 完整示例见 `examples/ocr-yolo-hid/ime.js`。
 
-## 6. 与打包勾选的关系
+## 6. 云控：`cloud`
+
+打包勾选「云控」后，APK 启动自动连接中控（WS 长连接，默认端口
+8766）、注册设备、接收中控下发的 JS 任务并**串行**执行（同一时刻
+只跑一个，其余排队）；状态与日志实时回传，支持远程停止、超时、
+断线退避重连与 `taskId` 幂等（重复下发回原结果、不重跑）。
+设计见 [CLOUD-CONTROL-DESIGN.md](CLOUD-CONTROL-DESIGN.md)，打包
+预设见 [PACKAGING.md](PACKAGING.md)。
+
+`cloud` 全局只在**云控任务内**有上下文。本地手动运行的脚本里它
+是占位对象：属性读为空（`params` 为 `{}`、`taskId`/`deviceId`
+为 `""`），方法调用抛可读错误 `CLOUD_NOT_IN_TASK`；先用
+`cloud.isInTask()` 判断即可写出本地/云控双跑的流程。
+
+| 成员 | 类型 | 说明 |
+|---|---|---|
+| `cloud.params` | `object` | 下发参数（`task.assign.params`），如 `cloud.params.keyword`；任务开始时快照 |
+| `cloud.taskId` | `string` | 本任务 id |
+| `cloud.deviceId` | `string` | 本机设备 id（ANDROID_ID 哈希派生，注册上报同一值） |
+| `cloud.isInTask()` | `boolean` | 是否在云控任务内，永不抛错 |
+| `cloud.reportProgress(progress, message?)` | 方法 | 进度 `0.0–1.0`（越界钳制）+ 可选文案，回传中控面板；同时续命看门狗 |
+| `cloud.heartbeat()` | 方法 | 长等待续命：无日志/进度/心跳超 10 分钟判定卡死并停任务 |
+| `cloud.log(text)` | 方法 | 等同 `log()`，归集到本任务日志流（批量回传，断线暂存补发） |
+| `cloud.isCancelled()` | `boolean` | 协作停止检查点：中控远程停止/超时宽限期后为 `true`，长循环应轮询并退出；宽限 5 秒后框架强停引擎 |
+
+约定：
+
+- 脚本 `log()` 输出按任务归集回传，无需改用 `cloud.log`；
+  任务结束先刷日志尾、再回终态（`succeeded`/`failed`/`stopped`/
+  `timeout`）。脚本返回值作为结果摘要回传（结构化值原样，
+  其他转字符串并截断）。
+- 任务下发带 `requires`（如 `["ocr","yolo","hid"]`）时设备先
+  预检能力，缺功能直接拒绝入队并回原因，不进队列空跑；
+  脚本源码 sha256 不匹配同样拒绝。
+- 每个任务独立脚本引擎实例，全局变量互不污染；任务结束统一
+  释放 OCR/YOLO/HID/IME 资源（同本地脚本退出兜底）。
+- 完整示例见 `examples/ocr-yolo-hid/cloud.js`。
+
+## 7. 与打包勾选的关系
 
 - 打包界面扫描脚本中的 `ocr.`、`yolov8Api.`、`hidEvent.`、`bleEvent.`
-  调用自动预勾选，允许手动增减；`ime`/`features` 不触发勾选。
+  调用自动预勾选，允许手动增减；`ime`/`features`/`cloud` 不触发
+  勾选（云控任务源码由中控下发，本地脚本用 `cloud.` 不代表要把
+  包做成云控节点，云控勾选由打包者在勾选区手动选）。
 - 未勾选却调用入口方法抛 `FEATURE_NOT_INCLUDED`；脚本可用
   `features.isAvailable(...)` 预检、`features.hidTransports()` 查通道。
-- 勾选与裁剪细节（8 模板、超集模板裁剪、权限、包体）见
+- 勾选与裁剪细节（16 模板、超集模板裁剪、权限、包体）见
   [PACKAGING.md](PACKAGING.md)。
 
-## 7. 已知不一致（2026-12-23 核对，2026-12-23 已修）
+## 8. 已知不一致（2026-12-23 核对，2026-12-23 已修）
 
 以下为 2026-12-23 核对发现的文档/实现不一致，已全部修复：
 

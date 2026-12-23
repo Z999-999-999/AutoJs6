@@ -61,6 +61,11 @@
 
         <androidx.preference.Preference
             app:layout="@layout/preference_custom_inrt"
+            android:key="inrt_cloud"
+            android:title="云控" />
+
+        <androidx.preference.Preference
+            app:layout="@layout/preference_custom_inrt"
             android:key="inrt_ime"
             android:title="输入法" />
 

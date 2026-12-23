@@ -1,7 +1,8 @@
 # 功能勾选与单 APK 打包
 
 > 状态：纯逻辑（`ProjectFeatures.kt` / `FeatureScanner.kt`）+ 模板条件依赖
-> + 打包页预检/勾选控件 + 8 模板矩阵 CI 已落地；模型注入待收尾，
+> + 打包页预检/勾选控件 + 模板矩阵 CI 已落地（云控一期加入后为
+> 16 组合，CI 矩阵待扩）；模型注入待收尾，
 > 包体已有 8 模板矩阵 CI debug 实测（§7），release 数字仍待正式构建校准
 > （见 [STATUS.md](STATUS.md) 真机调试清单）。
 > 配置 schema：`schemas/project-features.schema.json`；
@@ -11,7 +12,7 @@
 
 - **单 APK 内置**：勾选的功能代码、native 库、模型直接合并进包体；
   不做「脚本 APK + 插件 APK」双包，独立 APK 离线可运行。
-- **可勾选**：OCR / YOLO / HID 三个开关，本体开发与打包独立 APK 共用
+- **可勾选**：OCR / YOLO / HID / 云控四个开关，本体开发与打包独立 APK 共用
   同一份勾选（`project.json` 的 `features` 字段）。
 - **不勾不打包**：未勾选功能无代码、无 native 库、无模型、无相关权限；
   脚本调用对应接口抛 `FEATURE_NOT_INCLUDED` 并提示勾选位置，
@@ -29,7 +30,12 @@
     "ocr":  { "enabled": true,  "modelTier": "small", "embedModel": true },
     "yolo": { "enabled": true,  "family": "yolov8", "variant": "s",
               "embedModel": true, "modelDir": "models/yolo" },
-    "hid":  { "enabled": true,  "transports": ["ble", "usb", "network"] }
+    "hid":  { "enabled": true,  "transports": ["ble", "usb", "network"] },
+    "cloud": { "enabled": true, "preset": {
+      "serverUrl": "ws://172.16.100.211:8766", "token": "...",
+      "deviceName": "荣耀-01", "group": "douyin-a",
+      "autoStart": true, "bootStart": true,
+      "foregroundService": true, "heartbeatMs": 15000 } }
   }
 }
 ```
@@ -46,15 +52,24 @@
 | `yolo.modelDir` | string | — | 项目内模型目录（`model.ncnn.param` + `model.ncnn.bin`） |
 | `hid.enabled` | bool | `false` | HID 输入 |
 | `hid.transports` | `ble`/`usb`/`network` 数组 | `["ble", "usb", "network"]` | 见 §6，可多选；2026-12-21 三档均已实现代码、默认全含 |
+| `hid.preset` | object | — | HID 连接预设（模式/WS 地址/token/蓝牙名），APK 内可改、用户设置优先 |
+| `cloud.enabled` | bool | `false` | 云控：长驻连接中控、接收下发任务串行执行（见 CLOUD-CONTROL-DESIGN.md） |
+| `cloud.preset.serverUrl` | string | `""` | 中控 WS 地址，默认端口 8766；为空不自动连接 |
+| `cloud.preset.token` | string | `""` | 握手 token（连接 URL `?token=`）；写进 APK 可被解包提取，仅局域网阶段可接受 |
+| `cloud.preset.deviceName` / `group` | string | `""` | 注册上报的设备名（空=型号+后缀）/ 分组标签 |
+| `cloud.preset.autoStart` / `bootStart` | bool | `true` | 应用启动 / 开机自动连接（手动断开后暂停，直到再次手动连接） |
+| `cloud.preset.foregroundService` | bool | `true` | 前台服务保活（常驻通知）；关则普通后台、易被杀 |
+| `cloud.preset.heartbeatMs` | number | `15000` | 应用层心跳间隔，钳制 5000–120000 |
 
 解析由 `ProjectFeaturesParser` 完成（纯 JVM、手写最小 JSON 解析，
 不依赖 org.json，可单测）；未知键/非法枚举不抛异常，收集为
 `FeatureConfigIssue` 在打包界面提示并回退默认值。无 `features` 字段的
-旧项目 = 三个都不勾。
+旧项目 = 四个都不勾。
 
-## 3. 8 种模板矩阵
+## 3. 16 种模板矩阵
 
-CI 预构建 8 个 inrt 模板（`templateId` 固定顺序 ocr→yolo→hid），
+CI 预构建 inrt 模板（`templateId` 固定顺序 ocr→yolo→hid→cloud；
+云控加入前为 8 种，原 8 个 id 不变，新增 8 个带 `-cloud` 后缀），
 手机端打包时按勾选选模板 → 注入脚本与模型 → 改包名/应用名/图标 → 签名。
 模板只含代码与运行时，**模型在注入阶段按 `embedModel` 决定是否写入**，
 因此同一模板可服务内嵌/外置两种选择。
@@ -68,14 +83,15 @@ CI 预构建 8 个 inrt 模板（`templateId` 固定顺序 ocr→yolo→hid）�
 | 4 | `ocr-yolo` | ✓ | ✓ | – | ✓（共用一份） | + feature-ncnn, feature-ocr, feature-yolo |
 | 5 | `ocr-hid` | ✓ | – | ✓ | ✓ | + feature-ncnn, feature-ocr, feature-hid |
 | 6 | `yolo-hid` | – | ✓ | ✓ | ✓ | + feature-ncnn, feature-yolo, feature-hid |
-| 7 | `ocr-yolo-hid` | ✓ | ✓ | ✓ | ✓（共用一份） | 全部 |
+| 7 | `ocr-yolo-hid` | ✓ | ✓ | ✓ | ✓（共用一份） | 全部（无云控） |
+| 8–15 | 上表 id + `-cloud`（`cloud`、`ocr-cloud`、…、`ocr-yolo-hid-cloud`） | 同左 | 同左 | 同左 | 同左 | 同左 + feature-cloud（纯 Kotlin，增量目标 < 0.5 MiB） |
 
 要点：
 
 - NCNN 运行时 OCR/YOLO **共用一份**，`ocr-yolo` 不是两个单功能包体之和。
 - HID 为纯 Kotlin 为主（BLE/USB/WS 通讯），增量最小；其体积主要来自
   transport 实现而非 native 库。
-- 本体开发版等价于 `ocr-yolo-hid` 全勾（或按开发者设置裁剪的精简版）。
+- 本体开发版等价于 `ocr-yolo-hid-cloud` 全勾（或按开发者设置裁剪的精简版）。
 
 CI 见 `.github/workflows/feature-templates.yml`：PR 与手动触发时
 8 个模板并行构建 inrt debug 包，逐模板校验 NCNN 库 / OCR 模型 assets /
@@ -109,6 +125,7 @@ dex 代码，约 0.3 MiB 量级）。
 | HID + `usb` | 无新增运行时权限（USB accessory/host 走系统授权弹窗） | `android.hardware.usb.host`（`required=false`） | Ubuntu 主控 USB OTG/AOA 直连形态 |
 | HID + `network` | `INTERNET`、`ACCESS_NETWORK_STATE` | 无 | WebSocket 连远程主控；若基线模板已声明 INTERNET 则无增量 |
 | 未勾 HID | — | — | 包内**不得**出现任何蓝牙权限（CI 校验项） |
+| 云控 | `INTERNET`、`ACCESS_NETWORK_STATE`、`FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_SPECIAL_USE`、`RECEIVE_BOOT_COMPLETED`、`WAKE_LOCK`、`POST_NOTIFICATIONS` | 无 | WS 长连接 + 前台服务 + 开机自启 + 任务期唤醒锁；这些权限基线模板已声明（与其他运行时功能共享），勾选无增量，未勾裁剪删云控组件不删共享权限（§9） |
 
 注意：
 
@@ -300,7 +317,7 @@ YOLO 降档/量化 > NCNN 算子裁剪与关 Vulkan > 代码裁剪。
 对象，不写回则运行时无从门控、HID preset 也会丢）。
 
 裁剪清单（模块 → 文件/声明映射，纯逻辑
-`FeatureTemplatePruning.plan`，8 组合单测覆盖）：
+`FeatureTemplatePruning.plan`，16 组合单测覆盖）：
 
 | 未勾选 | 删除 |
 |---|---|
@@ -308,7 +325,8 @@ YOLO 降档/量化 > NCNN 算子裁剪与关 Vulkan > 代码裁剪。
 | OCR（只勾 YOLO 也删） | `assets/models/ocr/` 整目录（det/rec/keys/model.json） |
 | 只勾 OCR | 保留 NCNN + OCR 模型；YOLO 无内置资产（权重外置/项目自带），体积与全勾接近 |
 | HID | 蓝牙权限 `BLUETOOTH_SCAN/CONNECT/ADVERTISE` + 旧 `BLUETOOTH/BLUETOOTH_ADMIN`、`uses-feature android.hardware.bluetooth_le`、组件 `HidConnectionActivity` 与 USB accessory receiver `HidAccessoryReceiver` |
-| HID 勾了但不含 `ble` transport | 同上删蓝牙权限与 uses-feature（与 8 模板矩阵「无 ble 无蓝牙权限」一致），保留 HID 组件 |
+| HID 勾了但不含 `ble` transport | 同上删蓝牙权限与 uses-feature（与模板矩阵「无 ble 无蓝牙权限」一致），保留 HID 组件 |
+| 云控 | 组件 `CloudService`（前台服务）、`CloudBootReceiver`（开机广播）、`CloudSettingsActivity`；前台服务/开机/唤醒锁等权限与基线共享不删（同 `INTERNET` 规则），删组件后包不可被远程控制、不会自启连接 |
 
 例外与边界：
 
@@ -324,14 +342,14 @@ YOLO 降档/量化 > NCNN 算子裁剪与关 Vulkan > 代码裁剪。
   不按内嵌开关），与 §5 的内嵌/外置选择正交，后续再细化。
 
 运行时门控（只删文件不够：模板 dex 里
-`BuildConfig.FEATURE_OCR/YOLO/HID` 全开）：打包应用运行时读
+`BuildConfig.FEATURE_OCR/YOLO/HID/CLOUD` 全开）：打包应用运行时读
 `assets/project/project.json` 的 `features` 勾选，与 BuildConfig
 取交集注册（`FeatureGate` + `FeatureAppWiring`），HID transport
 同样取交集。未勾选功能不注册 provider，`features.isAvailable`
 为 false，调用抛 `FEATURE_NOT_INCLUDED`，不会因缺 so/模型崩溃。
 本体开发模式没有打包 `project.json`、不记录勾选，门控不生效、
 全开；旧 builder 用精确模板打的包（无 `features` 键）同理只看
-BuildConfig。`features` 键存在但全关 = 都不勾，三功能全关。
+BuildConfig。`features` 键存在但全关 = 都不勾，四功能全关。
 
 8 组合预期体积（debug 口径估算：全功能模板 46.53 MiB 减去被裁
 部分的 APK 内压缩体积——OCR 模型约 11.69 MiB、NCNN 约 4.34 MiB，
@@ -358,7 +376,7 @@ id」，不再是超集警告；全勾（或与模板恰好一致）无提示。
 - 全勾：OCR/YOLO/HID 示例离线可运行。
 - 都不勾：调用三接口抛 `FEATURE_NOT_INCLUDED`，包体最小，无蓝牙权限。
 - 只勾 HID（usb/network）：无蓝牙权限；含 ble 时有蓝牙权限，蓝牙配对/注入真机验收待 biao 在场。
-- 8 模板 CI 构建全绿，包体增量与权限清单自动校验并回填 §7。
+- 16 模板 CI 构建全绿（云控加入后待扩矩阵），包体增量与权限清单自动校验并回填 §7。
 - 本体不装外置插件即可打包：真机装本体（CI 本体产物）→ 打包页选项目
   点打包不再报模板不可用 → 产出 APK 安装运行；全勾项目 OCR/YOLO/HID
   可用，只勾子集时成功弹窗明示已按勾选裁剪与产出模板 id，产出包

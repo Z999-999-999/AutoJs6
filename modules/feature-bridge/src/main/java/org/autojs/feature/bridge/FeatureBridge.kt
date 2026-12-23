@@ -149,6 +149,25 @@ interface ImeProvider {
     fun getErrorMsg(): String?
 }
 
+/**
+ * The live cloud task behind the `cloud` script global, supplied by
+ * the app layer (feature-cloud's CloudTaskContext adapted in
+ * CloudAppWiring). Null outside a cloud task: the global then behaves
+ * as a placeholder whose calls fail with a readable CLOUD_NOT_IN_TASK
+ * error instead of a missing-symbol crash (same pattern as unticked
+ * features). Serial task execution means at most one handle is live.
+ */
+interface CloudTaskHandle {
+    val taskId: String
+    val deviceId: String
+    /** Task params as a JSON-shaped map (cloud.params). */
+    val params: Map<String, Any?>
+    fun reportProgress(progress: Double, message: String?)
+    fun heartbeat()
+    fun log(text: String)
+    fun isCancelled(): Boolean
+}
+
 class FeatureBridgeConfig(
     val ocrProvider: OcrProvider? = null,
     val imeProvider: ImeProvider? = null,
@@ -180,6 +199,13 @@ class FeatureBridgeConfig(
      */
     val installOcrGlobal: Boolean = true,
     val ocrGlobalName: String = "ocr",
+    /**
+     * Live cloud task for the `cloud` global, or null when this
+     * runtime is not executing a cloud task (local/manual scripts,
+     * unticked builds). Queried per call, not captured at install
+     * time, so one runtime never sees a stale task.
+     */
+    val cloudTaskProvider: (() -> CloudTaskHandle?)? = null,
 )
 
 object FeatureBridge {
@@ -192,6 +218,7 @@ object FeatureBridge {
         val bleEvent = BleBridge(hidEvent)
         val features = FeaturesBridge(config)
         val ime = ImeBridge(config)
+        val cloud = CloudBridge(config)
 
         /**
          * Script-stop cleanup: never leave a touch/key held on the host,
@@ -216,6 +243,7 @@ object FeatureBridge {
         registrar.define("bleEvent", globals.bleEvent)
         registrar.define("features", globals.features)
         registrar.define("ime", globals.ime)
+        registrar.define("cloud", globals.cloud)
         return globals
     }
 }
@@ -918,4 +946,46 @@ private fun Map<String, Any?>.boolean(key: String, default: Boolean): Boolean = 
     is Number -> v.toInt() != 0
     is String -> v.equals("true", ignoreCase = true) || v == "1"
     else -> default
+}
+
+/**
+ * `cloud` global: only meaningful inside a task assigned by the
+ * control center. Outside a cloud task (local/manual run, or a build
+ * without the cloud feature ticked) every call fails with a readable
+ * CLOUD_NOT_IN_TASK / FEATURE_NOT_INCLUDED error; the property
+ * snapshots (params/taskId/deviceId) read as empty, so defensive
+ * scripts can check `cloud.taskId` before reporting.
+ */
+class CloudBridge(private val config: FeatureBridgeConfig = FeatureBridgeConfig()) {
+
+    private fun handle(): CloudTaskHandle =
+        config.cloudTaskProvider?.invoke()
+            ?: throw IllegalStateException(
+                "CLOUD_NOT_IN_TASK: cloud.* is only available inside a task " +
+                    "assigned by the control center (云控任务内可用，本地运行无此上下文)",
+            )
+
+    /** True when this script is running as a cloud task. Never throws. */
+    fun isInTask(): Boolean = config.cloudTaskProvider?.invoke() != null
+
+    fun taskId(): String = config.cloudTaskProvider?.invoke()?.taskId ?: ""
+
+    fun deviceId(): String = config.cloudTaskProvider?.invoke()?.deviceId ?: ""
+
+    fun params(): Map<String, Any?> =
+        config.cloudTaskProvider?.invoke()?.params ?: emptyMap()
+
+    /** Progress 0.0..1.0 + optional message, reported to the center panel. */
+    fun reportProgress(progress: Double, message: String?) {
+        handle().reportProgress(progress.coerceIn(0.0, 1.0), message)
+    }
+
+    /** Long-wait keepalive for the task stall watchdog. */
+    fun heartbeat() = handle().heartbeat()
+
+    /** Log line collected into this task's log.batch stream. */
+    fun log(text: String) = handle().log(text)
+
+    /** Cooperative stop check: true after control.stopTask / timeout grace. */
+    fun isCancelled(): Boolean = handle().isCancelled()
 }

@@ -92,6 +92,7 @@ import org.autojs.autojs.util.WorkingDirectoryUtils;
 import org.autojs.autojs6.R;
 import org.autojs.feature.api.Feature;
 import org.autojs.feature.api.HidConnectionSettings;
+import org.autojs.feature.api.CloudFeature;
 import org.autojs.feature.api.HidFeature;
 import org.autojs.feature.api.FeatureConfigIssue;
 import org.autojs.feature.api.ProjectFeatures;
@@ -246,6 +247,7 @@ public class BuildActivity extends BaseActivity {
     private CheckBox mFeatureOcrView;
     private CheckBox mFeatureYoloView;
     private CheckBox mFeatureHidView;
+    private CheckBox mFeatureCloudView;
     // Resident antifingerprint switch (obfuscated template, default off),
     // synced from project.json antifingerprint like the feature ticks.
     private CheckBox mAntifingerprintObfuscatedView;
@@ -414,6 +416,7 @@ public class BuildActivity extends BaseActivity {
         mFeatureOcrView = binding.checkboxFeatureOcr;
         mFeatureYoloView = binding.checkboxFeatureYolo;
         mFeatureHidView = binding.checkboxFeatureHid;
+        mFeatureCloudView = binding.checkboxFeatureCloud;
         android.widget.CompoundButton.OnCheckedChangeListener featureTickListener = (buttonView, isChecked) -> {
             if (!mSuppressBuildStateTracking) {
                 mFeatureTicksDirty = true;
@@ -423,6 +426,7 @@ public class BuildActivity extends BaseActivity {
         mFeatureOcrView.setOnCheckedChangeListener(featureTickListener);
         mFeatureYoloView.setOnCheckedChangeListener(featureTickListener);
         mFeatureHidView.setOnCheckedChangeListener(featureTickListener);
+        mFeatureCloudView.setOnCheckedChangeListener(featureTickListener);
         mAntifingerprintObfuscatedView = binding.checkboxAntifingerprintObfuscated;
         mAntifingerprintObfuscatedView.setOnCheckedChangeListener((buttonView, isChecked) -> {
             if (!mSuppressBuildStateTracking) {
@@ -2274,6 +2278,9 @@ public class BuildActivity extends BaseActivity {
                     CheckBox hidTick = createFieldPolicyCheckBox(tickContainer,
                             R.string.text_feature_packaging_precheck_tick_hid,
                             mergedSelection.isEnabled(Feature.HID), true);
+                    CheckBox cloudTick = createFieldPolicyCheckBox(tickContainer,
+                            R.string.text_feature_packaging_precheck_tick_cloud,
+                            mergedSelection.isEnabled(Feature.CLOUD), true);
                     // HID preset (packaging-time defaults for the packaged
                     // app's HID connection settings page): default mode,
                     // WS address/token, BLE device name. Written to
@@ -2313,6 +2320,48 @@ public class BuildActivity extends BaseActivity {
                     };
                     hidTick.setOnCheckedChangeListener((buttonView, isChecked) -> syncHidPresetVisibility.run());
                     syncHidPresetVisibility.run();
+                    // Cloud preset (packaging-time defaults for the
+                    // packaged app's cloud settings page): center
+                    // address/token, device name/group. Written to
+                    // project.json features.cloud.preset on apply;
+                    // in-app user changes override it. Auto-start /
+                    // boot-start / foreground-service / heartbeat keep
+                    // the existing preset values (or defaults) and are
+                    // editable in the packaged app.
+                    org.autojs.feature.api.CloudConnectionSettings cloudPreset =
+                            mergedSelection.getCloud().getPreset();
+                    TextView cloudPresetHint = new TextView(this);
+                    cloudPresetHint.setText("云控预设（打包后 APK 内可改）：中控地址、Token、设备名、分组");
+                    cloudPresetHint.setTextSize(13f);
+                    cloudPresetHint.setPadding(0, tickVertical * 2, 0, tickVertical);
+                    cloudPresetHint.setTextColor(getColor(R.color.text_color_primary_alpha_70));
+                    tickContainer.addView(cloudPresetHint);
+                    EditText cloudPresetUrl = new EditText(this);
+                    cloudPresetUrl.setHint("ws://172.16.100.211:8766");
+                    cloudPresetUrl.setText(cloudPreset != null ? cloudPreset.getServerUrl() : "");
+                    tickContainer.addView(cloudPresetUrl);
+                    EditText cloudPresetToken = new EditText(this);
+                    cloudPresetToken.setHint("Token（可空）");
+                    cloudPresetToken.setText(cloudPreset != null ? cloudPreset.getToken() : "");
+                    tickContainer.addView(cloudPresetToken);
+                    EditText cloudPresetDevice = new EditText(this);
+                    cloudPresetDevice.setHint("设备名（可空）");
+                    cloudPresetDevice.setText(cloudPreset != null ? cloudPreset.getDeviceName() : "");
+                    tickContainer.addView(cloudPresetDevice);
+                    EditText cloudPresetGroup = new EditText(this);
+                    cloudPresetGroup.setHint("分组（可空，如 douyin-a）");
+                    cloudPresetGroup.setText(cloudPreset != null ? cloudPreset.getGroup() : "");
+                    tickContainer.addView(cloudPresetGroup);
+                    Runnable syncCloudPresetVisibility = () -> {
+                        int visibility = cloudTick.isChecked() ? android.view.View.VISIBLE : android.view.View.GONE;
+                        cloudPresetHint.setVisibility(visibility);
+                        cloudPresetUrl.setVisibility(visibility);
+                        cloudPresetToken.setVisibility(visibility);
+                        cloudPresetDevice.setVisibility(visibility);
+                        cloudPresetGroup.setVisibility(visibility);
+                    };
+                    cloudTick.setOnCheckedChangeListener((buttonView, isChecked) -> syncCloudPresetVisibility.run());
+                    syncCloudPresetVisibility.run();
                     // Primary button applies the dialog ticks (pre-ticked
                     // from the scan) and builds; "build as-is" keeps the
                     // resident/configured selection untouched.
@@ -2332,7 +2381,8 @@ public class BuildActivity extends BaseActivity {
                                             mergedSelection.withEnabled(
                                                     ocrTick.isChecked(),
                                                     yoloTick.isChecked(),
-                                                    hidTick.isChecked())
+                                                    hidTick.isChecked(),
+                                                    cloudTick.isChecked())
                                                     .copy(mergedSelection.getOcr(), mergedSelection.getYolo(),
                                                             new HidFeature(
                                                                     hidTick.isChecked(),
@@ -2342,7 +2392,18 @@ public class BuildActivity extends BaseActivity {
                                                                             hidPresetUrl.getText().toString().trim(),
                                                                             hidPresetToken.getText().toString().trim(),
                                                                             hidPresetDevice.getText().toString().trim(),
-                                                                            15000L) : null))))
+                                                                            15000L) : null),
+                                                            new CloudFeature(
+                                                                    cloudTick.isChecked(),
+                                                                    cloudTick.isChecked() ? new org.autojs.feature.api.CloudConnectionSettings(
+                                                                            cloudPresetUrl.getText().toString().trim(),
+                                                                            cloudPresetToken.getText().toString().trim(),
+                                                                            cloudPresetDevice.getText().toString().trim(),
+                                                                            cloudPresetGroup.getText().toString().trim(),
+                                                                            cloudPreset != null ? cloudPreset.getAutoStart() : true,
+                                                                            cloudPreset != null ? cloudPreset.getBootStart() : true,
+                                                                            cloudPreset != null ? cloudPreset.getForegroundService() : true,
+                                                                            cloudPreset != null ? cloudPreset.getHeartbeatMs() : 15000L) : null))))
                                     .subscribeOn(Schedulers.io())
                                     .observeOn(AndroidSchedulers.mainThread())
                                     .subscribe(applied -> {
@@ -2747,6 +2808,7 @@ public class BuildActivity extends BaseActivity {
                             mFeatureOcrView.setChecked(result.getConfigured().isEnabled(Feature.OCR));
                             mFeatureYoloView.setChecked(result.getConfigured().isEnabled(Feature.YOLO));
                             mFeatureHidView.setChecked(result.getConfigured().isEnabled(Feature.HID));
+                            mFeatureCloudView.setChecked(result.getConfigured().isEnabled(Feature.CLOUD));
                         } finally {
                             mSuppressBuildStateTracking = previousSuppress;
                         }
@@ -2761,7 +2823,8 @@ public class BuildActivity extends BaseActivity {
         return base.withEnabled(
                 mFeatureOcrView.isChecked(),
                 mFeatureYoloView.isChecked(),
-                mFeatureHidView.isChecked());
+                mFeatureHidView.isChecked(),
+                mFeatureCloudView.isChecked());
     }
 
     void selectOutputDirPath() {

@@ -78,6 +78,18 @@ Open http://127.0.0.1:8770/ for the panel, or use the JSON API:
     POST /api/offset    -> {offsetX, offsetY} setOffset micro-adjustment;
                            stored panel-side and pushed to the live
                            executor when active, applied on next activate
+    GET  /api/cloud/status -> cloud control (云控一期): server info
+                            (ws://...:8766 + token), registered cloud
+                            devices, groups, task list + counts
+    POST /api/cloud/task   -> {name, source, params, requires,
+                            timeoutMs, expireAt|expireMinutes,
+                            deviceId|deviceIds|group|all, taskId?}
+                            inline script dispatch (idempotent taskId)
+    POST /api/cloud/task/stop -> {taskId, deviceId?} remote stop
+    GET  /api/cloud/logs?taskId=&deviceId=&afterSeq=&limit=
+                        -> per-task log lines reported by the phone
+    POST /api/cloud/token  -> {regenerate|noToken|token} rotate the
+                            cloud WS token (phones must reconnect)
     POST /api/calibrate/five-point
                         -> {holdMs} press the five calibration points
                            (corners + centre) so the operator can read
@@ -111,6 +123,11 @@ from aoa_hid import (ACCESSORY_PIDS, ACCESSORY_VID, AoaDevice, AoaError,
                      RecordingDevice, scan_usb_devices)
 from commands import CommandError, CommandExecutor, make_ack, parse_command
 from usb_channel import NdjsonDecoder, encode_message, handle_line
+
+try:
+    from cloud import CloudError, CloudManager, CloudWebSocketServer
+except Exception:  # cloud.py missing/broken: panel still serves HID
+    CloudError = CloudManager = CloudWebSocketServer = None
 
 
 class BackendError(RuntimeError):
@@ -211,7 +228,9 @@ class DeviceManager:
     def __init__(self, dry_run: bool = False, screen_w=None, screen_h=None,
                  auto_activate: bool = True, ws_enabled: bool = True,
                  ws_port: int = 8765, ws_token=None,
-                 ws_no_token: bool = False):
+                 ws_no_token: bool = False,
+                 cloud_enabled: bool = True, cloud_port: int = 8766,
+                 cloud_token=None, cloud_no_token: bool = False):
         self.dry_run = dry_run
         self.screen_w = screen_w
         self.screen_h = screen_h
@@ -275,13 +294,34 @@ class DeviceManager:
         self.ws_error = None
         self._ws_clients = {}   # peer -> client entry
         self._ws_devices = {}   # identity key -> device entry
+        # Cloud control (云控一期, same process, own WS port 8766):
+        # phones register/heartbeat, panel dispatches inline tasks.
+        # Cloud state shows alongside (never instead of) HID state.
+        self.cloud_enabled = cloud_enabled and CloudManager is not None
+        self.cloud_port = cloud_port
+        self.cloud_token = cloud_token or None
+        self.cloud_no_token = bool(cloud_no_token)
+        self.cloud_host = None
+        self.cloud_server = None
+        self.cloud_thread = None
+        self.cloud_error = (None if CloudManager is not None
+                            else "cloud.py 不可用，云控已禁用")
+        self.cloud = (CloudManager(
+            token=self.cloud_token, no_token=self.cloud_no_token,
+            on_event=self._cloud_event) if CloudManager else None)
         # Persisted panel state (auto switches + WS token) loads last:
         # _load_auto_state reads self.ws_token, so it must run after the
         # WS fields above exist. Loading earlier raised AttributeError,
         # which the loader swallowed, and the panel generated a fresh
         # WS token on every restart (phones then got 401).
-        self._load_auto_state(ws_token_explicit=bool(ws_token),
-                              ws_no_token_explicit=bool(ws_no_token))
+        self._load_auto_state(
+            ws_token_explicit=bool(ws_token),
+            ws_no_token_explicit=bool(ws_no_token),
+            cloud_token_explicit=bool(cloud_token),
+            cloud_no_token_explicit=bool(cloud_no_token))
+        if self.cloud is not None:
+            self.cloud.set_token(token=self.cloud_token,
+                                 no_token=self.cloud_no_token)
 
     # Compat views (first session) for older callers/tests.
     @property
@@ -662,6 +702,9 @@ class DeviceManager:
             if item.get("wsOnly"):
                 item["mode"] = "ws"
                 item["kind"] = "ws"
+            elif item.get("cloudOnly"):
+                item["mode"] = "cloud"
+                item["kind"] = "cloud"
             else:
                 item["mode"] = ("accessory" if item.get("accessory")
                                 else "normal")
@@ -670,6 +713,10 @@ class DeviceManager:
             if item.get("wsOnly"):
                 item["id"] = "ws:" + str(item.get("wsKey") or "")
                 item["key"] = str(item.get("wsKey") or "")
+            elif item.get("cloudOnly"):
+                item["id"] = "cloud:" + str(item.get("deviceId") or "")
+                item["key"] = "cloud:" + str(
+                    item.get("deviceId") or "")
             else:
                 item["id"] = "%s:%s:%s:%s:%s" % (
                     item.get("vid"), item.get("pid"),
@@ -681,7 +728,8 @@ class DeviceManager:
             item["adbInterface"] = bool(item.get("accessory")
                                         and pid == "2d01")
             session = (self._session_for_row_locked(item)
-                       if item["kind"] not in ("other", "ws") else None)
+                       if item["kind"] not in ("other", "ws", "cloud")
+                       else None)
             item["sessionActive"] = session is not None
             item["activationSource"] = (
                 session.activation_source if session else None)
@@ -691,7 +739,13 @@ class DeviceManager:
                 session is not None and session.app_listening)
             item["appChannelConnected"] = bool(
                 session is not None and session.bulk_connected)
-            if item["kind"] == "ws":
+            if item["kind"] == "cloud":
+                action = {"type": "none", "label": "云控设备",
+                          "enabled": False,
+                          "reason": "手机经云控 WS 连入（无 USB/WS "
+                                    "HID 行）；在下方云控区下发任务，"
+                                    "HID 注入需该手机 USB 插入并激活"}
+            elif item["kind"] == "ws":
                 action = {"type": "none", "label": "WS 远程设备",
                           "enabled": False,
                           "reason": "手机经 WS 连入（无 USB 行）；"
@@ -911,6 +965,7 @@ class DeviceManager:
                 usb["appRequested"] = False
                 usb["appRequestedAt"] = None
             row["channels"] = per
+            row["cloud"] = self._cloud_for_row_locked(row, session)
             hello = session.hello_identity if session else {}
             row["helloIdentity"] = dict(hello)
             row["displayName"] = self._device_label(
@@ -951,10 +1006,30 @@ class DeviceManager:
                 "peer": entry.get("peer"),
                 "bus": None, "address": None,
             })
+        # Cloud-only phones (registered on :8766, no USB/WS-HID row
+        # with a matching deviceId/serial) get their own row too, so
+        # cloud state is visible next to HID state for every phone.
+        if self.cloud is not None:
+            for view in self.cloud.status()["devices"]:
+                if self._cloud_matches_any_row_locked(view, rows):
+                    continue
+                rows.append({
+                    "vid": "", "pid": "", "accessory": False,
+                    "cloudOnly": True,
+                    "manufacturer": "",
+                    "product": (view.get("deviceName")
+                                or view.get("model") or "云控手机"),
+                    "serial": view.get("serial"),
+                    "deviceId": view.get("deviceId"),
+                    "peer": view.get("peer"),
+                    "bus": None, "address": None,
+                })
         rows = self._classify_locked(
-            [r for r in rows if not r.get("wsOnly")]) + \
+            [r for r in rows
+             if not r.get("wsOnly") and not r.get("cloudOnly")]) + \
             self._classify_locked(
-                [r for r in rows if r.get("wsOnly")])
+                [r for r in rows
+                 if r.get("wsOnly") or r.get("cloudOnly")])
         self._device_channels_locked(rows)
         phones = [r for r in rows if r["kind"] != "other"]
         others = [r for r in rows if r["kind"] == "other"]
@@ -1003,6 +1078,11 @@ class DeviceManager:
                         if self.ws_server is not None
                         else "built-in (not started)"),
                     "ble": "separate-process (cli.py serve-ble)",
+                    "cloud": ("built-in ws://%s:%s" % (
+                        self.cloud_host or "0.0.0.0",
+                        self._cloud_actual_port())
+                        if self.cloud_server is not None
+                        else "built-in (not started)"),
                 },
                 "screen": self._screen_locked(first),
                 "overview": self._overview_locked(devices),
@@ -1011,6 +1091,7 @@ class DeviceManager:
                 "connection": self._connection_locked(),
                 "channels": self._channels_locked(),
                 "ws": self._ws_info_locked(),
+                "cloud": self._cloud_status_locked(),
                 "recentDisconnects": list(self._recent_disconnects)[:5],
                 "lastError": self._last_error,
                 "logCount": len(self._logs),
@@ -1072,6 +1153,12 @@ class DeviceManager:
             "wsConnectedCount": sum(
                 1 for e in self._ws_devices.values()
                 if e["channel"]["connected"]),
+            "cloudOnlineCount": (
+                self.cloud.status()["counts"]["online"]
+                if self.cloud is not None else 0),
+            "cloudRunningCount": (
+                self.cloud.status()["counts"]["running"]
+                if self.cloud is not None else 0),
         }
 
     def health(self) -> dict:
@@ -1100,8 +1187,11 @@ class DeviceManager:
         thread.start()
         if self.ws_enabled:
             self.start_ws(ws_host or "127.0.0.1")
+        if self.cloud_enabled:
+            self.start_cloud(ws_host or "127.0.0.1")
 
     def shutdown(self) -> None:
+        self.stop_cloud()
         self.stop_ws()
         self._watcher_stop.set()
         with self._lock:
@@ -1207,7 +1297,9 @@ class DeviceManager:
                                    fail["next_ts"] - time.time(), 1)})
 
     def _load_auto_state(self, ws_token_explicit=False,
-                         ws_no_token_explicit=False):
+                         ws_no_token_explicit=False,
+                         cloud_token_explicit=False,
+                         cloud_no_token_explicit=False):
         import os
         path = os.environ.get("HID_HOST_STATE_FILE")
         if not path:
@@ -1226,6 +1318,12 @@ class DeviceManager:
             if not ws_token_explicit and not ws_no_token_explicit \
                     and data.get("wsNoToken"):
                 self.ws_no_token = True
+            if not self.cloud_token and data.get("cloudToken"):
+                self.cloud_token = data["cloudToken"]
+            if not cloud_token_explicit \
+                    and not cloud_no_token_explicit \
+                    and data.get("cloudNoToken"):
+                self.cloud_no_token = True
         except Exception:
             pass
 
@@ -1237,7 +1335,9 @@ class DeviceManager:
                 json.dump({"autoHid": self.auto_hid,
                            "autoApp": self.auto_app,
                            "wsToken": self.ws_token,
-                           "wsNoToken": self.ws_no_token}, fh)
+                           "wsNoToken": self.ws_no_token,
+                           "cloudToken": self.cloud_token,
+                           "cloudNoToken": self.cloud_no_token}, fh)
         except Exception:
             pass
 
@@ -1696,6 +1796,239 @@ class DeviceManager:
             return self.start_ws(host)
         with self._lock:
             return self._ws_info_locked()
+
+    # -- cloud control (云控一期, built-in WS :8766) -------------------
+    def _cloud_event(self, event, detail):
+        # CloudManager calls this outside its own lock.
+        self._log(event, detail)
+
+    def _cloud_actual_port(self):
+        if self.cloud_server is not None:
+            try:
+                return self.cloud_server.server_address[1]
+            except Exception:
+                pass
+        return self.cloud_port
+
+    def _cloud_info_locked(self) -> dict:
+        port = self._cloud_actual_port()
+        host = self.cloud_host or "127.0.0.1"
+        lan = self._lan_ip() if host in ("0.0.0.0", "::", "") else host
+        addresses = []
+        for ip in (lan, host):
+            addr = "ws://%s:%s" % (ip, port) if ip else None
+            if ip and ip not in ("0.0.0.0", "::") \
+                    and addr not in addresses:
+                addresses.append(addr)
+        counts = (self.cloud.status()["counts"]
+                  if self.cloud is not None else {})
+        return {
+            "enabled": self.cloud_enabled,
+            "running": self.cloud_server is not None,
+            "host": host, "port": port,
+            "addresses": addresses,
+            "address": addresses[0] if addresses else None,
+            "token": (None if self.cloud_no_token
+                      else self.cloud_token),
+            "tokenSet": bool(self.cloud_token)
+                        and not self.cloud_no_token,
+            "warning": ("云控未设 token：同局域网任何人都能冒充设备"
+                        "连入/接收任务，仅可信局域网使用"
+                        if self.cloud_no_token
+                        or not self.cloud_token else
+                        "明文 ws:// 仅可信局域网；云控可下发任意 "
+                        "JS 执行，勿映射公网（公网需 wss + 任务"
+                        "签名，见云控设计稿 §7）"),
+            "clients": counts.get("online", 0),
+            "error": self.cloud_error,
+            "phoneHint": "手机打包勾选「云控」或本体云控设置里填上面"
+                         "的 ws://局域网IP:端口 与 token，启动后自动"
+                         "注册到下方设备列表",
+        }
+
+    def _cloud_status_locked(self) -> dict:
+        info = self._cloud_info_locked()
+        if self.cloud is not None:
+            info.update(self.cloud.status())
+        else:
+            info.update({"devices": [], "groups": [], "tasks": [],
+                         "counts": {"devices": 0, "online": 0,
+                                    "tasks": 0, "pending": 0,
+                                    "queued": 0, "running": 0}})
+        return info
+
+    def cloud_status(self) -> dict:
+        with self._lock:
+            return self._cloud_status_locked()
+
+    def _resolve_cloud_token_locked(self):
+        if self.cloud_no_token:
+            return None
+        if not self.cloud_token:
+            self.cloud_token = secrets.token_urlsafe(18)
+            self._save_auto_state_locked()
+        return self.cloud_token
+
+    def start_cloud(self, host: str) -> dict:
+        with self._lock:
+            if self.cloud_server is not None or self.cloud is None:
+                return self._cloud_info_locked()
+            self.cloud_host = host
+            token = self._resolve_cloud_token_locked()
+            self.cloud.set_token(token=token,
+                                 no_token=self.cloud_no_token)
+        try:
+            server = CloudWebSocketServer(
+                (host, self.cloud_port), self.cloud)
+        except Exception as exc:
+            with self._lock:
+                self.cloud_error = "云控服务启动失败: %s" % exc
+                self._log("cloud-start-failed",
+                          {"error": str(exc), "host": host,
+                           "port": self.cloud_port})
+                return self._cloud_info_locked()
+        thread = threading.Thread(target=server.serve_forever,
+                                  name="hid-panel-cloud", daemon=True)
+        with self._lock:
+            self.cloud_server = server
+            self.cloud_thread = thread
+            self.cloud_error = None
+            self._log("cloud-started", self._cloud_info_locked())
+        thread.start()
+        with self._lock:
+            return self._cloud_info_locked()
+
+    def stop_cloud(self) -> None:
+        with self._lock:
+            server, self.cloud_server = self.cloud_server, None
+            self.cloud_thread = None
+        if server is not None:
+            try:
+                server.shutdown()
+                server.server_close()
+            except Exception:
+                pass
+
+    def set_cloud_token(self, token=None, regenerate: bool = False,
+                        no_token: bool = False) -> dict:
+        """Set/regenerate/clear the cloud token; restarts the cloud
+        WS server (connected phones must reconnect with the new
+        token), mirroring set_ws_token."""
+        with self._lock:
+            host = self.cloud_host or "127.0.0.1"
+            if no_token:
+                self.cloud_no_token = True
+            elif regenerate:
+                self.cloud_no_token = False
+                self.cloud_token = secrets.token_urlsafe(18)
+            elif token:
+                self.cloud_no_token = False
+                self.cloud_token = str(token)
+            else:
+                raise BackendError(
+                    "set_cloud_token 需要 token / regenerate / "
+                    "no_token")
+            if self.cloud is not None:
+                self.cloud.set_token(
+                    token=None if self.cloud_no_token
+                    else self.cloud_token,
+                    no_token=self.cloud_no_token)
+            self._save_auto_state_locked()
+            self._log("cloud-token-changed",
+                      {"tokenSet": not self.cloud_no_token})
+        self.stop_cloud()
+        if self.cloud_enabled:
+            return self.start_cloud(host)
+        with self._lock:
+            return self._cloud_info_locked()
+
+    def _require_cloud(self):
+        if self.cloud is None:
+            raise BackendError("cloud.py 不可用，云控已禁用")
+        return self.cloud
+
+    def cloud_dispatch(self, payload: dict) -> dict:
+        """Panel/API task dispatch; see cloud.CloudManager.dispatch."""
+        cloud = self._require_cloud()
+        if not isinstance(payload, dict):
+            raise BackendError("cloud task body 必须是 JSON 对象")
+        script = payload.get("script")
+        source = payload.get("source")
+        if source is None and isinstance(script, dict):
+            if script.get("mode") not in (None, "inline"):
+                raise BackendError(
+                    "一期只支持 inline 源码下发，bundle 为二期")
+            source = script.get("source")
+        expire_at = payload.get("expireAt")
+        if expire_at is None and payload.get("expireMinutes"):
+            expire_at = int((time.time()
+                             + float(payload["expireMinutes"]) * 60)
+                            * 1000)
+        try:
+            return cloud.dispatch(
+                name=payload.get("name") or "云控任务",
+                source=source,
+                params=payload.get("params") or {},
+                requires=payload.get("requires") or [],
+                timeout_ms=payload.get("timeoutMs"),
+                expire_at=expire_at,
+                device_id=payload.get("deviceId"),
+                device_ids=payload.get("deviceIds"),
+                group=payload.get("group"),
+                all_devices=bool(payload.get("all")),
+                task_id=payload.get("taskId"))
+        except CloudError as exc:
+            raise BackendError(str(exc))
+
+    def cloud_stop_task(self, payload: dict) -> dict:
+        cloud = self._require_cloud()
+        try:
+            return cloud.stop_task(payload.get("taskId"),
+                                   device_id=payload.get("deviceId"))
+        except CloudError as exc:
+            raise BackendError(str(exc))
+
+    def cloud_logs(self, task_id, device_id=None, after_seq=0,
+                   limit=500) -> dict:
+        cloud = self._require_cloud()
+        try:
+            return cloud.task_logs(task_id, device_id=device_id,
+                                   after_seq=after_seq, limit=limit)
+        except CloudError as exc:
+            raise BackendError(str(exc))
+
+    def _cloud_matches_row_locked(self, view, row) -> bool:
+        if view.get("deviceId") and row.get("deviceId") \
+                and str(view["deviceId"]) == str(row["deviceId"]):
+            return True
+        if view.get("serial") and row.get("serial") \
+                and str(view["serial"]) == str(row["serial"]):
+            return True
+        return False
+
+    def _cloud_matches_any_row_locked(self, view, rows) -> bool:
+        return any(self._cloud_matches_row_locked(view, row)
+                   for row in rows)
+
+    def _cloud_for_row_locked(self, row, session=None):
+        """Cloud state for one panel device row (None if this phone
+        never registered on the cloud channel).  Matching is by
+        deviceId (row / USB hello identity) or serial; a phone whose
+        cloud deviceId matches nothing shows as its own cloud row."""
+        if self.cloud is None:
+            return None
+        if row.get("cloudOnly"):
+            return self.cloud.device_view(row.get("deviceId"))
+        candidates = [row]
+        hello = session.hello_identity if session else {}
+        if hello:
+            candidates.append({"deviceId": hello.get("deviceId"),
+                               "serial": hello.get("serial")})
+        for view in self.cloud.status()["devices"]:
+            if any(self._cloud_matches_row_locked(view, cand)
+                   for cand in candidates):
+                return view
+        return None
 
     @staticmethod
     def _ws_identity_of(cmd) -> dict:
@@ -2564,7 +2897,9 @@ button:hover:not(:disabled){background:#f1f5f9}button.primary{background:#2563eb
 button.danger{background:#dc2626;color:#fff;border-color:#dc2626}
 button:disabled{opacity:.45;cursor:not-allowed}
 button.small{padding:5px 10px;font-size:13px;margin:0}
-input,select{padding:7px 9px;border:1px solid #cbd5e1;border-radius:8px;font-size:14px}
+input,select,textarea{padding:7px 9px;border:1px solid #cbd5e1;border-radius:8px;font-size:14px}
+textarea{width:100%;font-family:ui-monospace,Menlo,monospace;font-size:13px}
+#cloudLogs{background:#0f172a;color:#dbeafe;border-radius:8px;padding:12px;height:220px;overflow:auto;font-family:ui-monospace,Menlo,monospace;font-size:12px;white-space:pre-wrap;word-break:break-all}
 input[type=number]{width:96px}input[type=checkbox]{width:17px;height:17px;vertical-align:-3px}
 label{font-size:13px;color:#475569;margin-right:8px}
 .tablewrap{overflow-x:auto}
@@ -2630,6 +2965,43 @@ details{margin-top:10px}summary{cursor:pointer;font-size:13px;color:#475569}
   <p class="hint">手机端：AutoJs6 抽屉「HID 连接」选 <b>WS 远程</b>，地址填上面显示的 <span class="mono">ws://局域网IP:8765</span>，token 填面板显示的 token，点连接。手机经 WS 连入后按设备名/序列号归到对应设备行（无 USB 行时新建 WS 设备行）；注入打到该手机自己的 HID 会话，未激活 HID 时会明确报错提示先注册。同一手机 USB App 通道与 WS 可同时连，状态分别显示。</p>
  </section>
 
+ <section><h2>云控（任务下发）</h2>
+  <p class="hint" id="cloudInfo">云控服务状态加载中…</p>
+  <div class="row">
+   <button onclick="regenCloudToken()">生成新云控 token</button>
+   <button onclick="if(confirm('关闭云控 token？同局域网任何人都能冒充设备连入接收任务，仅可信局域网可用。'))noCloudToken()">关闭云控 token（仅可信局域网）</button>
+  </div>
+  <div id="cloudDevices"><div class="empty">暂无云控设备注册。手机打包勾选「云控」并填上面的地址/token 后启动，即会出现在这里。</div></div>
+  <h3 style="font-size:14px;margin:14px 0 6px">下发任务（inline 源码）</h3>
+  <div class="row">
+   <label>目标 <select id="cloudTargetType" onchange="cloudTargetTypeChanged()">
+    <option value="device">单台设备</option><option value="group">按分组</option><option value="all">全部设备</option></select></label>
+   <label id="cloudDeviceWrap">设备 <select id="cloudDevice"></select></label>
+   <label id="cloudGroupWrap" style="display:none">分组 <select id="cloudGroup"></select></label>
+   <label>任务名 <input id="cloudTaskName" value="云控任务" style="width:150px"></label>
+   <label>超时(分钟) <input id="cloudTimeoutMin" type="number" value="30" style="width:70px"></label>
+   <label>待发过期(分钟) <input id="cloudExpireMin" type="number" value="60" style="width:70px"></label>
+  </div>
+  <div class="row"><span class="hint">需要能力（设备未勾选将拒绝）：</span>
+   <label><input type="checkbox" class="cloudReq" value="ocr"> OCR</label>
+   <label><input type="checkbox" class="cloudReq" value="yolo"> YOLO</label>
+   <label><input type="checkbox" class="cloudReq" value="hid"> HID</label>
+   <label><input type="checkbox" class="cloudReq" value="cloud" checked> 云控</label>
+  </div>
+  <label>脚本源码（JS，params 在脚本内以 cloud.params 读取）</label>
+  <textarea id="cloudSource" rows="7" spellcheck="false">log("cloud task start, params=" + JSON.stringify(cloud.params));
+// TODO: 在这里写流程（OCR / YOLO / HID 与本地脚本同一套 API）
+log("cloud task done");</textarea>
+  <label>params（JSON 对象）</label>
+  <textarea id="cloudParams" rows="2" spellcheck="false">{}</textarea>
+  <div class="row"><button class="primary" onclick="dispatchCloudTask()">下发任务</button>
+   <span class="hint">离线设备任务进待发队列，上线自动补发；过期自动作废。默认串行执行（设备侧排队）。</span></div>
+  <h3 style="font-size:14px;margin:14px 0 6px">任务列表</h3>
+  <div id="cloudTasks"><div class="empty">暂无云控任务</div></div>
+  <div class="row"><span class="hint" id="cloudLogMeta">点任务行「日志」查看该任务回传日志</span></div>
+  <div id="cloudLogs"></div>
+ </section>
+
  <div class="grid2">
  <section><h2>手动操作 <span class="target" id="targetLabel1"></span></h2>
   <p class="hint" id="manualHint"></p>
@@ -2684,7 +3056,8 @@ function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;',
 function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',4200)}
 function fmtDur(s){if(s==null)return '-';s=Math.floor(s);return Math.floor(s/3600)+'h'+Math.floor(s%3600/60)+'m'+(s%60)+'s'}
 function devName(v){return ((v.manufacturer||'')+' '+(v.product||'')).trim()||'USB 设备'}
-function devLabel(v){if(v.kind==='ws')return devName(v)+'（WS 远程 · '+(v.peer||'')+'）';return devName(v)+'（'+v.vid+':'+v.pid+' · '+(v.kind==='accessory'?'配件':v.kind==='phone'?'普通':'其他')+'）'}
+function devLabel(v){if(v.kind==='cloud')return devName(v)+'（云控 · '+(v.peer||'离线')+'）';
+ if(v.kind==='ws')return devName(v)+'（WS 远程 · '+(v.peer||'')+'）';return devName(v)+'（'+v.vid+':'+v.pid+' · '+(v.kind==='accessory'?'配件':v.kind==='phone'?'普通':'其他')+'）'}
 function devPayload(v){return {vid:v.vid,pid:v.pid,serial:v.serial||null,bus:v.bus,address:v.address,key:v.key||null,deviceId:v.deviceId||null}}
 function selectedDevices(){return devices.filter(v=>selected.has(v.id))}
 function target(){const s=selectedDevices();return s.length===1?s[0]:null}
@@ -2698,6 +3071,53 @@ function scan(){return api('/api/scan',{},'扫描')}
 function setAutoSwitch(){api('/api/auto-activate',{autoHid:$('autoHid').checked,autoApp:$('autoApp').checked},'自动开关设置')}
 function regenWsToken(){if(confirm('生成新 WS token？已连接手机需改填新 token 重连。'))api('/api/ws/token',{regenerate:true},'生成 WS token')}
 function noWsToken(){api('/api/ws/token',{noToken:true},'关闭 WS token')}
+let cloudLogTask=null;
+function regenCloudToken(){if(confirm('生成新云控 token？已连接手机需改填新 token 重连。'))api('/api/cloud/token',{regenerate:true},'生成云控 token')}
+function noCloudToken(){api('/api/cloud/token',{noToken:true},'关闭云控 token')}
+function cloudTargetTypeChanged(){const t=$('cloudTargetType').value;
+ $('cloudDeviceWrap').style.display=t==='device'?'':'none';
+ $('cloudGroupWrap').style.display=t==='group'?'':'none'}
+async function dispatchCloudTask(){let params;
+ try{params=JSON.parse($('cloudParams').value||'{}')}catch(e){return toast('params 不是合法 JSON：'+e.message)}
+ if(!params||typeof params!=='object'||Array.isArray(params))return toast('params 必须是 JSON 对象');
+ const body={name:$('cloudTaskName').value||'云控任务',source:$('cloudSource').value,params,
+  requires:[...document.querySelectorAll('.cloudReq:checked')].map(c=>c.value),
+  timeoutMs:Math.max(1,+$('cloudTimeoutMin').value||30)*60000,
+  expireMinutes:Math.max(1,+$('cloudExpireMin').value||60)};
+ const t=$('cloudTargetType').value;
+ if(t==='device'){if(!$('cloudDevice').value)return toast('暂无云控设备可选');body.deviceId=$('cloudDevice').value}
+ else if(t==='group'){if(!$('cloudGroup').value&&$('cloudGroup').value!=='')return toast('暂无分组可选');body.group=$('cloudGroup').value}
+ else body.all=true;
+ const d=await api('/api/cloud/task',body,'下发云控任务');
+ if(d&&d.tasks)toast('已下发 '+d.tasks.length+' 台：'+d.tasks.map(x=>x.status).join(' / '))}
+async function stopCloudTask(taskId,deviceId){if(!confirm('远程停止任务 '+taskId+'？'))return;
+ await api('/api/cloud/task/stop',{taskId,deviceId},'停止云控任务')}
+async function showCloudLogs(taskId,deviceId){cloudLogTask={taskId,deviceId};await pullCloudLogs()}
+async function pullCloudLogs(){if(!cloudLogTask)return;
+ try{const r=await fetch('/api/cloud/logs?taskId='+encodeURIComponent(cloudLogTask.taskId)+'&deviceId='+encodeURIComponent(cloudLogTask.deviceId)+'&limit=1000');
+  const d=await r.json();if(!r.ok||d.ok===false)throw new Error(d.error||('HTTP '+r.status));
+  $('cloudLogMeta').textContent='任务 '+d.taskId+' · 设备 '+d.deviceId+' · 状态 '+d.status+' · 共 '+d.logCount+' 行';
+  const el=$('cloudLogs');el.textContent=(d.lines||[]).map(l=>'['+(l.level||'info')+'] '+l.text).join('\n')||'（暂无日志）';
+  el.scrollTop=el.scrollHeight}catch(e){$('cloudLogMeta').textContent='日志拉取失败：'+e.message}}
+function cloudStatusPill(st){const m={pending:['warn','待发（离线排队）'],queued:['blue','已下发排队'],running:['on','运行中'],succeeded:['on','成功'],failed:['err','失败'],stopped:['off','已停止'],timeout:['err','超时'],expired:['off','已过期作废'],rejected:['err','设备拒绝']};
+ const x=m[st]||['off',st];return '<span class="pill '+x[0]+'">'+x[1]+'</span>'}
+function renderCloud(){const c=status.cloud||{};const el=$('cloudInfo');if(!el)return;
+ el.innerHTML=c.running?('云控服务运行中：<b class="mono">'+esc(c.address||'')+'</b>'+(c.addresses&&c.addresses.length>1?'（另：'+esc(c.addresses.slice(1).join('、'))+'）':'')+' · token：<b class="mono">'+esc(c.tokenSet?c.token:'（未设置）')+'</b> · 在线设备 '+(c.clients||0)+' 台<br><span class="warn">'+esc(c.warning||'')+'</span><br>'+esc(c.phoneHint||''))
+  :'云控服务未运行'+(c.error?'：'+esc(c.error):'（--no-cloud 已关闭或尚未启动）')+'<br><span class="warn">'+esc(c.warning||'')+'</span>';
+ const devs=c.devices||[];
+ $('cloudDevices').innerHTML=devs.length?'<div class="tablewrap"><table style="min-width:760px"><tr><th>设备</th><th>分组</th><th>状态</th><th>能力</th><th>型号 / 版本</th><th>当前任务 / 队列</th><th>最后心跳</th></tr>'+
+  devs.map(d=>'<tr><td>'+esc(d.deviceName||d.model||'云控手机')+'<br><span class="hint mono">'+esc(d.deviceId)+'</span></td><td>'+esc(d.group||'（未分组）')+'</td><td>'+(d.online?'<span class="pill on">在线</span>':'<span class="pill warn">离线</span>')+(d.imeDefault===false?'<br><span class="pill warn" title="双模式输入法未设为默认，脚本输入可能弹窗">IME 非默认</span>':'')+'</td><td>'+esc((d.capabilities||[]).join(' / ')||'-')+'</td><td>'+esc(d.model||'-')+'<br><span class="hint">Android '+esc(d.androidVersion||'-')+' · App '+esc(d.appVersion||'-')+(d.screen&&d.screen.width?' · '+d.screen.width+'×'+d.screen.height:'')+'</span></td><td>'+(d.currentTaskId?'<span class="mono">'+esc(d.currentTaskId)+'</span>':'-')+'<br><span class="hint">队列 '+d.queueLength+' · 待发 '+d.pendingTasks+'</span></td><td>'+esc(d.lastSeenAt||'-')+(d.lastSeenAgoSeconds!=null?'<br><span class="hint">'+Math.floor(d.lastSeenAgoSeconds)+'s 前</span>':'')+'</td></tr>').join('')+'</table></div>'
+  :'<div class="empty">暂无云控设备注册。手机打包勾选「云控」并填上面的地址/token 后启动，即会出现在这里。</div>';
+ const keepDev=$('cloudDevice').value,keepGroup=$('cloudGroup').value;
+ $('cloudDevice').innerHTML=devs.map(d=>'<option value="'+esc(d.deviceId)+'">'+esc((d.deviceName||d.model||d.deviceId)+'（'+(d.online?'在线':'离线')+(d.group?' · '+d.group:'')+'）')+'</option>').join('');
+ if(devs.some(d=>d.deviceId===keepDev))$('cloudDevice').value=keepDev;
+ const groups=c.groups||[];
+ $('cloudGroup').innerHTML=groups.map(g=>'<option value="'+esc(g.group)+'">'+esc((g.group||'（未分组）')+'（'+g.online+'/'+g.total+' 在线）')+'</option>').join('');
+ if(groups.some(g=>g.group===keepGroup))$('cloudGroup').value=keepGroup;
+ const tasks=c.tasks||[];
+ $('cloudTasks').innerHTML=tasks.length?'<div class="tablewrap"><table style="min-width:760px"><tr><th>任务</th><th>设备</th><th>状态</th><th>进度 / 信息</th><th>下发时间</th><th>操作</th></tr>'+
+  tasks.map(t=>'<tr><td>'+esc(t.name)+'<br><span class="hint mono">'+esc(t.taskId)+'</span></td><td>'+esc(t.deviceName||t.deviceId)+(t.group?'<br><span class="hint">'+esc(t.group)+'</span>':'')+'</td><td>'+cloudStatusPill(t.status)+(t.stopRequested&&['queued','running'].includes(t.status)?'<br><span class="hint">已请求停止</span>':'')+'</td><td>'+(t.progress!=null?esc(Math.round(t.progress*100)+'% '):'')+esc(t.message||t.ackReason||'')+'</td><td>'+esc(t.createdAt||'-')+'</td><td><div class="row" style="margin:0"><button class="small" onclick="showCloudLogs(\''+esc(t.taskId)+'\',\''+esc(t.deviceId)+'\')">日志 ('+t.logCount+')</button>'+(['pending','queued','running'].includes(t.status)?'<button class="small danger" onclick="stopCloudTask(\''+esc(t.taskId)+'\',\''+esc(t.deviceId)+'\')">远程停止</button>':'')+'</div></td></tr>').join('')+'</table></div>'
+  :'<div class="empty">暂无云控任务</div>'}
 function renderWs(){const w=status.ws||{};const el=$('wsInfo');if(!el)return;
  el.innerHTML=w.running?('WS 服务运行中：<b class="mono">'+esc(w.address||'')+'</b>'+(w.addresses&&w.addresses.length>1?'（另：'+esc(w.addresses.slice(1).join('、'))+'）':'')+' · token：<b class="mono">'+esc(w.tokenSet?w.token:'（未设置）')+'</b> · 已连手机 '+(w.clients||0)+' 台<br><span class="warn">'+esc(w.warning||'')+'</span>')
   :'WS 服务未运行'+(w.error?'：'+esc(w.error):'（--no-ws 已关闭或尚未启动）')+'<br><span class="warn">'+esc(w.warning||'')+'</span>'}
@@ -2757,9 +3177,14 @@ function usbPills(ch){ch=ch||{};
  else if(ch.reported)bulk='<span class="pill err" title="App 通道已断开'+(ch.lastDisconnect?' · '+esc(ch.lastDisconnect.time)+' '+esc(ch.lastDisconnect.reason):'')+'">App 通道 已断开</span>';
  else bulk='<span class="pill off" title="未激活，App 通道未打开">App 通道 未打开</span>';
  return hid+bulk}
+function cloudPill(v){const c=v.cloud;
+ if(!c)return '<span class="pill off" title="该手机未在云控通道注册">云控 未注册</span>';
+ if(c.online)return '<span class="pill on" title="云控已连接'+(c.group?' · 分组 '+esc(c.group):'')+(c.currentTaskId?' · 当前任务 '+esc(c.currentTaskId):'')+'">云控 已连接'+(c.currentTaskId?' · 任务运行中':'')+(c.pendingTasks?' · 待发 '+c.pendingTasks:'')+'</span>';
+ return '<span class="pill warn" title="云控离线'+(c.lastSeenAt?' · 最后心跳 '+esc(c.lastSeenAt):'')+(c.disconnectReason?' · '+esc(c.disconnectReason):'')+'">云控 离线'+(c.pendingTasks?' · 待发 '+c.pendingTasks:'')+'</span>'}
 function chanCell(v){const c=v.channels||{};
- return '<div class="chan">'+usbPills(c.usb)+chanPill('WS',c.network)+chanPill('BLE',c.ble)+'</div>'}
-function kindPill(v){if(v.kind==='ws')return '<span class="pill blue">WS 远程</span>';
+ return '<div class="chan">'+usbPills(c.usb)+chanPill('WS',c.network)+chanPill('BLE',c.ble)+cloudPill(v)+'</div>'}
+function kindPill(v){if(v.kind==='cloud')return '<span class="pill blue">云控</span>';
+ if(v.kind==='ws')return '<span class="pill blue">WS 远程</span>';
  if(v.kind==='accessory')return '<span class="pill on">配件 accessory</span>';
  if(v.kind==='phone')return '<span class="pill warn">普通 normal</span>';
  return '<span class="pill off">其他 USB</span>'}
@@ -2783,7 +3208,8 @@ function renderDevices(){
    '<td>'+(v.hidRegistered?'<span class="pill on">已注册</span>':'<span class="pill off">未注册</span>')+(v.activationSource?'<br><span class="hint">'+(v.activationSource==='auto'?'自动激活':'手动激活')+'</span>':'')+'</td>'+
    '<td>'+chanCell(v)+'</td>'+
    '<td>'+rowButtons(v)+'</td></tr>'}).join('')+'</table></div>'}
-function rowButtons(v){if(v.kind==='ws')return '<span class="pill blue">WS 已连入</span><div class="hint">HID 注入需该手机 USB 插入并激活；手动操作选中此行将路由到其 HID 会话</div>';
+function rowButtons(v){if(v.kind==='cloud')return '<span class="pill blue">云控已注册</span><div class="hint">在下方「云控」区下发/停止任务；HID 注入需该手机 USB 插入并激活</div>';
+ if(v.kind==='ws')return '<span class="pill blue">WS 已连入</span><div class="hint">HID 注入需该手机 USB 插入并激活；手动操作选中此行将路由到其 HID 会话</div>';
  if(v.ghost)return '<span class="pill err">已断开（设备不在 USB 上）</span><div class="hint">检查线材/插口，重新插上后自动恢复显示</div>';
  const dis=busy?'disabled':'';
  const hidBtn=v.hidRegistered
@@ -2845,7 +3271,7 @@ async function refresh(){try{const r=await fetch('/api/status');status=await r.j
  if(!selected.size&&devices.length){
   const acc=devices.find(v=>v.kind==='accessory');
   selected.add((acc||devices[0]).id)}
- renderDevices();updateControls();renderWs();
+ renderDevices();updateControls();renderWs();renderCloud();if(cloudLogTask)pullCloudLogs();
  $('modes').textContent='模式：'+JSON.stringify(status.modes||{})+(status.lastError?' · 最近错误：'+status.lastError:'');
  const t2=target(),s=(t2&&t2.screen)||status.screen||{};
  $('calib').innerHTML=(t2?'目标设备 ':'')+'生效尺寸 <b>'+s.width+'×'+s.height+'</b> · 来源 <b>'+esc(s.source)+'</b> · offset ('+s.offsetX+', '+s.offsetY+')'+
@@ -2887,6 +3313,31 @@ def make_backend_server(host: str, port: int, manager: DeviceManager):
                 self._json(200, manager.status())
             elif self.path == "/api/health":
                 self._json(200, manager.health())
+            elif self.path == "/api/cloud/status":
+                result = dict(manager.cloud_status())
+                result.setdefault("ok", True)
+                self._json(200, result)
+            elif self.path == "/api/cloud/logs" or self.path.startswith(
+                    "/api/cloud/logs?"):
+                from urllib.parse import parse_qs, urlsplit
+                query = parse_qs(urlsplit(self.path).query)
+
+                def _q(name, default=None):
+                    values = query.get(name)
+                    return values[0] if values else default
+                try:
+                    result = manager.cloud_logs(
+                        _q("taskId"), device_id=_q("deviceId"),
+                        after_seq=int(_q("afterSeq", 0) or 0),
+                        limit=max(0, min(2000,
+                                         int(_q("limit", 500)))))
+                except (BackendError, ValueError) as exc:
+                    self._json(409, {"ok": False,
+                                     "error": str(exc)})
+                    return
+                result = dict(result)
+                result.setdefault("ok", True)
+                self._json(200, result)
             elif self.path == "/api/logs" or self.path.startswith(
                     "/api/logs?"):
                 limit, since = 100, 0
@@ -2942,6 +3393,15 @@ def make_backend_server(host: str, port: int, manager: DeviceManager):
                         token=payload.get("token"),
                         regenerate=bool(payload.get("regenerate")),
                         no_token=bool(payload.get("noToken")))
+                elif self.path == "/api/cloud/task":
+                    result = manager.cloud_dispatch(payload)
+                elif self.path == "/api/cloud/task/stop":
+                    result = manager.cloud_stop_task(payload)
+                elif self.path == "/api/cloud/token":
+                    result = manager.set_cloud_token(
+                        token=payload.get("token"),
+                        regenerate=bool(payload.get("regenerate")),
+                        no_token=bool(payload.get("noToken")))
                 elif self.path == "/api/auto-activate":
                     result = manager.set_auto_insert(
                         on=payload.get("on"),
@@ -2986,7 +3446,10 @@ def serve_backend(host: str, port: int, dry_run: bool = False,
                   screen_w=None, screen_h=None,
                   auto_activate: bool = True, ws_port: int = 8765,
                   ws_token=None, ws_enabled: bool = True,
-                  ws_no_token: bool = False):
+                  ws_no_token: bool = False,
+                  cloud_port: int = 8766, cloud_token=None,
+                  cloud_enabled: bool = True,
+                  cloud_no_token: bool = False):
     import os
     os.environ.setdefault(
         "HID_HOST_STATE_FILE",
@@ -2996,7 +3459,11 @@ def serve_backend(host: str, port: int, dry_run: bool = False,
                             auto_activate=auto_activate,
                             ws_enabled=ws_enabled, ws_port=ws_port,
                             ws_token=ws_token,
-                            ws_no_token=ws_no_token)
+                            ws_no_token=ws_no_token,
+                            cloud_enabled=cloud_enabled,
+                            cloud_port=cloud_port,
+                            cloud_token=cloud_token,
+                            cloud_no_token=cloud_no_token)
     server = make_backend_server(host, port, manager)
     # One process: scan + auto-take-over accessory phone + built-in
     # USB channel, so opening the panel is immediately usable.

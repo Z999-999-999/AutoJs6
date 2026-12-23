@@ -34,7 +34,7 @@ import org.autojs.feature.yolo.YoloEngine
 /**
  * App-layer wiring of the selectable feature packs into one script runtime.
  *
- * The build selection comes from BuildConfig.FEATURE_OCR/YOLO/HID,
+ * The build selection comes from BuildConfig.FEATURE_OCR/YOLO/HID/CLOUD,
  * generated from the same source that switches the Gradle
  * dependencies: the host app flavor packages all three (本体开发全开),
  * an inrt template built for one tick combination packages only the
@@ -87,6 +87,25 @@ object FeatureAppWiring {
         if (BuildConfig.FEATURE_OCR) add(Feature.OCR)
         if (BuildConfig.FEATURE_YOLO) add(Feature.YOLO)
         if (BuildConfig.FEATURE_HID) add(Feature.HID)
+        if (BuildConfig.FEATURE_CLOUD) add(Feature.CLOUD)
+    }
+
+    /**
+     * True when [feature] survives the packaged-app gate
+     * (BuildConfig ∩ ticked selection). Used by drawer / inrt
+     * settings entries to hide themselves in unticked packages.
+     */
+    fun isFeatureEffective(feature: Feature): Boolean =
+        feature in effectiveFeatures(packagedSelection())
+
+    /**
+     * Effective feature ids in templateId order, reported as cloud
+     * registration capabilities and used for requires prechecks.
+     */
+    fun effectiveFeatureIds(): List<String> {
+        val effective = effectiveFeatures(packagedSelection())
+        effective.forEach { FeatureRegistry.register(it) }
+        return Feature.entries.filter { it in effective }.map { it.id }
     }
 
     /**
@@ -159,6 +178,15 @@ object FeatureAppWiring {
                 screenInfoProvider = { readDisplayGeometry() },
                 imeProvider = AppImeProvider,
                 installOcrGlobal = false,
+                // Live cloud task for the `cloud` global; null outside
+                // cloud tasks (placeholder behavior in CloudBridge).
+                // Guarded so unticked templates never resolve
+                // feature-cloud classes through CloudAppWiring.
+                cloudTaskProvider = if (BuildConfig.FEATURE_CLOUD) {
+                    { CloudAppWiring.currentTaskHandle() }
+                } else {
+                    null
+                },
             ),
         )
     }

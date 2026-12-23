@@ -12,7 +12,12 @@ package org.autojs.feature.api
  *     "ocr":  { "enabled": true,  "modelTier": "small", "embedModel": true },
  *     "yolo": { "enabled": true,  "family": "yolov8", "variant": "s",
  *               "embedModel": true, "modelDir": "models/yolo" },
- *     "hid":  { "enabled": false, "transports": ["ble", "usb", "network"] }
+ *     "hid":  { "enabled": false, "transports": ["ble", "usb", "network"] },
+ *     "cloud": { "enabled": false, "preset": {
+ *       "serverUrl": "ws://172.16.100.211:8766", "token": "...",
+ *       "deviceName": "荣耀-01", "group": "douyin-a",
+ *       "autoStart": true, "bootStart": true,
+ *       "foregroundService": true, "heartbeatMs": 15000 } }
  *   }
  * }
  * ```
@@ -112,30 +117,46 @@ data class HidFeature(
     val preset: HidConnectionSettings? = null,
 )
 
+data class CloudFeature(
+    val enabled: Boolean = false,
+    /**
+     * Packaging-time cloud-control preset (center address / token /
+     * device name / group / auto-start switches) written into
+     * project.json `features.cloud.preset`. The packaged app uses it
+     * as its initial cloud settings; in-app user changes override it.
+     * See docs/ocr-yolo-hid/CLOUD-CONTROL-DESIGN.md section 3.
+     */
+    val preset: CloudConnectionSettings? = null,
+)
+
 data class ProjectFeatures(
     val ocr: OcrFeature = OcrFeature(),
     val yolo: YoloFeature = YoloFeature(),
     val hid: HidFeature = HidFeature(),
+    val cloud: CloudFeature = CloudFeature(),
 ) {
     fun isEnabled(feature: Feature): Boolean = when (feature) {
         Feature.OCR -> ocr.enabled
         Feature.YOLO -> yolo.enabled
         Feature.HID -> hid.enabled
+        Feature.CLOUD -> cloud.enabled
     }
 
     fun enabledFeatures(): Set<Feature> =
         Feature.entries.filter { isEnabled(it) }.toSet()
 
     /**
-     * One of the 8 prebuilt inrt templates: "none", "ocr", "yolo", "hid",
-     * "ocr-yolo", "ocr-hid", "yolo-hid", "ocr-yolo-hid".
-     * Order is fixed (ocr, yolo, hid) so ids are stable for CI artifacts.
+     * One of the 16 prebuilt inrt templates: "none", "ocr", ...,
+     * "ocr-yolo-hid", ..., "ocr-yolo-hid-cloud" (cloud added in the
+     * cloud-control MVP; the previous 8 ids are unchanged).
+     * Order is fixed (ocr, yolo, hid, cloud) so ids are stable for CI artifacts.
      */
     fun templateId(): String {
         val parts = buildList {
             if (ocr.enabled) add("ocr")
             if (yolo.enabled) add("yolo")
             if (hid.enabled) add("hid")
+            if (cloud.enabled) add("cloud")
         }
         return if (parts.isEmpty()) "none" else parts.joinToString("-")
     }
@@ -159,6 +180,20 @@ data class ProjectFeatures(
         if (hid.enabled && HidTransportKind.NETWORK in hid.transports) {
             add("android.permission.INTERNET")
             add("android.permission.ACCESS_NETWORK_STATE")
+        }
+        if (cloud.enabled) {
+            // Cloud control: WS long connection + foreground service +
+            // boot start + wake lock during tasks. These are also in
+            // the base template manifest (shared with other runtime
+            // features), so pruning an unticked cloud removes the cloud
+            // components, not these shared permissions.
+            add("android.permission.INTERNET")
+            add("android.permission.ACCESS_NETWORK_STATE")
+            add("android.permission.FOREGROUND_SERVICE")
+            add("android.permission.FOREGROUND_SERVICE_SPECIAL_USE")
+            add("android.permission.RECEIVE_BOOT_COMPLETED")
+            add("android.permission.WAKE_LOCK")
+            add("android.permission.POST_NOTIFICATIONS")
         }
         // OCR/YOLO add no permissions: screen capture reuses the host's
         // existing accessibility / MediaProjection flow.
@@ -200,20 +235,39 @@ data class ProjectFeatures(
                 suggested.hid.enabled -> suggested.hid
                 else -> hid
             },
+            // The script scanner never suggests cloud (cloud.* in a
+            // local script does not mean the package should become a
+            // cloud node), so this only preserves an explicit tick.
+            cloud = when {
+                cloud.enabled -> cloud.copy(preset = cloud.preset ?: suggested.cloud.preset)
+                suggested.cloud.enabled -> suggested.cloud
+                else -> cloud
+            },
         )
 
     /**
-     * Copy with the three tick switches set explicitly (build-page tick
+     * Copy with the tick switches set explicitly (build-page tick
      * controls), preserving every sub-option (model tier, embed flags,
-     * HID transports). Unlike [mergedWithSuggestion] this may also turn
-     * a feature OFF, because it carries the user's own tick choice.
+     * HID transports, cloud preset). Unlike [mergedWithSuggestion] this
+     * may also turn a feature OFF, because it carries the user's own
+     * tick choice.
      */
-    fun withEnabled(ocrEnabled: Boolean, yoloEnabled: Boolean, hidEnabled: Boolean): ProjectFeatures =
+    fun withEnabled(
+        ocrEnabled: Boolean,
+        yoloEnabled: Boolean,
+        hidEnabled: Boolean,
+        cloudEnabled: Boolean,
+    ): ProjectFeatures =
         copy(
             ocr = ocr.copy(enabled = ocrEnabled),
             yolo = yolo.copy(enabled = yoloEnabled),
             hid = hid.copy(enabled = hidEnabled),
+            cloud = cloud.copy(enabled = cloudEnabled),
         )
+
+    /** Three-tick form kept for callers that predate the cloud tick; cloud keeps its current state. */
+    fun withEnabled(ocrEnabled: Boolean, yoloEnabled: Boolean, hidEnabled: Boolean): ProjectFeatures =
+        withEnabled(ocrEnabled, yoloEnabled, hidEnabled, cloud.enabled)
 
     /** Serializes the `features` object (not the whole project.json). */
     fun toJson(): String = buildString {
@@ -237,6 +291,18 @@ data class ProjectFeatures(
             append(", \"deviceName\": \"${escapeJson(preset.deviceName)}\"")
             append(", \"timeout\": ${preset.timeoutMs}}")
         }
+        append("},\n")
+        append("  \"cloud\": {\"enabled\": ${cloud.enabled}")
+        cloud.preset?.let { preset ->
+            append(", \"preset\": {\"serverUrl\": \"${escapeJson(preset.serverUrl)}\"")
+            append(", \"token\": \"${escapeJson(preset.token)}\"")
+            append(", \"deviceName\": \"${escapeJson(preset.deviceName)}\"")
+            append(", \"group\": \"${escapeJson(preset.group)}\"")
+            append(", \"autoStart\": ${preset.autoStart}")
+            append(", \"bootStart\": ${preset.bootStart}")
+            append(", \"foregroundService\": ${preset.foregroundService}")
+            append(", \"heartbeatMs\": ${preset.heartbeatMs}}")
+        }
         append("}\n}")
     }
 
@@ -246,14 +312,16 @@ data class ProjectFeatures(
             ocr = OcrFeature(enabled = true),
             yolo = YoloFeature(enabled = true),
             hid = HidFeature(enabled = true),
+            cloud = CloudFeature(enabled = true),
         )
 
-        /** All 8 template combinations, in templateId order. */
-        fun allTemplates(): List<ProjectFeatures> = (0..7).map { mask ->
+        /** All 16 template combinations, in templateId order. */
+        fun allTemplates(): List<ProjectFeatures> = (0..15).map { mask ->
             ProjectFeatures(
                 ocr = OcrFeature(enabled = mask and 1 != 0),
                 yolo = YoloFeature(enabled = mask and 2 != 0),
                 hid = HidFeature(enabled = mask and 4 != 0),
+                cloud = CloudFeature(enabled = mask and 8 != 0),
             )
         }
     }
@@ -331,7 +399,7 @@ object ProjectFeaturesParser {
             )
         val issues = mutableListOf<FeatureConfigIssue>()
         for (key in obj.keys) {
-            if (key !in setOf("ocr", "yolo", "hid")) {
+            if (key !in setOf("ocr", "yolo", "hid", "cloud")) {
                 issues += FeatureConfigIssue("$path.$key", "unknown feature, ignored")
             }
         }
@@ -340,6 +408,7 @@ object ProjectFeaturesParser {
                 ocr = parseOcr(obj["ocr"], "$path.ocr", issues),
                 yolo = parseYolo(obj["yolo"], "$path.yolo", issues),
                 hid = parseHid(obj["hid"], "$path.hid", issues),
+                cloud = parseCloud(obj["cloud"], "$path.cloud", issues),
             ),
             issues = issues,
         )
@@ -478,6 +547,62 @@ object ProjectFeaturesParser {
             token = optString(obj, "token", path, issues) ?: "",
             deviceName = optString(obj, "deviceName", path, issues) ?: "",
             timeoutMs = (obj["timeout"] as? Number)?.toLong() ?: 15_000,
+        )
+    }
+
+    private fun parseCloud(
+        node: Any?,
+        path: String,
+        issues: MutableList<FeatureConfigIssue>,
+    ): CloudFeature {
+        val obj = featureObject(node, path, issues) ?: return CloudFeature()
+        checkUnknownKeys(obj, setOf("enabled", "preset"), path, issues)
+        return CloudFeature(
+            enabled = optBoolean(obj, "enabled", path, issues) ?: false,
+            preset = parseCloudPreset(obj["preset"], "$path.preset", issues),
+        )
+    }
+
+    private fun parseCloudPreset(
+        node: Any?,
+        path: String,
+        issues: MutableList<FeatureConfigIssue>,
+    ): CloudConnectionSettings? {
+        if (node == null) return null
+        val obj = node as? Map<*, *> ?: run {
+            issues += FeatureConfigIssue(path, "preset is not an object, ignored")
+            return null
+        }
+        checkUnknownKeys(
+            obj,
+            setOf(
+                "serverUrl", "token", "deviceName", "group",
+                "autoStart", "bootStart", "foregroundService", "heartbeatMs",
+            ),
+            path,
+            issues,
+        )
+        val heartbeatMs = (obj["heartbeatMs"] as? Number)?.toLong()
+            ?: CloudConnectionSettings.DEFAULT_HEARTBEAT_MS
+        if (heartbeatMs !in CloudConnectionSettings.MIN_HEARTBEAT_MS..CloudConnectionSettings.MAX_HEARTBEAT_MS) {
+            issues += FeatureConfigIssue(
+                "$path.heartbeatMs",
+                "heartbeatMs $heartbeatMs out of range " +
+                    "${CloudConnectionSettings.MIN_HEARTBEAT_MS}..${CloudConnectionSettings.MAX_HEARTBEAT_MS}, clamped",
+            )
+        }
+        return CloudConnectionSettings(
+            serverUrl = optString(obj, "serverUrl", path, issues) ?: "",
+            token = optString(obj, "token", path, issues) ?: "",
+            deviceName = optString(obj, "deviceName", path, issues) ?: "",
+            group = optString(obj, "group", path, issues) ?: "",
+            autoStart = optBoolean(obj, "autoStart", path, issues) ?: true,
+            bootStart = optBoolean(obj, "bootStart", path, issues) ?: true,
+            foregroundService = optBoolean(obj, "foregroundService", path, issues) ?: true,
+            heartbeatMs = heartbeatMs.coerceIn(
+                CloudConnectionSettings.MIN_HEARTBEAT_MS,
+                CloudConnectionSettings.MAX_HEARTBEAT_MS,
+            ),
         )
     }
 

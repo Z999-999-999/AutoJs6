@@ -3,7 +3,7 @@ package org.autojs.feature.api
 /**
  * Built-in feature packs that can be selected for the host app and for
  * packaged single-APK apps. The script API surface (ocr / yolov8Api /
- * hidEvent / bleEvent) always exists; when a feature is not packaged,
+ * hidEvent / bleEvent / cloud) always exists; when a feature is not packaged,
  * calls fail with [FeatureNotIncludedException] instead of a missing
  * symbol error.
  */
@@ -11,6 +11,7 @@ enum class Feature(val id: String, val displayName: String) {
     OCR("ocr", "OCR"),
     YOLO("yolo", "YOLO"),
     HID("hid", "HID"),
+    CLOUD("cloud", "云控"),
 }
 
 class FeatureNotIncludedException(val feature: Feature) :

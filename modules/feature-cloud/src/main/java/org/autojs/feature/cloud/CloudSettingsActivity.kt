@@ -1,0 +1,245 @@
+package org.autojs.feature.cloud
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import org.autojs.feature.api.CloudConnectionSettings
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * 云控设置页： host-app drawer entry and packaged-app (inrt) settings
+ * entry share this page. Shows connection state, current task and
+ * queue, and edits the effective settings (pre-filled from user
+ * settings > packaging preset). Manual connect/disconnect here wins
+ * over auto-start/boot-start until changed again.
+ *
+ * Plain Activity + programmatic views (like the feature modules'
+ * no-dependency rule); no appcompat needed.
+ */
+class CloudSettingsActivity : Activity() {
+
+    private lateinit var statusView: TextView
+    private lateinit var serverUrlInput: EditText
+    private lateinit var tokenInput: EditText
+    private lateinit var deviceNameInput: EditText
+    private lateinit var groupInput: EditText
+    private lateinit var heartbeatInput: EditText
+    private lateinit var autoStartCheck: CheckBox
+    private lateinit var bootStartCheck: CheckBox
+    private lateinit var foregroundCheck: CheckBox
+    private lateinit var connectButton: Button
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val refreshRunnable = object : Runnable {
+        override fun run() {
+            refreshStatus()
+            handler.postDelayed(this, REFRESH_MS)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        title = "云控"
+        CloudRuntime.ensureInitialized(this)
+
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+        }
+        fun label(text: String) = TextView(this).apply {
+            this.text = text
+            textSize = 14f
+            setPadding(0, pad / 2, 0, pad / 4)
+        }
+        fun input(hint: String) = EditText(this).apply {
+            this.hint = hint
+            setSingleLine(true)
+        }
+        fun check(text: String) = CheckBox(this).apply { this.text = text }
+
+        statusView = TextView(this).apply { textSize = 16f }
+        root.addView(statusView)
+
+        val settings = CloudSettings.loadEffective(this)
+        val preset = CloudSettings.loadPreset(this)
+        val user = CloudSettings.loadUser(this)
+        root.addView(label(
+            when {
+                user != null -> "当前设置来源：本机保存（覆盖打包预设）"
+                preset != null -> "当前设置来源：打包预设（修改保存后以本机为准）"
+                else -> "尚未配置：填写中控地址后连接"
+            } + "\n设备 ID：" + CloudSettings.deviceId(this),
+        ))
+
+        root.addView(label("中控地址（手机端发起连接）"))
+        serverUrlInput = input("ws://172.16.100.211:8766").apply {
+            setText(settings.serverUrl)
+        }
+        root.addView(serverUrlInput)
+
+        root.addView(label("Token（可空，仅可信局域网）"))
+        tokenInput = input("token").apply { setText(settings.token) }
+        root.addView(tokenInput)
+
+        root.addView(label("设备名（可空，默认型号+后缀）"))
+        deviceNameInput = input(CloudSettings.defaultDeviceName(this)).apply {
+            setText(settings.deviceName)
+        }
+        root.addView(deviceNameInput)
+
+        root.addView(label("分组（可空，如 douyin-a）"))
+        groupInput = input("group").apply { setText(settings.group) }
+        root.addView(groupInput)
+
+        root.addView(label("心跳间隔 ms（5000–120000，默认 15000）"))
+        heartbeatInput = input("15000").apply {
+            setText(settings.heartbeatMs.toString())
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        root.addView(heartbeatInput)
+
+        autoStartCheck = check("应用启动自动连接").apply { isChecked = settings.autoStart }
+        root.addView(autoStartCheck)
+        bootStartCheck = check("开机自动连接（首次安装需手动打开一次应用）").apply {
+            isChecked = settings.bootStart
+        }
+        root.addView(bootStartCheck)
+        foregroundCheck = check("前台服务保活（常驻通知，推荐）").apply {
+            isChecked = settings.foregroundService
+        }
+        root.addView(foregroundCheck)
+
+        connectButton = Button(this).apply {
+            setOnClickListener { toggleConnection() }
+        }
+        root.addView(connectButton)
+
+        root.addView(Button(this).apply {
+            text = "忽略电池优化（长驻推荐）"
+            setOnClickListener { requestIgnoreBatteryOptimizations() }
+        })
+
+        root.addView(label(
+            "说明：连接后中控可下发 JS 任务在本机串行执行；" +
+                "手动断开后自动/开机连接暂停，直到再次手动连接。",
+        ))
+
+        setContentView(ScrollView(this).apply { addView(root) })
+        requestNotificationPermissionIfNeeded()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        handler.post(refreshRunnable)
+    }
+
+    override fun onPause() {
+        handler.removeCallbacks(refreshRunnable)
+        super.onPause()
+    }
+
+    private fun refreshStatus() {
+        val task = CloudRuntime.currentTask()
+        val since = CloudRuntime.connectedSinceMs
+        val sinceText = if (CloudRuntime.isConnected && since > 0) {
+            "\n连接于 " + SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(since))
+        } else {
+            ""
+        }
+        val taskText = when {
+            task != null -> "\n当前任务：${task.task.name}（${task.task.taskId}）" +
+                (task.progress?.let { " · ${(it * 100).toInt()}%" } ?: "")
+            CloudRuntime.queuedCount() > 0 -> "\n排队任务：${CloudRuntime.queuedCount()} 个"
+            else -> ""
+        }
+        val errorText = CloudRuntime.lastError?.let { "\n最近错误：$it" } ?: ""
+        statusView.text = "状态：" + CloudRuntime.statusText() + sinceText + taskText + errorText
+        connectButton.text = if (CloudRuntime.connectionState ==
+            CloudClient.State.DISCONNECTED
+        ) {
+            "保存并连接"
+        } else {
+            "断开连接"
+        }
+    }
+
+    private fun toggleConnection() {
+        if (CloudRuntime.connectionState != CloudClient.State.DISCONNECTED) {
+            CloudRuntime.disconnect(this)
+            refreshStatus()
+            return
+        }
+        val serverUrl = serverUrlInput.text.toString().trim()
+        if (serverUrl.isEmpty()) {
+            Toast.makeText(this, "请先填写中控地址", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val heartbeatMs = heartbeatInput.text.toString().toLongOrNull()
+            ?.coerceIn(
+                CloudConnectionSettings.MIN_HEARTBEAT_MS,
+                CloudConnectionSettings.MAX_HEARTBEAT_MS,
+            )
+            ?: CloudConnectionSettings.DEFAULT_HEARTBEAT_MS
+        CloudSettings.saveUser(
+            this,
+            CloudConnectionSettings(
+                serverUrl = serverUrl,
+                token = tokenInput.text.toString().trim(),
+                deviceName = deviceNameInput.text.toString().trim(),
+                group = groupInput.text.toString().trim(),
+                autoStart = autoStartCheck.isChecked,
+                bootStart = bootStartCheck.isChecked,
+                foregroundService = foregroundCheck.isChecked,
+                heartbeatMs = heartbeatMs,
+            ),
+        )
+        CloudRuntime.connect(this)
+        refreshStatus()
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+    }
+
+    private fun requestIgnoreBatteryOptimizations() {
+        runCatching {
+            startActivity(
+                Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:$packageName"),
+                ),
+            )
+        }.onFailure {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }
+        }
+    }
+
+    companion object {
+        private const val REFRESH_MS = 1_000L
+    }
+}

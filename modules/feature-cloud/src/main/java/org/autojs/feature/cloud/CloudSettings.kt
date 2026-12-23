@@ -1,0 +1,121 @@
+package org.autojs.feature.cloud
+
+import android.content.Context
+import android.os.Build
+import android.provider.Settings
+import org.autojs.feature.api.CloudConnectionSettings
+import org.autojs.feature.api.CloudSettingsResolver
+import org.autojs.feature.api.ProjectFeaturesParser
+import java.security.MessageDigest
+
+/**
+ * Persistence for the in-app cloud-control settings (drawer entry in
+ * the host app, settings entry in packaged apps) plus the packaging
+ * preset baked into the packaged app's assets project.json.
+ * Mirrors HidConnectionSettingsStore.
+ *
+ * Priority: user settings saved here > packaging preset
+ * (features.cloud.preset) > built-in defaults (no serverUrl = off).
+ */
+object CloudSettings {
+
+    private const val PREFS = "cloud_control"
+    private const val KEY_SAVED = "saved"
+    private const val KEY_MANUAL_STOP = "manualStop"
+
+    private fun prefs(context: Context) =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    /** User settings, or null when the user never saved any. */
+    fun loadUser(context: Context): CloudConnectionSettings? {
+        val p = prefs(context)
+        if (!p.getBoolean(KEY_SAVED, false)) return null
+        return CloudConnectionSettings(
+            serverUrl = p.getString("serverUrl", "") ?: "",
+            token = p.getString("token", "") ?: "",
+            deviceName = p.getString("deviceName", "") ?: "",
+            group = p.getString("group", "") ?: "",
+            autoStart = p.getBoolean("autoStart", true),
+            bootStart = p.getBoolean("bootStart", true),
+            foregroundService = p.getBoolean("foregroundService", true),
+            heartbeatMs = p.getLong("heartbeatMs", CloudConnectionSettings.DEFAULT_HEARTBEAT_MS)
+                .coerceIn(
+                    CloudConnectionSettings.MIN_HEARTBEAT_MS,
+                    CloudConnectionSettings.MAX_HEARTBEAT_MS,
+                ),
+        )
+    }
+
+    fun saveUser(context: Context, settings: CloudConnectionSettings) {
+        prefs(context).edit()
+            .putBoolean(KEY_SAVED, true)
+            .putString("serverUrl", settings.serverUrl.trim())
+            .putString("token", settings.token.trim())
+            .putString("deviceName", settings.deviceName.trim())
+            .putString("group", settings.group.trim())
+            .putBoolean("autoStart", settings.autoStart)
+            .putBoolean("bootStart", settings.bootStart)
+            .putBoolean("foregroundService", settings.foregroundService)
+            .putLong("heartbeatMs", settings.heartbeatMs)
+            .apply()
+    }
+
+    /**
+     * Packaging preset from assets/project/project.json
+     * (features.cloud.preset), written by the build page. Null in the
+     * host app / when no preset was packaged.
+     */
+    fun loadPreset(context: Context): CloudConnectionSettings? = runCatching {
+        val json = context.assets.open("project/project.json")
+            .bufferedReader().use { it.readText() }
+        ProjectFeaturesParser.parseProjectJson(json).features.cloud.preset
+    }.getOrNull()
+
+    /** Effective settings shown in the UI and used to connect: user > preset > default. */
+    fun loadEffective(context: Context): CloudConnectionSettings =
+        CloudSettingsResolver.resolve(loadUser(context), loadPreset(context))
+
+    /**
+     * True after the user manually disconnected in the settings page /
+     * drawer. Auto-start and boot-start respect it until the user
+     * connects again manually, so "disconnect" is not undone by the
+     * next process start.
+     */
+    fun isManualStop(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_MANUAL_STOP, false)
+
+    fun setManualStop(context: Context, stopped: Boolean) {
+        prefs(context).edit().putBoolean(KEY_MANUAL_STOP, stopped).apply()
+    }
+
+    /**
+     * Stable device identity reported at registration: SHA-256 of
+     * ANDROID_ID (stable per app-signing-key + device, no permission
+     * needed), truncated. The raw ANDROID_ID never leaves the phone.
+     * Falls back to model + install-time seed when ANDROID_ID is
+     * unavailable (rare OEM / emulator cases).
+     */
+    fun deviceId(context: Context): String {
+        val androidId = runCatching {
+            Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
+        }.getOrNull().orEmpty()
+        val seed = if (androidId.isNotBlank()) {
+            "android-id:$androidId"
+        } else {
+            val p = prefs(context)
+            var fallback = p.getString("deviceIdSeed", "") ?: ""
+            if (fallback.isEmpty()) {
+                fallback = java.util.UUID.randomUUID().toString()
+                p.edit().putString("deviceIdSeed", fallback).apply()
+            }
+            "install:$fallback"
+        }
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(seed.toByteArray(Charsets.UTF_8))
+        return "dev-" + digest.joinToString("") { "%02x".format(it) }.take(24)
+    }
+
+    /** Display name when the user/preset did not set one: model + id suffix. */
+    fun defaultDeviceName(context: Context): String =
+        "${Build.MODEL}-${deviceId(context).takeLast(6)}"
+}

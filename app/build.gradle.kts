@@ -86,7 +86,7 @@ val yoloR6ReleaseAndroidTest = providers.gradleProperty(yoloR6ReleaseAndroidTest
     .orElse(false)
 val buildConfigFieldNameIsInrt = "is${flavorNameInrt.uppercaseFirstChar()}"
 
-// Selectable feature packs (OCR / YOLO / HID). The host app flavor always
+// Selectable feature packs (OCR / YOLO / HID / CLOUD). The host app flavor always
 // packages all three (本体开发全开); the inrt packaged-app template
 // packages only the ticked ones when a template build passes them
 // explicitly, e.g.
@@ -125,6 +125,7 @@ fun featureSelectionProperty(name: String): Boolean =
 val featureOcrInTemplate = featureSelectionProperty("feature.ocr")
 val featureYoloInTemplate = featureSelectionProperty("feature.yolo")
 val featureHidInTemplate = featureSelectionProperty("feature.hid")
+val featureCloudInTemplate = featureSelectionProperty("feature.cloud")
 // HID transports packaged into the inrt template, e.g.
 //   -Pfeature.hid=true -Pfeature.hid.transports=usb,network
 // The packaging UI passes the project.json `hid.transports` selection
@@ -161,13 +162,15 @@ val featureTemplateId = listOfNotNull(
     "ocr".takeIf { featureOcrInTemplate },
     "yolo".takeIf { featureYoloInTemplate },
     "hid".takeIf { featureHidInTemplate },
+    "cloud".takeIf { featureCloudInTemplate },
 ).joinToString("-").ifEmpty { "none" }
 providers.gradleProperty("feature.templateId").orNull?.let { requested ->
     if (requested != featureTemplateId) {
         throw GradleException(
             "feature.templateId=$requested does not match " +
                 "feature.ocr=$featureOcrInTemplate feature.yolo=$featureYoloInTemplate " +
-                "feature.hid=$featureHidInTemplate (derived templateId=$featureTemplateId)",
+                "feature.hid=$featureHidInTemplate feature.cloud=$featureCloudInTemplate " +
+                "(derived templateId=$featureTemplateId)",
         )
     }
 }
@@ -1817,8 +1820,9 @@ android {
             buildConfigField("boolean", "FEATURE_OCR", "true")
             buildConfigField("boolean", "FEATURE_YOLO", "true")
             buildConfigField("boolean", "FEATURE_HID", "true")
+            buildConfigField("boolean", "FEATURE_CLOUD", "true")
             buildConfigField("String", "FEATURE_HID_TRANSPORTS", "\"ble,usb,network\"")
-            buildConfigField("String", "FEATURE_TEMPLATE_ID", "\"ocr-yolo-hid\"")
+            buildConfigField("String", "FEATURE_TEMPLATE_ID", "\"ocr-yolo-hid-cloud\"")
             // The inrt template embedded under assets/runtime-kit/ (empty when opted out).
             buildConfigField(
                 "String",
@@ -1855,6 +1859,7 @@ android {
             buildConfigField("boolean", "FEATURE_OCR", featureOcrInTemplate.toString())
             buildConfigField("boolean", "FEATURE_YOLO", featureYoloInTemplate.toString())
             buildConfigField("boolean", "FEATURE_HID", featureHidInTemplate.toString())
+            buildConfigField("boolean", "FEATURE_CLOUD", featureCloudInTemplate.toString())
             buildConfigField(
                 "String",
                 "FEATURE_HID_TRANSPORTS",
@@ -2085,6 +2090,7 @@ dependencies /* Flavored (after the android block, which creates the flavor conf
     "appImplementation"(project(":modules:feature-ocr"))
     "appImplementation"(project(":modules:feature-yolo"))
     "appImplementation"(project(":modules:feature-hid"))
+    "appImplementation"(project(":modules:feature-cloud"))
     // Built-in 3-Probe Debugger: host only, never in packaged inrt apps.
     "appImplementation"(project(":modules:feature-debug"))
     // Built-in Offline Documentation: host only, never in packaged inrt apps.
@@ -2103,6 +2109,11 @@ dependencies /* Flavored (after the android block, which creates the flavor conf
         "inrtImplementation"(project(":modules:feature-hid"))
     } else {
         "inrtCompileOnly"(project(":modules:feature-hid"))
+    }
+    if (featureCloudInTemplate) {
+        "inrtImplementation"(project(":modules:feature-cloud"))
+    } else {
+        "inrtCompileOnly"(project(":modules:feature-cloud"))
     }
 
     // R8 (D8): packaged with the host only. The inrt template compiles against it (rhino/D8Compiler.kt) but leaves it out,

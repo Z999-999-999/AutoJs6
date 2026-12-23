@@ -36,6 +36,7 @@ import org.autojs.autojs.ui.settings.McpServerSettingsLauncher
 import org.autojs.autojs.runtime.api.modules.feature.HidConnectionActivity
 import org.autojs.autojs.runtime.api.modules.feature.HidConnectionManager
 import org.autojs.autojs.runtime.api.modules.feature.HidConnectionSettingsStore
+import org.autojs.autojs.runtime.api.modules.feature.CloudAppWiring
 import org.autojs.autojs.runtime.api.modules.feature.ImeSettingsActivity
 import kotlinx.coroutines.launch
 import org.autojs.autojs.app.tool.PointerLocationTool
@@ -154,6 +155,7 @@ open class DrawerFragment : Fragment() {
     private lateinit var mDebugAdapterItem: DrawerMenuDisposableItem
     private lateinit var mHidConnectionItem: DrawerMenuToggleableItem
     private lateinit var mImeItem: DrawerMenuToggleableItem
+    private lateinit var mCloudItem: DrawerMenuToggleableItem
     private var mDebugAdapterTool: DebugAdapterTool? = null
     private lateinit var mNotificationPostItem: DrawerMenuToggleableItem
     private lateinit var mLocalNetworkPermissionItem: DrawerMenuToggleableItem
@@ -581,6 +583,51 @@ open class DrawerFragment : Fragment() {
             item.setOnLaunchManagerListener { dialog ->
                 dialog?.dismiss()
                 mActivity.startActivity(Intent(mActivity, ImeSettingsActivity::class.java))
+            }
+        }
+
+        // Cloud control （云控）: switch connects/disconnects the WS long
+        // connection to the control center, title opens the settings
+        // page. Hidden when the cloud feature is not packaged/ticked.
+        mCloudItem = DrawerMenuToggleableItem(
+            helper = object : DrawerMenuItemCustomHelper(mContext) {
+                override val isActive get() = CloudAppWiring.isConnected()
+                override fun toggle(): Boolean {
+                    if (CloudAppWiring.isConnected()) {
+                        CloudAppWiring.disconnect(mContext)
+                    } else {
+                        CloudAppWiring.connect(mContext)
+                    }
+                    mCloudItem.sync()
+                    return true
+                }
+                override fun refreshSubtitle(aimState: Boolean) {
+                    val subtitle = CloudAppWiring.statusText()
+                    if (mCloudItem.subtitle != subtitle) {
+                        mCloudItem.subtitle = subtitle
+                        mCloudItem.isChecked = mCloudItem.isChecked
+                    }
+                }
+            },
+            icon = R.drawable.ic_cloud_black_48dp,
+            title = R.string.text_cloud_control,
+            descriptionRes = R.string.description_cloud_control,
+            onTitleContainerClickListener = {
+                positiveText(R.string.text_settings)
+                onPositive { dialog, _ ->
+                    dialog.dismiss()
+                    mActivity.startActivity(
+                        Intent(mActivity, org.autojs.feature.cloud.CloudSettingsActivity::class.java),
+                    )
+                }
+            },
+        ).also { item ->
+            item.isHidden = !CloudAppWiring.isIncluded
+            item.setOnLaunchManagerListener { dialog ->
+                dialog?.dismiss()
+                mActivity.startActivity(
+                    Intent(mActivity, org.autojs.feature.cloud.CloudSettingsActivity::class.java),
+                )
             }
         }
 
@@ -1220,6 +1267,7 @@ open class DrawerFragment : Fragment() {
             mDebugAdapterItem,
             mHidConnectionItem,
             mImeItem,
+            mCloudItem,
             DrawerMenuGroup(R.string.text_permissions, R.drawable.ic_plugin_install_wizard, R.string.text_permission_wizard) {
                 SetupWizards.showPermissionWizard(mActivity)
             },
@@ -1280,6 +1328,7 @@ open class DrawerFragment : Fragment() {
         mMcpServerItem,
         mDebugAdapterItem,
         mHidConnectionItem,
+        mCloudItem,
         mNotificationPostItem,
         mNotificationAccessItem,
         mLocalNetworkPermissionItem,

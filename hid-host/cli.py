@@ -376,7 +376,10 @@ def cmd_serve_backend(args) -> int:
         screen_w=args.screen_width, screen_h=args.screen_height,
         auto_activate=not args.no_auto_activate,
         ws_port=args.ws_port, ws_token=args.ws_token or args.token,
-        ws_enabled=not args.no_ws, ws_no_token=args.ws_no_token)
+        ws_enabled=not args.no_ws, ws_no_token=args.ws_no_token,
+        cloud_port=args.cloud_port, cloud_token=args.cloud_token,
+        cloud_enabled=not args.no_cloud,
+        cloud_no_token=args.cloud_no_token)
     print("hid-host backend on http://%s:%d/ (dry-run=%s, no auth; "
           "USB + WS channels built in, no serve/serve-usb needed; "
           "Ctrl-C to stop)"
@@ -389,6 +392,14 @@ def cmd_serve_backend(args) -> int:
     elif not args.no_ws:
         print("warning: WS service not running: %s" % ws.get("error"),
               file=sys.stderr)
+    cloud = manager.status().get("cloud") or {}
+    if cloud.get("running"):
+        print("Cloud control: phone cloud settings -> address %s, "
+              "token %s" % (cloud.get("address"),
+                            cloud.get("token") or "(none, LAN only)"))
+    elif not args.no_cloud:
+        print("warning: cloud service not running: %s"
+              % cloud.get("error"), file=sys.stderr)
     if args.host not in ("127.0.0.1", "localhost", "::1"):
         print("warning: non-loopback bind without authentication; "
               "trusted LAN only", file=sys.stderr)
@@ -527,6 +538,19 @@ def build_parser() -> argparse.ArgumentParser:
                         "shows a warning)")
     p.add_argument("--no-ws", action="store_true",
                    help="disable the panel built-in WS service")
+    p.add_argument("--cloud-port", type=int, default=8766,
+                   help="built-in cloud-control WS port (default "
+                        "8766); phone fills ws://<LAN IP>:<cloud-port>")
+    p.add_argument("--cloud-token", default=None,
+                   help="cloud-control auth token shown in the panel "
+                        "for the phone to fill; generated+persisted "
+                        "if unset")
+    p.add_argument("--cloud-no-token", action="store_true",
+                   help="cloud control without token (trusted LAN "
+                        "only, panel shows a warning)")
+    p.add_argument("--no-cloud", action="store_true",
+                   help="disable the panel built-in cloud-control "
+                        "service")
     p.set_defaults(func=cmd_serve_backend, port=8770)
 
     p = sub.add_parser("click")

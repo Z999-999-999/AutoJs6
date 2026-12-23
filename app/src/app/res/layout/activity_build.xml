@@ -518,6 +518,12 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="@string/text_feature_packaging_precheck_tick_hid" />
+
+                    <org.autojs.autojs.theme.widget.ThemeColorCheckBox
+                        android:id="@+id/checkbox_feature_cloud"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/text_feature_packaging_precheck_tick_cloud" />
                 </LinearLayout>
 
                 <!-- Antifingerprint switch (PACKAGING-ANTIFINGERPRINT-DESIGN.md): resident like the

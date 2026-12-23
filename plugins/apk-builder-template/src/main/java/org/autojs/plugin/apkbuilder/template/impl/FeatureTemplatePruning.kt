@@ -6,7 +6,7 @@ package org.autojs.plugin.apkbuilder.template.impl
  * the project ticks) into the ticked selection at packaging time
  * (docs/ocr-yolo-hid/PACKAGING.md section 9).
  *
- * Pure logic over feature ids ("ocr" / "yolo" / "hid") so it can be
+ * Pure logic over feature ids ("ocr" / "yolo" / "hid" / "cloud") so it can be
  * unit-tested without Android and shared by the template plugin and
  * the in-process built-in builder (same sources, copied into the host
  * app flavor). The dex code of an unticked feature stays in the
@@ -27,9 +27,10 @@ internal object FeatureTemplatePruning {
     const val OCR = "ocr"
     const val YOLO = "yolo"
     const val HID = "hid"
+    const val CLOUD = "cloud"
 
-    /** Fixed templateId order (ocr, yolo, hid), as in ProjectFeatures. */
-    val FEATURE_IDS = listOf(OCR, YOLO, HID)
+    /** Fixed templateId order (ocr, yolo, hid, cloud), as in ProjectFeatures. */
+    val FEATURE_IDS = listOf(OCR, YOLO, HID, CLOUD)
 
     /** NCNN runtime shared by OCR and YOLO, one per ABI directory. */
     const val NCNN_LIBRARY = "libautojs_ncnn.so"
@@ -56,6 +57,22 @@ internal object FeatureTemplatePruning {
     val HID_COMPONENTS = listOf(
         "org.autojs.autojs.runtime.api.modules.feature.HidConnectionActivity",
         "org.autojs.autojs.runtime.api.modules.feature.HidAccessoryReceiver",
+    )
+
+    /**
+     * Manifest components that only exist for cloud control: the
+     * foreground service, the boot receiver and the settings page.
+     * Unticked cloud removes all three, so a pruned package can never
+     * auto-connect or be remote-controlled. The cloud permissions
+     * (FOREGROUND_SERVICE / RECEIVE_BOOT_COMPLETED / WAKE_LOCK /
+     * INTERNET) are shared with base runtime features already in the
+     * template manifest and are never pruned, same rule as INTERNET
+     * for HID network.
+     */
+    val CLOUD_COMPONENTS = listOf(
+        "org.autojs.feature.cloud.CloudService",
+        "org.autojs.feature.cloud.CloudBootReceiver",
+        "org.autojs.feature.cloud.CloudSettingsActivity",
     )
 
     data class Plan(
@@ -101,6 +118,7 @@ internal object FeatureTemplatePruning {
         val ocr = OCR in ticked
         val yolo = YOLO in ticked
         val hid = HID in ticked
+        val cloud = CLOUD in ticked
         val bluetoothNeeded = hid && hidBleTransport
         return Plan(
             enabled = ticked,
@@ -118,7 +136,8 @@ internal object FeatureTemplatePruning {
                 BLUETOOTH_PERMISSIONS.filter { it !in projectDeclaredPermissions }
             },
             removeUsesFeatures = if (bluetoothNeeded) emptyList() else BLUETOOTH_USES_FEATURES,
-            removeComponents = if (hid) emptyList() else HID_COMPONENTS,
+            removeComponents = (if (hid) emptyList() else HID_COMPONENTS) +
+                (if (cloud) emptyList() else CLOUD_COMPONENTS),
         )
     }
 }
