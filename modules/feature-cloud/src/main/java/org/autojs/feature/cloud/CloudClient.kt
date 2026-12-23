@@ -47,6 +47,8 @@ class CloudClient(
         fun onStopTask(taskId: String)
         /** Connection state changed; [detail] is human-readable for the UI/notification. */
         fun onStateChanged(state: State, detail: String)
+        /** Pairing/auth refused; [code] e.g. PAIRING_INVALID / TOKEN_REVOKED. */
+        fun onAuthError(code: String, message: String) {}
     }
 
     enum class State { DISCONNECTED, CONNECTING, CONNECTED, RECONNECTING }
@@ -343,6 +345,10 @@ class CloudClient(
                 val code = CloudJson.stringOf(envelope.payload, "code") ?: "ERROR"
                 val message = CloudJson.stringOf(envelope.payload, "message") ?: ""
                 lastError = "$code: $message"
+                if (code in AUTH_ERROR_CODES) {
+                    listener.onAuthError(code, message)
+                    closeSocket() // server closes too; backoff applies
+                }
             }
             else -> send(
                 CloudProtocol.TYPE_ERROR,
@@ -519,6 +525,10 @@ class CloudClient(
         /** Inline scripts can be large; 16 MiB cap still bounds memory. */
         private const val MAX_FRAME_BYTES = 16L * 1024 * 1024
         private const val SETTINGS_POLL_MS = 5_000L
+        private val AUTH_ERROR_CODES = setOf(
+            "PAIRING_INVALID", "AUTH_REQUIRED",
+            "TOKEN_REVOKED", "TOKEN_EXPIRED",
+        )
 
         /** Hand-rolled Base64: java.util.Base64 needs API 26, android.util.Base64 breaks JVM tests. */
         internal fun base64(data: ByteArray): String {
