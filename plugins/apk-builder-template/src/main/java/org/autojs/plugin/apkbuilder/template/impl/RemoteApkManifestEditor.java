@@ -17,6 +17,7 @@ class RemoteApkManifestEditor {
 
     private static final String NS_ANDROID = "http://schemas.android.com/apk/res/android";
     private static final String EMBEDDED_NODE_SCRIPT_SERVICE = "org.autojs.autojs.engine.NativeNodeEmbeddedScriptService";
+    private static final String IME_SERVICE = "org.autojs.feature.ime.AutoJsImeService";
     private static final String EMBEDDED_NODE_PROCESS = ":nodejs_embedded";
     private static final String FOREGROUND_SERVICE_PERMISSION = "android.permission.FOREGROUND_SERVICE";
     private static final String FOREGROUND_SERVICE_SPECIAL_USE_PERMISSION = "android.permission.FOREGROUND_SERVICE_SPECIAL_USE";
@@ -205,6 +206,7 @@ class RemoteApkManifestEditor {
     private class MutableAxmlWriter extends AxmlWriter {
         private class MutableNodeImpl extends AxmlWriter.NodeImpl {
             private String mComponentClassName;
+            private Attr mLabelAttr;
             private boolean mHasExportedAttr;
             private boolean mHasForegroundServiceTypeAttr;
             private boolean mHasProcessAttr;
@@ -224,6 +226,11 @@ class RemoteApkManifestEditor {
                         if (EMBEDDED_NODE_SCRIPT_SERVICE.equals(mComponentClassName)) {
                             mHasEmbeddedNodeScriptService = true;
                         }
+                    } else if ("label".equals(attr.name.data)) {
+                        // Remembered for end(): attribute order is not
+                        // guaranteed, so the component class may not be
+                        // known yet when the label is seen.
+                        mLabelAttr = attr;
                     } else if ("exported".equals(attr.name.data)) {
                         mHasExportedAttr = true;
                     } else if ("foregroundServiceType".equals(attr.name.data)) {
@@ -278,6 +285,21 @@ class RemoteApkManifestEditor {
 
             @Override
             public void end() {
+                if (IME_SERVICE.equals(mComponentClassName)
+                        && mAppName != null
+                        && mLabelAttr != null
+                ) {
+                    // The IME service label is a @string/ime_label
+                    // resource reference ("AutoJs6 输入法" in the host),
+                    // so the literal-label rename in onAttr never touches
+                    // it and every packaged app would show the host IME
+                    // name in the system input-method list. Rewrite it
+                    // as a literal "<project name> 输入法" string.
+                    StringItem label = new StringItem(mAppName + " 输入法");
+                    mLabelAttr.type = NodeVisitor.TYPE_STRING;
+                    mLabelAttr.value = label;
+                    mLabelAttr.raw = label;
+                }
                 if (EMBEDDED_NODE_SCRIPT_SERVICE.equals(mComponentClassName)) {
                     ensureEmbeddedNodeScriptServiceAttrs();
                 }

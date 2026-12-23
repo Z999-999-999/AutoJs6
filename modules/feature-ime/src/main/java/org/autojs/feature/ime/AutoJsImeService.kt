@@ -220,6 +220,16 @@ class AutoJsImeService : InputMethodService(), ImeInputTarget, KeyboardView.List
         pressEnter()
     }
 
+    override fun onHideKeyboard() {
+        // Commit any half-typed pinyin as-is, then collapse. The next
+        // tap on an input field shows the keyboard again naturally;
+        // script mode is untouched (onEvaluateInputViewShown still
+        // gates it), so this cannot pop the keyboard up mid-script.
+        commitComposingAsIs()
+        keyboardView?.showClipboard(false)
+        runCatching { requestHideSelf(0) }
+    }
+
     private fun commitComposingAsIs() {
         if (composing.isEmpty()) return
         val ic = currentInputConnection ?: return

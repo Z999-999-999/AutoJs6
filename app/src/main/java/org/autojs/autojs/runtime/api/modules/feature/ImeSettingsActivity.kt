@@ -46,7 +46,7 @@ class ImeSettingsActivity : AppCompatActivity() {
 
         root.addView(
             label(
-                "AutoJs6 输入法是双模式输入法：正常模式是简单拼音键盘，" +
+                "${ImeController.displayName(this)}是双模式输入法：正常模式是简单拼音键盘，" +
                     "平时打字用；脚本模式不弹键盘，脚本通过 ime.inputText() " +
                     "直接输入，脚本结束自动恢复正常模式。\n\n" +
                     "首次使用只需在系统设置里开启并设为默认输入法一次，" +

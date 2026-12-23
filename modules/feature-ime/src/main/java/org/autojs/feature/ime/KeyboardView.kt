@@ -29,6 +29,9 @@ class KeyboardView(context: Context) : LinearLayout(context) {
         fun onDelete()
         fun onSpace()
         fun onEnter()
+
+        /** Collapse the keyboard (candidate-bar ⌄, Sogou-style). */
+        fun onHideKeyboard()
         fun onCandidate(word: String)
 
         /** Clipboard panel: tap an entry to commit it. */
@@ -92,6 +95,20 @@ class KeyboardView(context: Context) : LinearLayout(context) {
             setOnClickListener { showClipboard(!clipboardShown) }
         }
         bar.addView(clipboardToggle)
+        // Collapse button: hide the keyboard after typing; tapping the
+        // input field again brings it back (system behaviour).
+        bar.addView(
+            Button(context).apply {
+                text = "⌄"
+                textSize = 20f
+                isAllCaps = false
+                background = null
+                contentDescription = "收起键盘"
+                setTextColor(Color.rgb(0x5F, 0x63, 0x68))
+                setPadding(dp(10), 0, dp(10), 0)
+                setOnClickListener { listener?.onHideKeyboard() }
+            },
+        )
         addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, dp(44)))
 
         keyRows = LinearLayout(context).apply { orientation = VERTICAL }

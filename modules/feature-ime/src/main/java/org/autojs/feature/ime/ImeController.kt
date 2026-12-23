@@ -40,6 +40,20 @@ object ImeController {
 
     const val SERVICE_CLASS = "org.autojs.feature.ime.AutoJsImeService"
 
+    /**
+     * Display name of this IME: "<app name> 输入法". Follows the host
+     * app label, so the host shows "AutoJs6 输入法" and a packaged app
+     * shows its project name instead of the host name (the manifest
+     * service label is rewritten the same way at packaging time).
+     */
+    fun displayName(context: Context): String {
+        val appLabel = runCatching {
+            context.applicationInfo.loadLabel(context.packageManager)
+                ?.toString()?.takeIf { it.isNotBlank() }
+        }.getOrNull() ?: "AutoJs6"
+        return if (appLabel.endsWith("输入法")) appLabel else "$appLabel 输入法"
+    }
+
     @Volatile
     var scriptMode: Boolean = false
         private set
@@ -95,7 +109,7 @@ object ImeController {
      */
     fun setScriptMode(context: Context, enabled: Boolean): Boolean {
         if (enabled && !isDefaultIme(context)) {
-            lastError = "IME_NOT_DEFAULT: AutoJs6 输入法不是当前默认输入法，" +
+            lastError = "IME_NOT_DEFAULT: ${displayName(context)}不是当前默认输入法，" +
                 "请在抽屉「输入法」里按引导开启并设为默认（只需一次）"
             return false
         }
@@ -133,7 +147,7 @@ object ImeController {
 
     private inline fun withTarget(context: Context, action: (ImeInputTarget) -> Boolean): Boolean {
         if (!isDefaultIme(context)) {
-            lastError = "IME_NOT_DEFAULT: AutoJs6 输入法不是当前默认输入法，" +
+            lastError = "IME_NOT_DEFAULT: ${displayName(context)}不是当前默认输入法，" +
                 "请在抽屉「输入法」里按引导开启并设为默认（只需一次）"
             return false
         }
