@@ -473,6 +473,53 @@
                         app:alignContent="center" />
                 </LinearLayout>
 
+                <!-- Resident OCR/YOLO/HID feature ticks (PACKAGING.md section 8/9): always visible on the
+                     build page, synced from project.json features and written back before a build, so the
+                     selection is discoverable even when no precheck dialog appears. -->
+                <LinearLayout
+                    android:id="@+id/feature_selection"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="16dp"
+                    android:paddingBottom="16dp">
+
+                    <TextView
+                        android:id="@+id/text_feature_selection"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="8dp"
+                        android:text="@string/text_feature_selection_title"
+                        android:textAppearance="@style/TextAppearance.AppCompat.Body2"
+                        android:textColor="?android:textColorSecondary" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="8dp"
+                        android:text="@string/text_feature_selection_hint"
+                        android:textSize="12sp"
+                        android:textColor="?android:textColorSecondary" />
+
+                    <org.autojs.autojs.theme.widget.ThemeColorCheckBox
+                        android:id="@+id/checkbox_feature_ocr"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/text_feature_packaging_precheck_tick_ocr" />
+
+                    <org.autojs.autojs.theme.widget.ThemeColorCheckBox
+                        android:id="@+id/checkbox_feature_yolo"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/text_feature_packaging_precheck_tick_yolo" />
+
+                    <org.autojs.autojs.theme.widget.ThemeColorCheckBox
+                        android:id="@+id/checkbox_feature_hid"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/text_feature_packaging_precheck_tick_hid" />
+                </LinearLayout>
+
                 <!-- Options the APK Builder plugin advertises (docs/inrt-slim/ROADMAP.md P1.5, P2.6, P3.3); hidden until then. -->
                 <!-- zh-CN: APK Builder 插件声明支持的选项 (docs/inrt-slim/ROADMAP.md P1.5, P2.6, P3.3); 插件声明前隐藏. -->
                 <LinearLayout
