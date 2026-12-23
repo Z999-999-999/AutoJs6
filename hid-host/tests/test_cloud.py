@@ -29,10 +29,12 @@ from cloud import CloudError, CloudManager, make_envelope
 class FakeClient:
     """A phone-side fake: captures server envelopes, sends its own."""
 
-    def __init__(self, manager, peer="10.0.0.9:5000"):
+    def __init__(self, manager, peer="10.0.0.9:5000",
+                 auth_tokens=("secret",)):
         self.inbox = []
         self.closed_reason = None
-        self.conn = manager.connect(peer, self._send, self._close)
+        self.conn = manager.connect(peer, self._send, self._close,
+                                    auth_tokens=list(auth_tokens))
 
     def _send(self, envelope):
         self.inbox.append(envelope)
@@ -462,6 +464,60 @@ def _ws_recv(sock):
         buffer += chunk
 
 
+
+class TestPairing(CloudTestBase):
+    def test_pair_then_token_renew_and_revoke(self):
+        created = self.manager.create_pairing_code(
+            owner="alice", ttl_hours=24, max_uses=1)
+        code = created["code"]
+        self.assertTrue(6 <= len(code) <= 8)
+        client = FakeClient(self.manager, auth_tokens=())
+        registered = client.register(pairingCode=code)
+        payload = registered["payload"]
+        self.assertEqual(payload["authMode"], "paired")
+        self.assertEqual(payload["owner"], "alice")
+        device_token = payload["deviceToken"]
+        self.assertTrue(device_token)
+        # Code exhausted.
+        other = FakeClient(self.manager, auth_tokens=())
+        other.register(device_id="dev-2", pairingCode=code)
+        self.assertEqual(other.last("error")["payload"]["code"],
+                         "PAIRING_INVALID")
+        # Reconnect with device token: renewed (different token).
+        self.advance(3600)
+        again = FakeClient(self.manager, auth_tokens=())
+        reg2 = again.register(deviceToken=device_token)
+        self.assertEqual(reg2["payload"]["authMode"], "device-token")
+        self.assertNotEqual(reg2["payload"]["deviceToken"],
+                            device_token)
+        # Revoke: old/new tokens refused, must re-pair.
+        self.manager.revoke_device("dev-1")
+        third = FakeClient(self.manager, auth_tokens=())
+        third.register(deviceToken=reg2["payload"]["deviceToken"])
+        self.assertEqual(third.last("error")["payload"]["code"],
+                         "TOKEN_REVOKED")
+
+    def test_pairing_code_expiry_and_state_roundtrip(self):
+        created = self.manager.create_pairing_code(
+            owner="bob", ttl_hours=1, max_uses=5)
+        state = self.manager.export_state()
+        clone = CloudManager(token="secret",
+                             now_fn=lambda: self.clock[0])
+        clone.import_state(state)
+        self.advance(2 * 3600)
+        client = FakeClient(clone, auth_tokens=())
+        client.register(pairingCode=created["code"])
+        self.assertEqual(client.last("error")["payload"]["code"],
+                         "PAIRING_INVALID")
+
+    def test_legacy_shared_token_migrates(self):
+        client = FakeClient(self.manager)  # auth_tokens=("secret",)
+        registered = client.register()
+        self.assertEqual(registered["payload"]["authMode"],
+                         "legacy-shared")
+        self.assertTrue(registered["payload"]["deviceToken"])
+
+
 class TestRealWebSocket(unittest.TestCase):
     def setUp(self):
         self.manager = CloudManager(token="secret")
@@ -477,11 +533,22 @@ class TestRealWebSocket(unittest.TestCase):
         self.server.shutdown()
         self.server.server_close()
 
-    def test_wrong_token_refused_at_handshake(self):
+    def test_unauthenticated_register_refused(self):
+        # Handshake upgrades (pairing needs it); register without a
+        # pairing code / device token / shared token is refused.
         for token in (None, "wrong"):
             sock, status_line = _ws_client(self.port, token)
-            self.assertIn("401", status_line)
-            sock.close()
+            self.assertIn("101", status_line)
+            try:
+                _ws_send(sock, make_envelope("device.register", {
+                    "deviceId": "dev-noauth", "capabilities": ["cloud"]}))
+                opcode, payload = _ws_recv(sock)
+                frame = json.loads(payload)
+                self.assertEqual(frame["type"], "error")
+                self.assertEqual(frame["payload"]["code"],
+                                 "AUTH_REQUIRED")
+            finally:
+                sock.close()
 
     def test_full_flow_over_socket(self):
         sock, status_line = _ws_client(self.port, "secret")
@@ -528,7 +595,7 @@ class TestBackendIntegration(unittest.TestCase):
         try:
             self.assertTrue(info["running"])
             self.assertEqual(info["token"], "cloud-secret")
-            client = FakeClient(manager.cloud)
+            client = FakeClient(manager.cloud, auth_tokens=("cloud-secret",))
             client.register(device_id="dev-panel")
             status = manager.status()
             self.assertEqual(status["cloud"]["counts"]["online"], 1)
