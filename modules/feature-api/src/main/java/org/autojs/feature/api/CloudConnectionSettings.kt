@@ -20,6 +20,8 @@ data class CloudConnectionSettings(
     val serverUrl: String = "",
     /** Handshake token, sent as `?token=` on the connect URL. Empty = no token (trusted LAN only). */
     val token: String = "",
+    /** One-time pairing code (配对码); exchanged for a device token on first register, then cleared. */
+    val pairingCode: String = "",
     /** Display name reported at registration; empty = device model + id suffix. */
     val deviceName: String = "",
     /** Single group label for batch assignment, e.g. "douyin-a". Empty = ungrouped. */
@@ -43,6 +45,7 @@ data class CloudConnectionSettings(
     fun toConfigMap(): Map<String, Any?> = linkedMapOf(
         "serverUrl" to serverUrl,
         "token" to token,
+        "pairingCode" to pairingCode,
         "deviceName" to deviceName,
         "group" to group,
         "autoStart" to autoStart,
@@ -64,6 +67,7 @@ data class CloudConnectionSettings(
         fun fromMap(map: Map<String, Any?>): CloudConnectionSettings = CloudConnectionSettings(
             serverUrl = map["serverUrl"] as? String ?: "",
             token = map["token"] as? String ?: "",
+            pairingCode = map["pairingCode"] as? String ?: "",
             deviceName = map["deviceName"] as? String ?: "",
             group = map["group"] as? String ?: "",
             autoStart = map["autoStart"] as? Boolean ?: true,
