@@ -15,6 +15,7 @@ AutoJs6 二开项目：单机版安卓自动化，OCR、YOLO、HID 可勾选内�
 - [官方 API 文档覆盖索引](OFFICIAL-API-COVERAGE.md)：上游官方接口文档的覆盖情况
 - [完成度与真机调试清单](STATUS.md)：验证状态与真机记录（诚实口径）
 - [云控模式设计](CLOUD-CONTROL-DESIGN.md)：打包内置云控、长驻任务下发（设计稿，未实现）
+- [打包减少特征设计](PACKAGING-ANTIFINGERPRINT-DESIGN.md)：随机包名/证书/组件类名评估与分期（设计稿，未实现）
 - [CI 编译验证](CI.md)
 
 ## 文档（历史/调研，口径可能陈旧）
