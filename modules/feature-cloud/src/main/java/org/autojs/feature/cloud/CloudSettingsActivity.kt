@@ -2,6 +2,7 @@ package org.autojs.feature.cloud
 
 import android.Manifest
 import android.app.Activity
+import android.app.Dialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -55,6 +56,9 @@ class CloudSettingsActivity : Activity() {
     private lateinit var headerView: TextView
     private lateinit var headerSubView: TextView
     private lateinit var connBadge: TextView
+    private lateinit var taskCountView: TextView
+    private lateinit var settingsDrawerView: ScrollView
+    private var settingsDialog: Dialog? = null
     private var lastListSignature: String = ""
 
     private val handler = Handler(Looper.getMainLooper())
@@ -73,7 +77,7 @@ class CloudSettingsActivity : Activity() {
         val pad = dp(16)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad * 2)
+            setPadding(pad, pad, pad, 0)
             setBackgroundColor(COLOR_BG)
         }
         fun label(text: String) = TextView(this).apply {
@@ -113,7 +117,7 @@ class CloudSettingsActivity : Activity() {
         val statusCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(Color.WHITE, dp(16))
-            setPadding(dp(18), dp(16), dp(18), dp(16))
+            setPadding(dp(16), dp(12), dp(16), dp(12))
             elevation = dp(2).toFloat()
         }
         val headerRow = LinearLayout(this).apply {
@@ -121,7 +125,7 @@ class CloudSettingsActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         headerView = TextView(this).apply {
-            textSize = 20f
+            textSize = 18f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(COLOR_PRIMARY)
             layoutParams = LinearLayout.LayoutParams(
@@ -151,12 +155,95 @@ class CloudSettingsActivity : Activity() {
         statusCard.addView(statusView)
         root.addView(statusCard)
 
-        root.addView(sectionTitle("任务"))
+        // ---- task header row: title + count + settings (drawer) ----
+        val taskHeaderRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(16), 0, dp(10))
+        }
+        taskHeaderRow.addView(TextView(this).apply {
+            text = "任务"
+            textSize = 17f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(COLOR_PRIMARY)
+        })
+        taskCountView = TextView(this).apply {
+            textSize = 13f
+            setTextColor(COLOR_SECONDARY)
+            setPadding(dp(8), 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
+            )
+        }
+        taskHeaderRow.addView(taskCountView)
+        taskHeaderRow.addView(Button(this).apply {
+            text = "⚙ 设置"
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(COLOR_ACCENT)
+            background = rounded(Color.WHITE, dp(999))
+            setPadding(dp(16), dp(6), dp(16), dp(6))
+            minHeight = 0
+            minimumHeight = 0
+            setOnClickListener { showSettingsDrawer() }
+        })
+        root.addView(taskHeaderRow)
+
+        // Task list scrolls in the remaining space; the status card
+        // above stays fixed however many tasks arrive.
         taskListView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, 0, pad)
         }
-        root.addView(taskListView)
-        root.addView(sectionTitle("连接设置"))
+        root.addView(ScrollView(this).apply {
+            isFillViewport = true
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f,
+            )
+            addView(taskListView)
+        })
+
+        // ---- settings live in a bottom drawer, off the main page ----
+        val settingsRoot = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedTop(Color.WHITE, dp(20))
+            setPadding(pad, dp(10), pad, pad * 2)
+        }
+        // grab handle
+        settingsRoot.addView(View(this).apply {
+            background = rounded(COLOR_GRAY_BG, dp(999))
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(4)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(6)
+            }
+        })
+        val drawerHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        drawerHeader.addView(TextView(this).apply {
+            text = "连接设置"
+            textSize = 18f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(COLOR_PRIMARY)
+            layoutParams = LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
+            )
+        })
+        drawerHeader.addView(Button(this).apply {
+            text = "关闭"
+            textSize = 14f
+            setTextColor(COLOR_SECONDARY)
+            background = rounded(COLOR_INPUT_BG, dp(999))
+            setPadding(dp(16), dp(6), dp(16), dp(6))
+            minHeight = 0
+            minimumHeight = 0
+            setOnClickListener { settingsDialog?.dismiss() }
+        })
+        settingsRoot.addView(drawerHeader)
+        val mainRoot = root
+        // From here on, "root" additions for settings go to the drawer.
+        @Suppress("NAME_SHADOWING") val root = settingsRoot
 
         val settings = CloudSettings.loadEffective(this)
         val preset = CloudSettings.loadPreset(this)
@@ -271,14 +358,14 @@ class CloudSettingsActivity : Activity() {
                 "手动断开后自动/开机连接暂停，直到再次手动连接。",
         ))
 
+        settingsDrawerView = ScrollView(this).apply {
+            isFillViewport = true
+            addView(settingsRoot)
+        }
         window.setSoftInputMode(
             WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
         )
-        setContentView(ScrollView(this).apply {
-            setBackgroundColor(COLOR_BG)
-            isFillViewport = true
-            addView(root)
-        })
+        setContentView(mainRoot)
         requestNotificationPermissionIfNeeded()
     }
 
@@ -329,6 +416,7 @@ class CloudSettingsActivity : Activity() {
 
     private fun renderTaskList() {
         val records = CloudRuntime.taskRecords().take(30)
+        taskCountView.text = if (records.isEmpty()) "" else "共 ${records.size} 条"
         val signature = records.joinToString("|") {
             it.task.taskId + ":" + it.status + ":" + it.finishedAtMs
         }
@@ -457,6 +545,42 @@ class CloudSettingsActivity : Activity() {
         return parts.joinToString("  ·  ")
     }
 
+    private fun showSettingsDrawer() {
+        val dialog = settingsDialog ?: Dialog(this).also {
+            it.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+            settingsDialog = it
+        }
+        (settingsDrawerView.parent as? android.view.ViewGroup)
+            ?.removeView(settingsDrawerView)
+        dialog.setContentView(settingsDrawerView)
+        dialog.window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+            setGravity(Gravity.BOTTOM)
+            setLayout(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                (resources.displayMetrics.heightPixels * 0.88f).toInt(),
+            )
+            setSoftInputMode(
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
+            )
+        }
+        dialog.show()
+        // slide up
+        settingsDrawerView.post {
+            val h = settingsDrawerView.height.toFloat()
+            settingsDrawerView.translationY = h
+            settingsDrawerView.animate().translationY(0f).setDuration(260).start()
+        }
+    }
+
+    private fun roundedTop(color: Int, radiusPx: Int): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(color)
+            val r = radiusPx.toFloat()
+            cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+        }
+
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
 
@@ -502,6 +626,7 @@ class CloudSettingsActivity : Activity() {
             ),
         )
         CloudRuntime.connect(this)
+        settingsDialog?.dismiss()
         refreshStatus()
     }
 
