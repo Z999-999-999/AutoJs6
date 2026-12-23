@@ -45,6 +45,8 @@ class CloudSettingsActivity : Activity() {
     private lateinit var bootStartCheck: CheckBox
     private lateinit var foregroundCheck: CheckBox
     private lateinit var connectButton: Button
+    private lateinit var taskListView: LinearLayout
+    private lateinit var headerView: TextView
 
     private val handler = Handler(Looper.getMainLooper())
     private val refreshRunnable = object : Runnable {
@@ -75,8 +77,15 @@ class CloudSettingsActivity : Activity() {
         }
         fun check(text: String) = CheckBox(this).apply { this.text = text }
 
+        headerView = TextView(this).apply { textSize = 18f }
+        root.addView(headerView)
         statusView = TextView(this).apply { textSize = 16f }
         root.addView(statusView)
+        root.addView(label("任务列表（最近接收）"))
+        taskListView = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        root.addView(taskListView)
 
         val settings = CloudSettings.loadEffective(this)
         val preset = CloudSettings.loadPreset(this)
@@ -198,12 +207,59 @@ class CloudSettingsActivity : Activity() {
         }
         val errorText = CloudRuntime.lastError?.let { "\n最近错误：$it" } ?: ""
         statusView.text = "状态：" + CloudRuntime.statusText() + sinceText + taskText + errorText
+        val settingsNow = CloudSettings.loadEffective(this)
+        val deviceLabel = settingsNow.deviceName.ifBlank {
+            CloudSettings.defaultDeviceName(this)
+        }
+        headerView.text = deviceLabel + " · " + CloudSettings.deviceId(this) +
+            " · " + if (CloudRuntime.isConnected) "网络正常" else "未连接"
+        renderTaskList()
         connectButton.text = if (CloudRuntime.connectionState ==
             CloudClient.State.DISCONNECTED
         ) {
             "保存并连接"
         } else {
             "断开连接"
+        }
+    }
+
+    private fun renderTaskList() {
+        val records = CloudRuntime.taskRecords().take(30)
+        taskListView.removeAllViews()
+        if (records.isEmpty()) {
+            taskListView.addView(TextView(this).apply {
+                text = "暂无任务，中控下发后显示在这里"
+                textSize = 14f
+            })
+            return
+        }
+        val fmt = SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault())
+        fun timeText(ms: Long) = if (ms > 0) fmt.format(Date(ms)) else "-"
+        for (record in records) {
+            val icon = when (record.status) {
+                CloudTaskQueue.Status.SUCCEEDED -> "✓ 成功"
+                CloudTaskQueue.Status.FAILED, CloudTaskQueue.Status.TIMEOUT -> "✗ 失败"
+                CloudTaskQueue.Status.RUNNING -> "▶ 运行中"
+                CloudTaskQueue.Status.QUEUED -> "… 等待中"
+                CloudTaskQueue.Status.STOPPED -> "■ 已停止"
+            }
+            val scheduleText = if (record.task.scheduleType.isNotEmpty()) {
+                "\n定时：" + record.task.scheduleType +
+                    (if (record.task.scheduleEnabled) "（启用）" else "（停用）") +
+                    " · 下次 " + timeText(record.task.scheduleNextRunAt)
+            } else {
+                ""
+            }
+            taskListView.addView(TextView(this).apply {
+                text = record.task.name + "  " + icon +
+                    "\n任务ID：" + record.task.taskId +
+                    "\n接收 " + timeText(record.enqueuedAtMs) +
+                    " · 开始 " + timeText(record.startedAtMs) +
+                    " · 结束 " + timeText(record.finishedAtMs) +
+                    scheduleText
+                textSize = 14f
+                setPadding(0, 8, 0, 8)
+            })
         }
     }
 
