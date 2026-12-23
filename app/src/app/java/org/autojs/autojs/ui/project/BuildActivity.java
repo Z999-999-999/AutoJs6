@@ -2338,6 +2338,10 @@ public class BuildActivity extends BaseActivity {
                                                 ? R.string.text_feature_packaging_precheck_applied_ticks
                                                 : R.string.text_feature_packaging_precheck_apply_failed,
                                                 !applied);
+                                        if (applied) {
+                                            mFeatureTicksDirty = false;
+                                            syncFeatureTicksFromSource();
+                                        }
                                         next.run();
                                     }, error -> {
                                         Log.w(LOG_TAG, "Feature tick apply failed", error);
