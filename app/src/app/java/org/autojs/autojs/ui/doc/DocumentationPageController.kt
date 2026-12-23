@@ -199,6 +199,9 @@ class DocumentationPageController(
                 .build()
             loadedPluginIdentity = plugin.candidate.packageIdentity
             assetLoader = nextAssetLoader
+            // Built-in content identity changes with every host build; drop
+            // the WebView HTTP cache so upgraded docs are not served stale.
+            webView.clearCache(true)
             eWebView.setRequestInterceptor { request ->
                 val url = request.url
                 if (url.scheme == "https" && url.host == OfflineDocsAssetPathHandler.DOMAIN) {
