@@ -29,10 +29,12 @@ Wire protocol (v1, fixed with the phone client):
     server -> control.stopTask  {taskId}
     both    <-> error           {code, message}
 
-Auth mirrors the HID WS channel: ``?token=xxx`` on the connect URL
-(Authorization: Bearer / X-Cloud-Token headers also accepted); a
-wrong token is refused at handshake with HTTP 401.  The panel
-generates + persists the token and can rotate it.
+Auth: pairing codes (panel-generated per owner, TTL + max uses)
+mint per-device tokens at first register; the device token is
+renewed on every register (sliding 90 days) and can be revoked per
+device.  Legacy shared ``?token=xxx`` still works and is migrated
+to a device token on register.  Unauthenticated sockets may only
+attempt device.register.
 
 Semantics:
   * taskId is idempotent per device: re-dispatching the same taskId
@@ -61,6 +63,7 @@ import hmac
 import json
 import socket
 import socketserver
+import secrets
 import struct
 import threading
 import time
@@ -83,6 +86,13 @@ TASK_STATUSES = ("queued", "running", "succeeded", "failed",
 TERMINAL_STATUSES = frozenset(
     ("succeeded", "failed", "stopped", "timeout", "expired",
      "rejected"))
+# Pairing (配对码): panel issues short-lived codes per owner; first
+# register with a code mints a per-device token (90d sliding, renewed
+# on every register, previous token honoured for a short grace).
+DEVICE_TOKEN_TTL_SECONDS = 90 * 24 * 3600
+DEVICE_TOKEN_GRACE_SECONDS = 600
+DEFAULT_PAIRING_TTL_HOURS = 24
+PAIRING_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
 
 class CloudError(RuntimeError):
@@ -114,7 +124,7 @@ class _Device:
                  "connected", "registered_at", "last_seen_at",
                  "disconnected_at", "disconnect_reason",
                  "current_task_id", "queue_length", "last_error",
-                 "conn")
+                 "conn", "owner", "auth_mode")
 
     def __init__(self, device_id):
         self.device_id = device_id
@@ -138,6 +148,8 @@ class _Device:
         self.queue_length = 0
         self.last_error = None
         self.conn = None        # current _Connection or None
+        self.owner = ""
+        self.auth_mode = ""
 
 
 class _Task:
@@ -181,9 +193,11 @@ class _Connection:
     ``send(envelope_dict) -> bool`` and ``close(reason)`` are supplied
     by the transport (real socket handler or a test fake)."""
 
-    def __init__(self, manager, peer, send, close=None):
+    def __init__(self, manager, peer, send, close=None,
+                 auth_tokens=None):
         self.manager = manager
         self.peer = peer
+        self.auth_tokens = list(auth_tokens or [])
         self._send = send
         self._close = close
         self.device_id = None
@@ -225,7 +239,8 @@ class CloudManager:
 
     def __init__(self, token=None, no_token=False,
                  heartbeat_timeout=HEARTBEAT_TIMEOUT_SECONDS,
-                 now_fn=time.time, on_event=None):
+                 now_fn=time.time, on_event=None,
+                 on_state_change=None):
         self._lock = threading.RLock()
         self._devices = {}              # device_id -> _Device
         self._tasks = {}                # (device_id, task_id) -> _Task
@@ -234,6 +249,9 @@ class CloudManager:
         self.heartbeat_timeout = float(heartbeat_timeout)
         self._now = now_fn
         self._on_event = on_event       # fn(event, detail) or None
+        self._on_state_change = on_state_change
+        self._pairing_codes = {}        # id -> record (code hashed)
+        self._device_tokens = {}        # device_id -> record (hashed)
 
     # -- auth ---------------------------------------------------------
     def check_token(self, provided) -> bool:
@@ -252,9 +270,186 @@ class CloudManager:
                 pass                    # keep value, just disabled
         return {"tokenSet": bool(self.token) and not self.no_token}
 
+
+    # -- pairing codes + per-device tokens -----------------------------
+    @staticmethod
+    def _hash_secret(value):
+        return hashlib.sha256(str(value).encode("utf-8")).hexdigest()
+
+    def _state_changed_locked(self):
+        if self._on_state_change is not None:
+            try:
+                self._on_state_change(self.export_state_locked())
+            except Exception:
+                pass
+
+    def export_state_locked(self):
+        return {"pairingCodes": list(self._pairing_codes.values()),
+                "deviceTokens": list(self._device_tokens.values())}
+
+    def export_state(self):
+        with self._lock:
+            return self.export_state_locked()
+
+    def import_state(self, state):
+        if not isinstance(state, dict):
+            return
+        with self._lock:
+            for rec in state.get("pairingCodes") or []:
+                if isinstance(rec, dict) and rec.get("id"):
+                    self._pairing_codes[rec["id"]] = rec
+            for rec in state.get("deviceTokens") or []:
+                if isinstance(rec, dict) and rec.get("deviceId"):
+                    self._device_tokens[rec["deviceId"]] = rec
+
+    def create_pairing_code(self, owner="default",
+                            ttl_hours=DEFAULT_PAIRING_TTL_HOURS,
+                            max_uses=1, code_length=8):
+        owner = str(owner or "default").strip() or "default"
+        ttl_hours = max(0.01, min(float(ttl_hours or 24), 24 * 30))
+        max_uses = max(1, min(int(max_uses or 1), 10000))
+        length = max(6, min(int(code_length or 8), 8))
+        code = "".join(secrets.choice(PAIRING_CODE_ALPHABET)
+                       for _ in range(length))
+        now = self._now()
+        rec = {"id": uuid.uuid4().hex[:12], "owner": owner,
+               "codeHash": self._hash_secret(code.upper()),
+               "createdAt": now, "expiresAt": now + ttl_hours * 3600,
+               "maxUses": max_uses, "usedCount": 0, "disabled": False}
+        with self._lock:
+            self._pairing_codes[rec["id"]] = rec
+            self._state_changed_locked()
+        # Plain code returned exactly once (panel shows it to copy).
+        return dict(self._pairing_view(rec, now), code=code)
+
+    @staticmethod
+    def _pairing_view(rec, now):
+        return {"id": rec["id"], "owner": rec["owner"],
+                "createdAt": _fmt_ts(rec["createdAt"]),
+                "expiresAt": _fmt_ts(rec["expiresAt"]),
+                "maxUses": rec["maxUses"],
+                "usedCount": rec["usedCount"],
+                "remainingUses": max(0, rec["maxUses"]
+                                     - rec["usedCount"]),
+                "expired": now >= rec["expiresAt"],
+                "disabled": bool(rec.get("disabled")),
+                "active": (not rec.get("disabled")
+                           and now < rec["expiresAt"]
+                           and rec["usedCount"] < rec["maxUses"])}
+
+    def delete_pairing_code(self, code_id):
+        with self._lock:
+            rec = self._pairing_codes.pop(str(code_id), None)
+            if rec is None:
+                raise CloudError("配对码不存在")
+            self._state_changed_locked()
+            return {"deleted": rec["id"], "owner": rec["owner"]}
+
+    def _issue_device_token_locked(self, device_id, owner, now):
+        token = secrets.token_urlsafe(32)
+        prev = self._device_tokens.get(device_id) or {}
+        rec = {"deviceId": device_id, "owner": owner,
+               "tokenHash": self._hash_secret(token),
+               "prevTokenHash": prev.get("tokenHash"),
+               "prevValidUntil": now + DEVICE_TOKEN_GRACE_SECONDS,
+               "issuedAt": now,
+               "expiresAt": now + DEVICE_TOKEN_TTL_SECONDS,
+               "lastSeenAt": now, "revoked": False}
+        self._device_tokens[device_id] = rec
+        return token, rec
+
+    def revoke_device(self, device_id):
+        actions, events = [], []
+        with self._lock:
+            rec = self._device_tokens.get(str(device_id))
+            if rec is None:
+                raise CloudError("该设备未配对，无 token 可吊销")
+            rec["revoked"] = True
+            rec["tokenHash"] = ""
+            rec["prevTokenHash"] = None
+            dev = self._devices.get(str(device_id))
+            if dev is not None and dev.conn is not None:
+                actions.append((dev.conn, make_envelope("error", {
+                    "code": "TOKEN_REVOKED",
+                    "message": "设备 token 已被吊销，请重新配对"}), None))
+                actions.append((_CloseAfter(dev.conn), None, None))
+            self._state_changed_locked()
+            result = {"deviceId": str(device_id),
+                      "owner": rec.get("owner"), "revoked": True}
+        self._deliver(actions)
+        return result
+
+    def _authenticate_locked(self, conn, payload, device_id, now):
+        """Return (auth_mode, owner, issued_token_or_None, error).
+
+        Order: pairing code (first pair / re-pair to another owner)
+        > per-device token (auto-renewed) > legacy shared token
+        (also mints a device token for smooth migration) > no-token
+        mode. Anything else is refused: unauthenticated connections
+        may only attempt pairing."""
+        pairing_code = str(payload.get("pairingCode") or "").strip()
+        if pairing_code:
+            digest = self._hash_secret(pairing_code.upper())
+            for rec in self._pairing_codes.values():
+                if not hmac.compare_digest(digest, rec["codeHash"]):
+                    continue
+                if rec.get("disabled") or now >= rec["expiresAt"] \
+                        or rec["usedCount"] >= rec["maxUses"]:
+                    return None, None, None, (
+                        "PAIRING_INVALID", "配对码已过期或次数用完")
+                rec["usedCount"] += 1
+                token, trec = self._issue_device_token_locked(
+                    device_id, rec["owner"], now)
+                self._state_changed_locked()
+                return "paired", rec["owner"], (token, trec), None
+            return None, None, None, ("PAIRING_INVALID",
+                                      "配对码无效")
+        candidates = [str(payload.get("deviceToken") or "")]
+        candidates += [str(t or "") for t in conn.auth_tokens]
+        rec = self._device_tokens.get(device_id)
+        if rec is not None and not rec.get("revoked"):
+            for cand in candidates:
+                if not cand:
+                    continue
+                digest = self._hash_secret(cand)
+                matched = hmac.compare_digest(
+                    digest, rec.get("tokenHash") or "x") or (
+                    rec.get("prevTokenHash")
+                    and now < rec.get("prevValidUntil", 0)
+                    and hmac.compare_digest(
+                        digest, rec["prevTokenHash"]))
+                if matched:
+                    if now >= rec.get("expiresAt", 0):
+                        return None, None, None, (
+                            "TOKEN_EXPIRED",
+                            "设备 token 已过期（长期离线），请重新配对")
+                    token, trec = self._issue_device_token_locked(
+                        device_id, rec.get("owner") or "default", now)
+                    self._state_changed_locked()
+                    return "device-token", trec["owner"], \
+                        (token, trec), None
+        elif rec is not None and rec.get("revoked") and any(candidates):
+            # Revoked device presenting its old token: tell it plainly
+            # (unless it also has the legacy shared token below).
+            if not any(self.check_token(c) and not self.no_token
+                       and self.token for c in candidates):
+                return None, None, None, (
+                    "TOKEN_REVOKED", "设备 token 已被吊销，请重新配对")
+        if self.no_token or not self.token:
+            return "no-token", "default", None, None
+        if any(self.check_token(c) for c in candidates if c):
+            token, trec = self._issue_device_token_locked(
+                device_id, "default", now)
+            self._state_changed_locked()
+            return "legacy-shared", "default", (token, trec), None
+        return None, None, None, (
+            "AUTH_REQUIRED", "需要配对码或有效设备 token")
+
     # -- connection lifecycle -----------------------------------------
-    def connect(self, peer, send, close=None) -> _Connection:
-        return _Connection(self, peer, send, close)
+    def connect(self, peer, send, close=None,
+                auth_tokens=None) -> _Connection:
+        return _Connection(self, peer, send, close,
+                           auth_tokens=auth_tokens)
 
     def _emit(self, events):
         if self._on_event is None:
@@ -390,6 +585,14 @@ class CloudManager:
                               "device.register needs a deviceId")
             return
         device_id = device_id.strip()
+        auth_mode, owner, issued, error = self._authenticate_locked(
+            conn, payload, device_id, now)
+        if error is not None:
+            self._reply_error(conn, actions, error[0], error[1])
+            actions.append((_CloseAfter(conn), None, None))
+            events.append(("cloud-auth-rejected", {
+                "deviceId": device_id, "code": error[0]}))
+            return
         dev = self._devices.get(device_id)
         if dev is None:
             dev = _Device(device_id)
@@ -415,6 +618,8 @@ class CloudManager:
         dev.ime_default = payload.get("imeDefault")
         if payload.get("serial"):
             dev.serial = str(payload["serial"])
+        dev.owner = owner or ""
+        dev.auth_mode = auth_mode or ""
         dev.peer = conn.peer
         dev.session_id = conn.session_id
         dev.connected = True
@@ -427,10 +632,18 @@ class CloudManager:
         self._expire_locked(now, actions, events)
         pending = [t for t in self._device_tasks_locked(device_id)
                    if t.status == "pending"]
-        actions.append((conn, make_envelope("device.registered", {
-            "sessionId": conn.session_id,
-            "serverTime": now_ms(now),
-            "pendingTasks": len(pending)}), None))
+        registered = {"sessionId": conn.session_id,
+                      "serverTime": now_ms(now),
+                      "pendingTasks": len(pending),
+                      "authMode": auth_mode, "owner": owner}
+        if issued is not None:
+            # Device token: save it, pairing code no longer needed.
+            # Renewed on every register (sliding 90d).
+            registered["deviceToken"] = issued[0]
+            registered["tokenExpiresAt"] = now_ms(
+                issued[1]["expiresAt"])
+        actions.append((conn, make_envelope(
+            "device.registered", registered), None))
         # Deliver the pending queue + any stop requested while away.
         for task in pending:
             self._assign_locked(dev, task, now, actions)
@@ -798,6 +1011,8 @@ class CloudManager:
 
     def _device_view_locked(self, dev, now):
         tasks = self._device_tasks_locked(dev.device_id)
+        trec = self._device_tokens.get(dev.device_id)
+        device_paired = bool(trec and not trec.get("revoked"))
         return {
             "deviceId": dev.device_id,
             "deviceName": dev.device_name,
@@ -825,6 +1040,12 @@ class CloudManager:
             "activeTasks": sum(1 for t in tasks
                                if t.status in ("queued", "running")),
             "lastError": dev.last_error,
+            "owner": dev.owner,
+            "authMode": dev.auth_mode,
+            "paired": device_paired,
+            "tokenExpiresAt": _fmt_ts(
+                trec.get("expiresAt")) if trec else None,
+            "tokenRevoked": bool(trec and trec.get("revoked")),
         }
 
     def _task_view_locked(self, task):
@@ -889,6 +1110,18 @@ class CloudManager:
                     "running": counts.get("running", 0),
                 },
                 "heartbeatTimeoutSeconds": self.heartbeat_timeout,
+                "pairingCodes": [self._pairing_view(r, now) for r in
+                                 sorted(self._pairing_codes.values(),
+                                        key=lambda r: -r["createdAt"])],
+                "pairedDevices": [
+                    {"deviceId": r["deviceId"],
+                     "owner": r.get("owner"),
+                     "issuedAt": _fmt_ts(r.get("issuedAt")),
+                     "expiresAt": _fmt_ts(r.get("expiresAt")),
+                     "lastSeenAt": _fmt_ts(r.get("lastSeenAt")),
+                     "revoked": bool(r.get("revoked"))}
+                    for r in sorted(self._device_tokens.values(),
+                                    key=lambda r: r["deviceId"])],
             }
         self._deliver(actions)
         self._emit(events)
@@ -1119,12 +1352,11 @@ class _CloudHandler(socketserver.BaseRequestHandler):
         for name in ("x-cloud-token", "x-auth-token"):
             if name in headers:
                 candidates.append(headers[name])
-        manager = self.server.manager
-        if not any(manager.check_token(c) for c in candidates) \
-                and not manager.check_token(None):
-            self.request.sendall(
-                b"HTTP/1.1 401 Unauthorized\r\n\r\n")
-            return False
+        # Handshake always upgrades: auth is decided at
+        # device.register (pairing code / device token / legacy
+        # shared token), so a phone with only a pairing code can
+        # connect. Unauthenticated sockets can do nothing else.
+        self._auth_candidates = candidates
         response = (
             "HTTP/1.1 101 Switching Protocols\r\n"
             "Upgrade: websocket\r\n"
@@ -1141,7 +1373,8 @@ class _CloudHandler(socketserver.BaseRequestHandler):
             return
         peer = "%s:%s" % self.client_address[:2]
         conn = self.server.manager.connect(
-            peer, self._send_envelope, self._close_conn)
+            peer, self._send_envelope, self._close_conn,
+            auth_tokens=getattr(self, "_auth_candidates", []))
         self._conn = conn
         with self.server._handlers_lock:
             self.server._handlers.add(self)
