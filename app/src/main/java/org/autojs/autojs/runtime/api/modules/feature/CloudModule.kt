@@ -77,7 +77,7 @@ class CloudModule(private val runtime: ScriptRuntime) {
     fun isCancelled(): Boolean = bridge.isCancelled()
 
     /** JSON-shaped params -> Rhino objects so cloud.params.keyword works. */
-    private fun jsValue(value: Any?): Any? = when (value) {
+    private fun jsValue(value: Any?): Any = when (value) {
         null -> Undefined.instance
         is Map<*, *> -> NativeObject().apply {
             for ((k, v) in value) defineProperty(k.toString(), jsValue(v), 0)
