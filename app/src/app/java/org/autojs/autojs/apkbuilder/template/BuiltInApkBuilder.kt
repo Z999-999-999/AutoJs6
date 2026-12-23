@@ -153,10 +153,13 @@ internal object BuiltInApkBuilder {
         val appContext = context.applicationContext
 
         // Feature coverage first: never silently ship a packaged app that
-        // lacks a ticked or script-called feature (PACKAGING.md section 8).
+        // lacks a ticked feature (PACKAGING.md section 8). Script-called
+        // but unticked features are warned about by the build-page
+        // precheck dialog; the configured selection is what gets pruned
+        // to, so it is what coverage is checked against.
         val requested = projectConfig.sourcePath
             ?.takeIf { it.isNotBlank() }
-            ?.let { FeaturePackagingPrecheck.check(File(it)).merged.enabledFeatures() }
+            ?.let { FeaturePackagingPrecheck.check(File(it)).configured.enabledFeatures() }
             ?: emptySet()
         if (!BuiltInTemplatePolicy.covers(info.featureTemplateId, requested)) {
             return RemoteApkBuildClient.BuildOutcome(
