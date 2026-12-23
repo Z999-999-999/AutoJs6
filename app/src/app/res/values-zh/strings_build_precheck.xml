@@ -18,7 +18,7 @@
     <string name="text_feature_packaging_precheck_tick_hint">功能勾选 (已按脚本扫描预勾, 可调整后应用):</string>
     <string name="text_feature_packaging_precheck_tick_ocr">OCR (PP-OCRv6)</string>
     <string name="text_feature_packaging_precheck_tick_yolo">YOLO 目标检测</string>
-    <string name="text_feature_packaging_precheck_tick_hid">HID 输入 (USB 直连 + WS 远程)</string>
+    <string name="text_feature_packaging_precheck_tick_hid">HID 输入 (USB 直连 + WS 远程 + 蓝牙 BLE)</string>
     <string name="text_feature_packaging_precheck_apply_ticks">应用勾选并继续</string>
     <string name="text_feature_packaging_precheck_applied_ticks">功能勾选已写入 project.json</string>
     <string name="text_feature_selection_title">功能勾选 (OCR / YOLO / HID)</string>
