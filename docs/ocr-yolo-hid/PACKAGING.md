@@ -242,12 +242,16 @@ YOLO 降档/量化 > NCNN 算子裁剪与关 Vulkan > 代码裁剪。
 2. `FeatureScanner` 扫描全部脚本 → 预勾选建议与证据（文件:行号）；
    与用户勾选合并（只开不开关，`mergedWithSuggestion`）。
    若脚本用到未勾选功能，打包前强提示（可一键补勾或确认继续）。
-   已落地：打包页 `FeaturePackagingPrecheck` 在打包前做此对照，缺勾选
-   （含证据文件:行号）与配置问题弹提示、显示勾选模板与建议模板，
-   弹窗内带 OCR/YOLO/HID 勾选控件（按合并建议预勾、可手动调整，
-   含取消勾选）；点「应用勾选并继续」把明确勾选手术式写回
-   `project.json`（只替换 `features` 值域、其余字节不变，非法 JSON
-   不写；写失败不阻塞打包），也可取消或按现状继续。
+   已落地：打包页常驻「功能勾选 (OCR / YOLO / HID)」区（支持的
+   ABI/库下方），从 `project.json` 同步勾选、打包前写回，简单脚本
+   不触发任何弹窗也能看到并调整勾选。打包前
+   `FeaturePackagingPrecheck` 再做对照，缺勾选（含证据文件:行号）
+   与配置问题弹提示、显示勾选模板与建议模板，弹窗内带勾选控件
+   （按合并建议预勾、可手动调整，含取消勾选）；主按钮「应用勾选
+   并继续」把明确勾选手术式写回 `project.json`（只替换 `features`
+   值域、其余字节不变，非法 JSON 不写；写失败不阻塞打包），
+   「按现状打包」保留常驻区/已配置勾选不变。扫描建议只作弹窗
+   预勾，不再静默合并进最终勾选，用户明确取消勾选会被尊重。
 3. 选模板：本体构建（`assemble` / `assembleApp*` / `packageApp*` /
    `assembleApkBuilderTemplateDistribution`，即 CI 的本体产物）默认
    `-Pfeature.*` 全开，`generateRuntimeKit` 产出的全功能 Runtime Kit
@@ -259,7 +263,7 @@ YOLO 降档/量化 > NCNN 算子裁剪与关 Vulkan > 代码裁剪。
    同样同进程。仅当本体以
    `-Pautojs.apkBuilder.includeBuiltInTemplate=false` 精简构建时才回退
    外置插件。勾选与模板的覆盖关系由 `BuiltInTemplatePolicy` 判定
-   （勾选 ∪ 脚本扫描建议 ⊆ 模板才打包；超集按勾选裁剪并明示产出
+   （已配置勾选 ⊆ 模板才打包；超集按勾选裁剪并明示产出
    模板 id，见 §9，缺失明确报错）。
    CI 的 distribution 任务依赖 `verifyAppReleaseBuiltInTemplate`
    断言本体 APK 内含 `assets/runtime-kit/template.apk` 且
@@ -279,8 +283,9 @@ YOLO 降档/量化 > NCNN 算子裁剪与关 Vulkan > 代码裁剪。
 功能，因此裁剪发生在**打包时**、由 builder
 （`RemoteApkLightweightBuilder`，本体同进程与外置插件共用同一份
 实现）对解包后的模板执行，之后走既有重打包（对齐）+ 签名流程，
-不改签名/对齐方式。勾选来源是打包页的合并选择（`project.json`
-的 `features` ∪ 脚本扫描建议，即 `FeaturePackagingPrecheck.merged`），
+不改签名/对齐方式。勾选来源是打包页常驻勾选区/预检弹窗写回的
+已配置选择（`project.json` 的 `features`，即
+`FeaturePackagingPrecheck.configured`；脚本扫描建议只作弹窗预勾），
 经请求 extras 的 `featureSelectionJson`（`features` 对象 JSON）
 传给 builder；旧版外置插件忽略未知 extras、按原模板打包，不破坏
 远程打包协议。builder 同时把同一勾选写回产出包的
