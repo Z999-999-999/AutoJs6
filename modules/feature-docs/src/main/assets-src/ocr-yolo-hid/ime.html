@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>内置双模式输入法 | AutoJs6 离线文档</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body{font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;
+margin:0;padding:16px;line-height:1.65;color:#1a1a1a;background:#fff;font-size:15px}
+h1{font-size:22px;border-bottom:2px solid #e5e5e5;padding-bottom:8px}
+h2{font-size:18px;margin-top:28px;border-bottom:1px solid #eee;padding-bottom:4px}
+h3{font-size:16px;margin-top:22px}h4{font-size:15px}
+code{background:#f3f3f3;padding:1px 5px;border-radius:4px;font-size:13px;word-break:break-all}
+pre{background:#f6f8fa;padding:12px;border-radius:6px;overflow-x:auto}
+pre code{background:none;padding:0;word-break:normal}
+table{border-collapse:collapse;display:block;overflow-x:auto;margin:12px 0}
+th,td{border:1px solid #ddd;padding:6px 10px;font-size:13px;vertical-align:top}
+th{background:#f6f8fa}
+blockquote{border-left:4px solid #ddd;margin:12px 0;padding:4px 12px;color:#555}
+a{color:#0366d6;text-decoration:none}
+.nav{margin-bottom:16px;font-size:13px}
+@media (prefers-color-scheme:dark){
+body{background:#121212;color:#e0e0e0}code{background:#2a2a2a}pre{background:#1e1e1e}
+th{background:#1e1e1e}th,td{border-color:#333}h1,h2{border-color:#333}
+blockquote{border-color:#444;color:#aaa}a{color:#58a6ff}}
+</style>
+</head>
+<body>
+<div class="nav"><a href="../index.html">离线文档首页</a> · <a href="index.html">新增功能文档</a></div>
+<h1>内置双模式输入法（ime）</h1>
+<p>AutoJs6 内置一个双模式输入法，解决 HID 点击输入框时系统键盘弹窗 遮挡画面、中文输入只能靠剪贴板的问题。</p>
+<h2>两种模式</h2>
+<table><thead><tr><th>模式</th><th>行为</th></tr></thead><tbody>
+<tr><td>正常模式</td><td>简单拼音键盘：拼音串输入 + 候选字/词选择，英文/数字/符号页，删除/空格/回车。平时打字用。</td></tr>
+<tr><td>脚本模式</td><td>点任何输入框都不弹键盘、不遮挡画面；脚本通过 <code>ime</code> 接口直接输入。脚本停止/异常自动恢复正常模式。</td></tr>
+</tbody></table>
+<p>正常模式定位是「能简单打字」：全拼输入、候选按词频排序、支持 拼音前缀补全（如 <code>niha</code> 出「你好」）、空格选首选。不做云输入、 学习、模糊音、双拼等复杂功能；需要强输入法时仍可切回系统输入法。</p>
+<h2>首次设置（只需一次）</h2>
+<ol>
+<li>打开抽屉「输入法」（打包 APK 在设置页「输入法」）。</li>
+<li>点「① 去系统设置开启输入法」，开启 AutoJs6 输入法。</li>
+<li>点「② 选择默认输入法」，选 AutoJs6 输入法。</li>
+</ol>
+<p>之后跑脚本不用再去系统设置切换：脚本自己切脚本模式，结束自动 恢复，也不会忘记切回来。抽屉开关可手动切脚本模式，副标题显示 当前状态（未开启 / 未设为默认 / 正常模式 / 脚本模式）。</p>
+<h2>脚本 API</h2>
+<p>全部方法返回 <code>boolean</code>（<code>getErrorMsg()</code> 返回 <code>string | null</code>）， 失败原因用 <code>ime.getErrorMsg()</code> 查询。完整规范见 <a href="script-api-spec.html">SCRIPT-API-SPEC.md</a> §5。</p>
+<table><thead><tr><th>方法</th><th>参数</th><th>说明</th></tr></thead><tbody>
+<tr><td><code>ime.setScriptMode(enabled)</code></td><td><code>enabled: boolean</code></td><td><code>true</code> 脚本模式（不弹键盘），<code>false</code> 正常模式；脚本停止/异常自动恢复。注意：未设为默认输入法时也返回 <code>true</code>（只置标志），先查 <code>isDefaultIme()</code></td></tr>
+<tr><td><code>ime.isScriptMode()</code></td><td>无</td><td>当前是否脚本模式</td></tr>
+<tr><td><code>ime.isDefaultIme()</code></td><td>无</td><td>AutoJs6 输入法是否为系统默认输入法</td></tr>
+<tr><td><code>ime.inputText(text)</code></td><td><code>text: string</code></td><td>直接输入到焦点输入框（commitText，不走剪贴板）</td></tr>
+<tr><td><code>ime.pressEnter()</code></td><td>无</td><td>发送：优先编辑器动作（发送/搜索/完成），回退回车键</td></tr>
+<tr><td><code>ime.pressDelete()</code></td><td>无</td><td>删除一字（别名 <code>pressBackspace()</code>）</td></tr>
+<tr><td><code>ime.pressBackspace()</code></td><td>无</td><td><code>pressDelete()</code> 别名</td></tr>
+<tr><td><code>ime.pressKey(keyCode)</code></td><td><code>keyCode: number</code></td><td>通用按键（Android KeyEvent keyCode，如 66 回车、67 删除；不是 HID usage id）</td></tr>
+<tr><td><code>ime.clearText()</code></td><td>无</td><td>清空焦点输入框（前后双向删除）</td></tr>
+<tr><td><code>ime.getErrorMsg()</code></td><td>无</td><td>最近一次失败原因，无错误为 <code>null</code></td></tr>
+</tbody></table>
+<pre><code>if (!ime.isDefaultIme()) { /* 先按上文首次设置 */ }
+ime.setScriptMode(true);        // 开启脚本模式（不弹键盘）
+// ... 用 HID / 无障碍点击目标输入框 ...
+ime.inputText(&quot;哈哈哈&quot;);         // 直接输入（commitText，不走剪贴板）
+ime.pressEnter();               // 发送
+ime.setScriptMode(false);       // 恢复正常模式（脚本停止也会自动恢复）</code></pre>
+<p>失败返回 <code>false</code>，<code>getErrorMsg()</code> 给可读原因（稳定前缀）：</p>
+<ul>
+<li><code>IME_NOT_DEFAULT</code>：还没开启/设为默认，按上文首次设置做一次。</li>
+<li><code>IME_NO_INPUT_FOCUS</code>：没有焦点输入框，先点击目标输入框。</li>
+<li><code>IME_INPUT_FAILED</code>：输入连接拒绝（输入框可能已失焦）。</li>
+<li><code>IME_PROVIDER_MISSING</code>：构建接线错误（正常包不会出现）。</li>
+</ul>
+<p>完整示例见 <code>examples/ocr-yolo-hid/ime.js</code>（输入 + 回车发送）。</p>
+<h2>打包关系</h2>
+<p>输入法<strong>默认内置、不做勾选</strong>：本体和打包独立 APK 都带 （<code>modules/feature-ime</code> 常驻依赖），脚本 <code>ime</code> 全局永远存在。 包体增量约 0.2 MiB（主要是拼音词表 asset，压缩后约 208 KiB）。</p>
+<h2>拼音词表来源</h2>
+<p>自研轻量实现，未引入 Trime/Fcitx5 等重型引擎（集成复杂度与包体 不划算，简单打字够用）。词表 asset <code>modules/feature-ime/src/main/assets/pinyin_dict.txt</code> 由开源数据生成：</p>
+<ul>
+<li>词频：jieba 词典（MIT，github.com/fxsjy/jieba），取词频最高的 约 2.6 万个 2–4 字词；</li>
+<li>汉字读音：pinyin-data（MIT，github.com/mozillazg/pinyin-data）， 单字按全部读音索引，词按首读音拼接全拼索引。</li>
+</ul>
+<p>候选按词频排序，查询为精确全拼优先 + 前缀补全，无分词引擎。</p>
+</body>
+</html>

@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>云控模式设计 | AutoJs6 离线文档</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body{font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;
+margin:0;padding:16px;line-height:1.65;color:#1a1a1a;background:#fff;font-size:15px}
+h1{font-size:22px;border-bottom:2px solid #e5e5e5;padding-bottom:8px}
+h2{font-size:18px;margin-top:28px;border-bottom:1px solid #eee;padding-bottom:4px}
+h3{font-size:16px;margin-top:22px}h4{font-size:15px}
+code{background:#f3f3f3;padding:1px 5px;border-radius:4px;font-size:13px;word-break:break-all}
+pre{background:#f6f8fa;padding:12px;border-radius:6px;overflow-x:auto}
+pre code{background:none;padding:0;word-break:normal}
+table{border-collapse:collapse;display:block;overflow-x:auto;margin:12px 0}
+th,td{border:1px solid #ddd;padding:6px 10px;font-size:13px;vertical-align:top}
+th{background:#f6f8fa}
+blockquote{border-left:4px solid #ddd;margin:12px 0;padding:4px 12px;color:#555}
+a{color:#0366d6;text-decoration:none}
+.nav{margin-bottom:16px;font-size:13px}
+@media (prefers-color-scheme:dark){
+body{background:#121212;color:#e0e0e0}code{background:#2a2a2a}pre{background:#1e1e1e}
+th{background:#1e1e1e}th,td{border-color:#333}h1,h2{border-color:#333}
+blockquote{border-color:#444;color:#aaa}a{color:#58a6ff}}
+</style>
+</head>
+<body>
+<div class="nav"><a href="../index.html">离线文档首页</a> · <a href="index.html">新增功能文档</a></div>
+<h1>云控模式设计（打包内置，长驻运行）</h1>
+<blockquote>状态：<strong>设计稿，未实现</strong>。本文只定方案，不含功能代码。 目标：打包独立 APK 时可勾选「云控模式」，APK 启动后自动连接中控、 自动注册设备、接收云端下发的 JS 流程任务并长驻执行，支持任务队列、 定时任务、心跳保活、断线重连、状态/日志回传、远程停止/重启、版本更新。 不是「点一下运行」的短脚本形态，而是无人值守的长驻自动化节点。</blockquote>
+<h2>0. 与现有能力的衔接（设计前提）</h2>
+<p>现有已落地、云控直接复用的部分：</p>
+<ul>
+<li><strong>hid-host 主控后台</strong>：单进程 <code>serve-backend</code>（面板 8770 + USB 通道 + WS 服务端 8765），多设备独立 HID 会话，设备行/通道状态/断连可见性齐全。</li>
+<li><strong>手机端 WS 通道</strong>：<code>hidEvent.init({transport:&quot;network&quot;, centerUrl, token})</code> 已真机验证；hello 按序列号/deviceId 归属设备行。</li>
+<li><strong>打包预设机制</strong>：<code>project.json</code> 的 <code>features.hid.preset</code> （transport/centerUrl/token/deviceName），独立 APK 首次启动采用、 用户改后以用户设置为准。云控预设沿用同一模式。</li>
+<li><strong>打包裁剪</strong>：全功能模板按勾选裁剪，云控作为新勾选项加入同一机制。</li>
+<li><strong>脚本能力</strong>：OCR / YOLO / HID 三通道 / 双模式 IME 均已内置， <code>features.isAvailable()</code> 可预检，<code>ime.isDefaultIme()</code> 可查默认输入法。</li>
+</ul>
+<p>云控不重造轮子：连接、身份、预设、打包四条线全部沿用现有模式扩展。</p>
+<h2>1. 拓扑</h2>
+<h3>1.1 中控服务端形态（二选一，推荐 A）</h3>
+<p><strong>A. 复用 hid-host 面板扩展（推荐，一期）</strong></p>
+<ul>
+<li>在 <code>serve-backend</code> 进程内新增 cloud 模块，与面板同进程： 面板新增「云控」区（设备列表、任务下发、定时计划、日志查看）， WS 服务端新增云控端点（建议独立端口或同端口不同 path，见 §2.1）。</li>
+<li>设备身份与 HID 设备行共用同一注册表：一台手机一行， HID 通道状态与云控状态并列显示，不出现两套设备列表对不上的问题。</li>
+<li>优点：部署不变（一个进程、一个 unit），局域网场景零新增运维； HID 注入与任务下发在同一进程内可直接协同（见 §6）。</li>
+<li>约束：面板当前无鉴权、仅局域网定位；云控协议与存储层从第一天起 按可拆分设计（协议独立、存储抽象、鉴权接口预留）， 后续搬 SaaS 时把 cloud 模块整体拆为独立服务，客户端协议不变。</li>
+</ul>
+<p><strong>B. 独立云控服务端</strong></p>
+<ul>
+<li>单独进程/服务（如 <code>cloud-server</code>），面板只做 HID，云控自带 Web UI。</li>
+<li>优点：边界干净，SaaS 化直接；缺点：一期要维护两个服务、 两套设备注册表，局域网部署多一步，HID 协同要跨进程调 API。</li>
+<li>适用：确定近期就上公网多租户时选 B；当前测试阶段选 A。</li>
+</ul>
+<h3>1.2 设备注册与分组</h3>
+<ul>
+<li><strong>设备身份</strong>：<code>deviceId</code> 默认由 ANDROID_ID 哈希派生（稳定、免配置）， 预设可指定 <code>deviceName</code>（显示名）与 <code>group</code>（分组名）。 同一 deviceId 重连视为同一设备，顶替旧连接（旧连接收到 <code>session.replaced</code> 后关闭，避免双开互踢无提示）。</li>
+<li><strong>分组</strong>：一期用字符串标签（如 <code>group: &quot;douyin-a&quot;</code>）， 任务可按设备、按组、按全部下发；多标签/动态条件分组留到三期。</li>
+<li><strong>注册信息</strong>：型号、Android 版本、App 版本、打包勾选 （ocr/yolo/hid/cloud 及 HID transports）、屏幕分辨率、IME 是否默认、 HID 通道状态、电量、网络类型。面板设备行直接展示， 下发任务前可预检目标设备能力是否满足（见 §6）。</li>
+<li><strong>离线设备</strong>：保留注册记录与最后在线时间、最后任务状态； 向离线设备下发的任务进服务端待发队列，上线后补发 （带过期时间，过期自动作废并回状态）。</li>
+</ul>
+<h2>2. 协议</h2>
+<h3>2.1 传输与端点</h3>
+<ul>
+<li>WebSocket 长连接，JSON 文本帧，一帧一条消息（NDJSON 语义）。</li>
+<li>端点：一期建议与 HID WS 同进程、<strong>独立端口</strong>（如 8766， <code>--cloud-port</code> 可配，<code>--no-cloud</code> 可关），避免与 HID 命令通道 混帧、便于将来拆分与单独做 TLS/鉴权；局域网直连 <code>ws://</code>， 公网/SaaS 用 <code>wss://</code>（反向代理终止 TLS 即可，协议不变）。</li>
+<li>手机端永远是连接发起方（与现有三通道一致），中控只监听。</li>
+</ul>
+<h3>2.2 消息信封</h3>
+<pre><code>{
+  &quot;v&quot;: 1,
+  &quot;id&quot;: &quot;msg-uuid&quot;,
+  &quot;type&quot;: &quot;task.assign&quot;,
+  &quot;ts&quot;: 1798000000000,
+  &quot;ack&quot;: true,
+  &quot;payload&quot;: { }
+}</code></pre>
+<ul>
+<li><code>id</code> 全局唯一，<code>ack:true</code> 的消息对方必须回 <code>ack</code>（带原 <code>id</code>）， 超时未 ack 视为未送达、按类型重试或标记失败。</li>
+<li>服务端→设备与设备→服务端共用同一信封；未知 <code>type</code> 回 <code>error {code:&quot;UNKNOWN_TYPE&quot;}</code> 不断连，向后兼容。</li>
+</ul>
+<h3>2.3 消息类型</h3>
+<table><thead><tr><th>方向</th><th>type</th><th>说明</th></tr></thead><tbody>
+<tr><td>设备→中控</td><td><code>device.register</code></td><td>连接后首帧：deviceId、deviceName、group、能力清单、App/协议版本；中控回 <code>device.registered</code>（含服务端时间、会话 id、待发任务数）</td></tr>
+<tr><td>双向</td><td><code>ping</code> / <code>pong</code></td><td>应用层心跳（见 §4.4），pong 可带轻量状态（当前任务、电量）</td></tr>
+<tr><td>中控→设备</td><td><code>task.assign</code></td><td>下发任务（见 §2.4）</td></tr>
+<tr><td>设备→中控</td><td><code>task.ack</code></td><td>已接收/已入队/拒绝（能力不满足、队列满）及原因</td></tr>
+<tr><td>设备→中控</td><td><code>task.status</code></td><td>状态流转：queued/running/succeeded/failed/stopped/timeout，带进度与结果摘要</td></tr>
+<tr><td>设备→中控</td><td><code>log.batch</code></td><td>日志批量回传（见 §4.5）</td></tr>
+<tr><td>中控→设备</td><td><code>schedule.sync</code></td><td>定时计划全量/增量同步（见 §5）</td></tr>
+<tr><td>设备→中控</td><td><code>schedule.ack</code></td><td>计划已持久化确认，带本地计划版本号</td></tr>
+<tr><td>中控→设备</td><td><code>control.stopTask</code></td><td>停止指定任务（优雅停→超时强停）</td></tr>
+<tr><td>中控→设备</td><td><code>control.restartTask</code></td><td>重启任务（停后按原参数重新入队）</td></tr>
+<tr><td>中控→设备</td><td><code>control.restartApp</code></td><td>重启云控运行时（进程内重启引擎，不断设备注册）</td></tr>
+<tr><td>中控→设备</td><td><code>config.update</code></td><td>远程改配置（心跳间隔、日志级别、HID 预设等白名单项）</td></tr>
+<tr><td>中控→设备</td><td><code>update.check</code> / 设备→中控 <code>update.status</code></td><td>脚本包/APK 版本更新（见 §2.5）</td></tr>
+<tr><td>双向</td><td><code>error</code></td><td>协议层错误，带 code 与可读信息</td></tr>
+</tbody></table>
+<h3>2.4 任务下发 payload</h3>
+<pre><code>{
+  &quot;taskId&quot;: &quot;task-uuid&quot;,
+  &quot;name&quot;: &quot;抖音评论流程&quot;,
+  &quot;script&quot;: { &quot;mode&quot;: &quot;inline&quot;, &quot;source&quot;: &quot;/* JS 源码 */&quot;, &quot;sha256&quot;: &quot;...&quot; },
+  &quot;params&quot;: { &quot;keyword&quot;: &quot;哈哈哈&quot; },
+  &quot;requires&quot;: [&quot;ocr&quot;, &quot;yolo&quot;, &quot;hid&quot;],
+  &quot;priority&quot;: 0,
+  &quot;timeoutMs&quot;: 1800000,
+  &quot;retry&quot;: { &quot;max&quot;: 2, &quot;backoffMs&quot;: 30000 },
+  &quot;concurrency&quot;: &quot;exclusive&quot;,
+  &quot;expireAt&quot;: 1798003600000
+}</code></pre>
+<ul>
+<li><strong>脚本载体两种</strong>：<code>inline</code>（源码随消息下发，适合小流程、调试）； <code>bundle</code>（<code>{mode:&quot;bundle&quot;, url, version, sha256}</code>，设备下载缓存后执行， 适合大流程/多文件项目，断网可用缓存版本）。一期先 inline， bundle 二期。两种都校验 sha256，不匹配拒绝执行并回状态。</li>
+<li><code>params</code> 注入脚本全局（如 <code>cloud.params</code>），流程参数化不用改源码。</li>
+<li><code>requires</code> 能力预检：设备打包未勾对应功能直接 <code>task.ack</code> 拒绝 并回可读原因，不进队列空跑。</li>
+<li><code>taskId</code> 幂等：重复下发同一 taskId 设备只执行一次 （已完成回原结果），防断线补发导致流程重复跑（如重复发评论）。</li>
+</ul>
+<h3>2.5 版本更新</h3>
+<ul>
+<li><strong>脚本包更新</strong>：bundle 带 version，设备缓存多版本， <code>update.check</code> 触发拉新版，校验后原子切换，失败回滚旧版。</li>
+<li><strong>APK 自更新</strong>：中控下发新版 APK 地址+sha256，设备下载后 弹系统安装确认（普通应用无法静默安装；Device Owner/系统签名 场景才可静默，一期不做）。更新前先停任务、存状态， 更新后靠开机/启动自恢复接续（见 §4.3）。</li>
+</ul>
+<h3>2.6 鉴权</h3>
+<ul>
+<li>一期（局域网）：连接握手带 token（预设写入，与 HID WS token 同模式：面板生成/显示、可轮换）；无 token 时面板明确警告仅可信局域网。</li>
+<li>预留升级：每设备独立 token（注册时中控签发、设备持久化）、 任务签名（中控私钥签 task.assign，设备验签后才执行， 防中间人下发任意 JS——这是云控最大的安全面，SaaS 化前必须做，见 §7）。</li>
+</ul>
+<h2>3. 打包预设</h2>
+<p><code>project.json</code> 新增 <code>features.cloud</code>，与 ocr/yolo/hid 并列勾选：</p>
+<pre><code>{
+  &quot;features&quot;: {
+    &quot;cloud&quot;: {
+      &quot;enabled&quot;: true,
+      &quot;preset&quot;: {
+        &quot;serverUrl&quot;: &quot;ws://172.16.100.211:8766&quot;,
+        &quot;token&quot;: &quot;面板显示的 token&quot;,
+        &quot;deviceName&quot;: &quot;荣耀-01&quot;,
+        &quot;group&quot;: &quot;douyin-a&quot;,
+        &quot;autoStart&quot;: true,
+        &quot;bootStart&quot;: true,
+        &quot;foregroundService&quot;: true,
+        &quot;wakeLock&quot;: true,
+        &quot;heartbeatMs&quot;: 15000
+      }
+    }
+  }
+}</code></pre>
+<ul>
+<li>打包页勾选「云控」后展开预设字段（与 HID 预设同一交互）； 未勾选打包裁剪掉云控模块与权限（前台服务、开机广播、唤醒锁）， 包体增量目标 &lt; 0.5 MiB（纯 Kotlin+WS 客户端，无 native 库）。</li>
+<li>优先级沿用 HID 规则：APK 内用户设置 &gt; 打包预设 &gt; 默认关。 独立 APK 设置页新增「云控」入口：连接状态/设备名/中控地址/ 当前任务/手动连接断开，与 HID 设置页并列。</li>
+<li>本体（非打包）同样可开云控（抽屉入口），方便调试； 本体与打包 APK 同一套协议与运行时。</li>
+<li>注意：token 写进 APK 可被解包提取，局域网阶段可接受， 公网分发前必须换每设备 token + 任务签名（§7）。</li>
+</ul>
+<h2>4. 客户端运行时</h2>
+<h3>4.1 长驻形态</h3>
+<ul>
+<li>新增模块 <code>modules/feature-cloud</code>（与 feature-ime 同级，勾选才打包）。</li>
+<li><strong>前台服务</strong>常驻：通知栏显示「云控已连接 · 当前任务 xxx」， 这是安卓长驻不被杀的正规路径；<code>foregroundService:false</code> 时降级为普通后台（易被系统/厂商杀，面板会看到频繁离线）。</li>
+<li><strong>开机自启</strong>：<code>BOOT_COMPLETED</code> 接收器，<code>bootStart:true</code> 时 开机自动拉起云控服务并连接注册；首次安装需用户手动启动一次 （安卓限制，未启动过的应用收不到开机广播），设置页明示。</li>
+<li><strong>保活</strong>：WakeLock（任务执行期间）、忽略电池优化引导 （设置页一键跳系统页）、厂商自启动管理引导文案。 不做黑产保活手段（双进程互拉、无声音乐等），前台服务+白名单足够。</li>
+</ul>
+<h3>4.2 任务生命周期与队列</h3>
+<p>状态机：<code>queued → running → succeeded / failed / stopped / timeout</code>， 每次流转回 <code>task.status</code> 并本地持久化（进程被杀重启后可恢复汇报）。</p>
+<ul>
+<li><strong>默认串行</strong>：自动化流程独占屏幕与 HID 输入，同一时刻只跑一个 <code>exclusive</code> 任务，其余排队（按 priority、再按到达序）。</li>
+<li><strong>并行例外</strong>：任务声明 <code>concurrency:&quot;parallel&quot;</code> 且不碰屏幕/HID （如纯网络/文件处理）可与 exclusive 并行，上限可配（默认 2）。</li>
+<li><strong>超时与重试</strong>：<code>timeoutMs</code> 到期先优雅停（脚本中断点检查）， 宽限期后强停引擎；失败按 <code>retry</code> 策略退避重试， 重试次数与每次结果都回传。</li>
+<li><strong>脚本隔离</strong>：每个任务独立脚本引擎实例与线程， 全局变量互不污染；任务结束统一释放 OCR/YOLO/HID/IME 资源 （复用现有脚本退出兜底释放）；单任务崩溃不拖垮云控服务进程， 引擎级异常捕获后回 <code>failed</code> 并继续跑队列下一个。</li>
+<li><strong>资源锁</strong>：HID 通道、IME 脚本模式、截图权限为独占资源， exclusive 任务持有期间其他任务不得抢占，防两个流程互点屏幕。</li>
+</ul>
+<h3>4.3 异常恢复与看门狗</h3>
+<ul>
+<li><strong>连接看门狗</strong>：心跳超时判定断线，指数退避重连 （2s→5s→15s→30s 上限，带随机抖动防多设备同时重连打爆中控）； 重连后重新注册并汇报本地队列/任务状态，与中控对账 （中控已取消的任务本地作废，本地已完成的补报结果）。</li>
+<li><strong>任务看门狗</strong>：running 任务无日志/无进度超过阈值 （可配，默认 10 分钟）判定卡死，自动停任务回 <code>timeout</code>， 面板可见；脚本可主动 <code>cloud.heartbeat()</code> 续命长等待。</li>
+<li><strong>进程恢复</strong>：服务被杀后由前台服务粘性重启（START_STICKY） + 开机广播双保险；重启后恢复持久化的队列与定时计划， 中断的任务按策略标记 <code>failed(interrupted)</code> 或自动重跑（任务级可配）。</li>
+</ul>
+<h3>4.4 心跳保活</h3>
+<ul>
+<li>应用层心跳默认 15s（预设可配），中控 45s 未收到判定离线 （面板设备行变红、记录断线时间/原因，与现有通道可见性一致）。</li>
+<li>心跳捎带轻量状态：当前任务 id、队列长度、电量、HID 连接状态， 面板不查详情也能看健康度。</li>
+</ul>
+<h3>4.5 状态与日志回传</h3>
+<ul>
+<li>脚本 <code>log()</code> 输出按任务归集，本地环形缓冲（默认保留最近 2000 行/任务）， <code>log.batch</code> 每 2s 或满 50 行批量回传，断线期间本地暂存、重连补发 （上限截断并标注丢弃行数，不无限占存储）。</li>
+<li>任务失败可选附带截图（任务参数 <code>captureOnError:true</code>， 需截图权限已授），面板点开看现场；默认关，省流量与隐私。</li>
+<li>面板侧：设备行看当前任务与状态，点进任务看实时日志流与历史结果。</li>
+</ul>
+<h3>4.6 脚本侧 API（新增 <code>cloud</code> 全局，仅云控任务内可用）</h3>
+<pre><code>cloud.params            // 下发参数
+cloud.taskId / cloud.deviceId
+cloud.reportProgress(0.5, &quot;已滑动 10 次&quot;)  // 进度回传面板
+cloud.heartbeat()       // 长等待续命看门狗
+cloud.log(&quot;...&quot;)        // 等同 log()，归集到本任务
+cloud.isCancelled()     // 协作式停止检查点</code></pre>
+<p>本地手动运行的脚本里 <code>cloud</code> 为占位对象，调用回可读错误， 与 <code>features.isAvailable</code> 的占位模式一致。</p>
+<h2>5. 定时任务</h2>
+<ul>
+<li>中控下发计划，设备本地执行：<code>schedule.sync</code> 同步计划表， 设备持久化后<strong>离线也能按时跑</strong>，结果联网后补报。</li>
+<li>计划格式：cron 五段表达式（分 时 日 月 周）+ 时区 （默认设备时区，可指定 <code>Asia/Shanghai</code>）+ 任务模板 （脚本载体+params+requires 等同 task.assign）+ 启停开关。</li>
+<li>错过策略：设备关机/忙碌错过触发点，<code>missedPolicy</code> 三选： <code>skip</code>（跳过，默认）、<code>runOnce</code>（恢复后补跑一次）、 <code>runAll</code>（逐个补跑，慎用）。忙碌时到点任务进队列排队， 不打断正在跑的 exclusive 任务。</li>
+<li>面板可视化编辑计划（选设备/组、cron、脚本、参数）， 下发后等 <code>schedule.ack</code> 确认设备已持久化，面板显示各设备计划版本， 不一致标黄。</li>
+<li>本地时钟不可信问题：注册与心跳时中控下发服务端时间校准偏移， 定时触发用校准后时间，防设备时间被改导致乱跑。</li>
+</ul>
+<h2>6. 与现有 HID / IME / OCR / YOLO 协同</h2>
+<ul>
+<li><strong>能力预检</strong>：任务 <code>requires</code> 与设备注册能力比对， 缺功能拒绝入队并回原因；面板下发时也可提前灰显不满足的设备。</li>
+<li><strong>HID</strong>：云控任务内 <code>hidEvent.init()</code> 无参版读 HID 设置/预设， 与云控预设可同包配置（中控地址同机时一处填写、两处复用， 打包页提供「与云控同地址」快捷项）。HID 注入仍走 USB/BLE/WS 物理通道，云控只下发流程、不替代 HID 通道本身； 纯网络无 HID 硬件时任务只能用无障碍/软件点击，设计不假装能绕过。</li>
+<li><strong>IME</strong>：任务启动前框架自动检查 <code>ime.isDefaultIme()</code>， 任务声明需要输入时未设默认直接回可读失败，不跑到一半卡住； 脚本模式开关由任务生命周期托管（开始进、结束恢复， 含异常路径），与现有脚本停止自动恢复一致。</li>
+<li><strong>OCR/YOLO</strong>：模型文件随打包预设或 bundle 下发到设备缓存目录， 任务 params 传模型路径；YOLO 权重更新走 bundle 版本机制， 不用重打 APK。</li>
+<li><strong>截图权限</strong>：MediaProjection 授权无法远程静默获取， 首次需人工在设备上授一次；云控设置页集中显示各权限就绪状态 （截图/悬浮窗/无障碍/IME 默认/电池优化），面板同步可见， 部署新设备时照清单点一遍即可长驻。</li>
+</ul>
+<h2>7. 安全与风险</h2>
+<p>当前阶段（局域网、自己用）：无鉴权面板 + token 握手可接受， 但云控把「远程下发任意 JS 执行」变成正式功能，风险面比 HID 大， 以下为分级要求：</p>
+<table><thead><tr><th>场景</th><th>最低要求</th></tr></thead><tbody>
+<tr><td>局域网自用（一期）</td><td>token 握手、面板不映射公网、任务来源日志留痕</td></tr>
+<tr><td>公网自用（远程机房/多地设备）</td><td><code>wss://</code> TLS、每设备独立 token、面板登录鉴权、任务签名验签</td></tr>
+<tr><td>SaaS 多租户（三期）</td><td>租户隔离、RBAC、审计日志、脚本签名+审核、设备配额与限流</td></tr>
+</tbody></table>
+<ul>
+<li><strong>任务签名</strong>（公网前必做）：中控对 task.assign 关键字段签名， 设备内置公钥验签，防 token 泄露后被冒充中控下发脚本。</li>
+<li><strong>脚本沙箱边界</strong>：云控脚本与本地脚本同权限（能调全部 API）， 不做假沙箱；靠签名与来源控制保证只跑自己的流程。</li>
+<li><strong>数据面</strong>：日志/截图可能含业务敏感信息，回传走 TLS、 面板侧按设备权限可见，截图默认关。</li>
+<li><strong>失控保护</strong>：远程停止、任务超时、看门狗、队列上限、 单设备并发上限，防流程死循环把设备跑挂/跑出异常行为。</li>
+</ul>
+<h2>8. 分期落地与工作量估算</h2>
+<p>估算口径：单人开发、含单测与 CI、真机验证另计；人日为粗估。</p>
+<table><thead><tr><th>期</th><th>内容</th><th>估算</th></tr></thead><tbody>
+<tr><td>一期 MVP</td><td>cloud 协议+中控模块（注册/心跳/设备行）、打包预设+设置页、前台服务+重连、inline 任务下发/串行队列/状态日志回传、远程停止</td><td>8–12 人日</td></tr>
+<tr><td>二期</td><td>定时计划（cron+离线执行）、bundle 脚本包+版本缓存、任务重试/幂等对账、失败截图、面板任务/日志 UI 完善</td><td>6–10 人日</td></tr>
+<tr><td>三期</td><td>分组批量下发与灰度、每设备 token+任务签名、APK 自更新、SaaS 拆分（独立服务+租户）</td><td>10–15 人日</td></tr>
+</tbody></table>
+<p>一期验收标准：打包勾云控出包→装机填/预设中控地址→启动自动注册 面板可见→面板下发一段 OCR+YOLO+HID 流程→设备自动执行、 日志实时回面板→远程停止生效→拔网线重连后状态对账无重复执行。</p>
+<h2>9. 待 biao 拍板的关键决策</h2>
+<ol>
+<li><strong>服务端形态</strong>：复用 hid-host 面板扩展（推荐）还是独立云控服务？</li>
+<li><strong>脚本下发方式</strong>：一期 inline 源码下发够不够，还是直接上 bundle 包？</li>
+<li><strong>并发模型</strong>：默认串行独占屏幕（推荐），是否需要并行任务？</li>
+<li><strong>长驻接受度</strong>：前台服务常驻通知 + 开机自启，是否可接受？</li>
+<li><strong>鉴权强度</strong>：一期 token 握手（局域网）是否够，任务签名何时做？</li>
+<li><strong>分组粒度</strong>：一期单标签分组够不够？</li>
+<li><strong>APK 自更新</strong>：二期做弹确认安装，还是暂不做、靠手动装包？</li>
+</ol>
+</body>
+</html>

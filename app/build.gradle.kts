@@ -2020,6 +2020,8 @@ dependencies /* Flavored (after the android block, which creates the flavor conf
     "appImplementation"(project(":modules:feature-hid"))
     // Built-in 3-Probe Debugger: host only, never in packaged inrt apps.
     "appImplementation"(project(":modules:feature-debug"))
+    // Built-in Offline Documentation: host only, never in packaged inrt apps.
+    "appImplementation"(project(":modules:feature-docs"))
     if (featureOcrInTemplate) {
         "inrtImplementation"(project(":modules:feature-ocr"))
     } else {

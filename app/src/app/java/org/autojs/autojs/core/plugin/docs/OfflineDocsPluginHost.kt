@@ -153,6 +153,26 @@ object OfflineDocsPluginHost {
         check: OfflineDocsEligibilityCheck,
     ): LoadedPlugin {
         requireSupportedPackage(packageName)
+        if (check == OfflineDocsEligibilityCheck.LOAD) {
+            // An eligible external plugin wins (it can carry newer content);
+            // otherwise serve the documentation built into the host
+            // (modules/feature-docs), because the official plugin APK can
+            // never satisfy the same-signer trust check of a re-signed host.
+            // zh-CN: 合格的外置插件优先 (内容可更新); 否则用本体内置文档
+            // (modules/feature-docs), 官方插件 APK 永远过不了重签名宿主的
+            // 同签名信任检查.
+            return runCatching { loadExternal(context, check) }
+                .getOrElse { externalError ->
+                    loadBuiltIn(context) ?: throw externalError
+                }
+        }
+        return loadExternal(context, check)
+    }
+
+    private fun loadExternal(
+        context: Context,
+        check: OfflineDocsEligibilityCheck,
+    ): LoadedPlugin {
         val verificationGeneration = verifiedContentCache.snapshotGeneration()
         val candidate = selectCandidate(context, check)
         // Resolve mutable package state once more before exposing its executable web content.
@@ -182,6 +202,79 @@ object OfflineDocsPluginHost {
         ensureVerificationGenerationCurrent(verificationGeneration, currentCandidate)
         return LoadedPlugin(revalidatedCandidate, packageContext, verifiedInventory)
     }
+
+    /**
+     * Loads the documentation content built into the host APK
+     * (modules/feature-docs: official static HTML plus this fork's
+     * OCR/YOLO/HID/IME pages), or null when this build carries none.
+     * Integrity is anchored by the host APK signature; the inventory is
+     * still fully verified so a truncated or corrupted asset set fails
+     * closed instead of serving partial pages.
+     * zh-CN: 加载打进本体 APK 的离线文档 (官方静态 HTML + 本 fork 的
+     * OCR/YOLO/HID/IME 页面), 本构建未带文档时返回 null. 完整性由本体
+     * APK 签名锚定, inventory 仍全量校验, 资产损坏时关闭失败而非
+     * 提供残缺页面.
+     */
+    fun loadBuiltIn(context: Context): LoadedPlugin? {
+        val appContext = context.applicationContext
+        val inventoryBytes = runCatching {
+            appContext.assets.open(
+                OfflineDocsPluginContract.INVENTORY_FILE,
+                AssetManager.ACCESS_STREAMING,
+            ).use(::readInventoryBytes)
+        }.getOrNull() ?: return null
+        val lines = inventoryBytes.decodeToString().trimEnd('\n').split('\n')
+            .filter(String::isNotEmpty)
+        if (lines.isEmpty()) return null
+        val totalBytes = lines.sumOf { line ->
+            line.split('\t').getOrNull(1)?.toLongOrNull() ?: return null
+        }
+        val contentSha256 = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(inventoryBytes)
+            .joinToString("") { byte -> "%02x".format(byte) }
+        val candidate = Candidate(
+            serviceInfo = ServiceInfo().apply {
+                packageName = appContext.packageName
+                name = BUILT_IN_SERVICE_NAME
+                enabled = true
+            },
+            applicationInfo = appContext.applicationInfo,
+            packageVersionCode = BuildConfig.VERSION_CODE.toLong(),
+            packageLastUpdateTime = 0L,
+            contractVersion = OfflineDocsPluginContract.VERSION,
+            contentVersion = BUILT_IN_CONTENT_VERSION,
+            contentFormat = OfflineDocsPluginContract.CONTENT_FORMAT,
+            assetRoot = OfflineDocsPluginContract.ASSET_ROOT,
+            entryPoint = OfflineDocsPluginContract.ENTRY_POINT,
+            fileCount = lines.size.toLong(),
+            totalBytes = totalBytes,
+            contentSha256 = contentSha256,
+            requiresHostVersion = null,
+            maxHostVersion = null,
+            systemEnabled = true,
+            centerEnabled = true,
+            authorizedState = PluginAuthorizedState.TRUSTED,
+            sameSignerAsHost = true,
+        )
+        val verifiedInventory = runCatching {
+            OfflineDocsContentVerifier.verify(
+                inventoryBytes = inventoryBytes,
+                expectedFileCount = candidate.fileCount,
+                expectedTotalBytes = candidate.totalBytes,
+                expectedContentSha256 = candidate.contentSha256,
+                openAsset = { relativePath ->
+                    appContext.assets.open(
+                        "${candidate.assetRoot}/$relativePath",
+                        AssetManager.ACCESS_STREAMING,
+                    )
+                },
+            )
+        }.getOrNull() ?: return null
+        return LoadedPlugin(candidate, appContext, verifiedInventory)
+    }
+
+    const val BUILT_IN_SERVICE_NAME = "org.autojs.feature.docs.BuiltInOfflineDocs"
+    const val BUILT_IN_CONTENT_VERSION = "builtin"
 
     internal fun invalidateVerificationCache() {
         verifiedContentCache.invalidate()
