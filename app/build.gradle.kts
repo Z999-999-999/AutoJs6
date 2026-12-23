@@ -2497,13 +2497,9 @@ afterEvaluate {
         }
         val value = getter?.let { runCatching { it.invoke(this) }.getOrNull() }
         if (value is org.gradle.api.file.ConfigurableFileCollection) {
-            val gradleApi = value.files.filter { it.name.startsWith("gradle-api") }
-            logger.lifecycle(
-                "R8 referencedClasses filter: files=${value.files.size} gradleApi=$gradleApi",
-            )
-            if (gradleApi.isNotEmpty()) {
-                value.setFrom(value.files.filter { !it.name.startsWith("gradle-api") })
-            }
+            // Lazy filtered view: resolving .files here breaks artifact
+            // transforms (producer tasks have not run yet, CI 51317248140).
+            value.setFrom(value.filter { !it.name.startsWith("gradle-api") })
         }
     }
 }
