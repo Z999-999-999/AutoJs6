@@ -190,7 +190,11 @@ android {
 }
 
 tasks.configureEach {
-    if (name.startsWith("merge") && name.endsWith("Assets")) {
+    // Every consumer of the generated assets directory (asset merging, lint
+    // model generation) must declare the dependency explicitly.
+    if ((name.startsWith("merge") && name.endsWith("Assets")) ||
+        name.contains("Lint")
+    ) {
         dependsOn(prepareOfflineDocsAssets)
     }
 }
