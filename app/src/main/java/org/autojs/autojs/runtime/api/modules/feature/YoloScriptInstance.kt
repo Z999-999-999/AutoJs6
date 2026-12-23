@@ -41,6 +41,15 @@ import java.io.Closeable
 @Keep
 class YoloScriptInstance(
     private val engine: YoloEngine,
+    /**
+     * Resolves a relative model path against the script working
+     * directory (the project dir in the host, the extracted
+     * `files/project` dir in a packaged app), same semantics as
+     * `files.path(...)`. Wired to `ScriptRuntime.files.path` by
+     * FeatureAppWiring; identity by default so a relative path keeps
+     * failing loudly instead of resolving against the process cwd.
+     */
+    private val pathResolver: (String) -> String? = { it },
 ) : Closeable {
 
     /** Wrapper-side failure (bad argument shape); engine errors pass through. */
@@ -84,6 +93,10 @@ class YoloScriptInstance(
      * from [getDefaultConfig] (JS object / Map, aliases in
      * [YoloScriptConfig.parse]) or a [YoloConfig] from Java interop.
      * Blank paths fall back to `paramPath` / `binPath` inside config.
+     * Relative paths resolve against the script working directory
+     * (project dir), so weights bundled in the project load with the
+     * same `models/model.ncnn.param` spelling in the host and in a
+     * packaged app; absolute paths are used as-is.
      */
     fun initYoloModel(config: Any?, paramPath: Any?, binPath: Any?): Boolean =
         initYoloModel(config, paramPath, binPath, null, null)
@@ -119,8 +132,8 @@ class YoloScriptInstance(
         }
         return engine.initYoloModel(
             parsed,
-            param,
-            bin,
+            resolveModelPath(param, pathResolver),
+            resolveModelPath(bin, pathResolver),
             FeatureScriptValues.stringValue(expectedParamSha256),
             FeatureScriptValues.stringValue(expectedBinSha256),
         )
@@ -181,6 +194,17 @@ class YoloScriptInstance(
         "YoloScriptInstance(initialized=${engine.isInitialized})"
 
     companion object {
+        /**
+         * Absolute paths pass through; relative paths (the bundled
+         * weights layout, e.g. `models/model.ncnn.bin` inside the
+         * project) resolve against the script working directory via
+         * [resolver], falling back to the raw path when the resolver
+         * cannot resolve it so the engine error names what the script
+         * actually passed.
+         */
+        internal fun resolveModelPath(path: String, resolver: (String) -> String?): String =
+            if (java.io.File(path).isAbsolute) path else resolver(path) ?: path
+
         /**
          * `{name, label, classId, confidence, left, top, right, bottom,
          * width, height, center:{x, y}}`. Spec section 3 names the class

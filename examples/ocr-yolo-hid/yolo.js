@@ -1,10 +1,14 @@
 // YOLO 示例：截屏 -> YOLOv8s NCNN 检出并打印类别/置信度/框
-// 打包时需要勾选：YOLO（权重不内置，脚本端传参加载自备 NCNN 权重）
-// 运行前：把 model.ncnn.param + model.ncnn.bin 放到 MODEL_DIR，
-//         并把目标界面切到前台（示例模型是抖音界面专用训练，
-//         停在抖音视频界面才有检出；换自己的模型改 LABELS 与阈值）。
+// 打包时需要勾选：YOLO（运行时内置，权重自备）
+// 权重随包分发：把 model.ncnn.param + model.ncnn.bin 放进项目目录的
+//   models/ 子目录（与 project.json、main.js 同级），打包时整个项目
+//   目录随包进 APK，相对路径按项目目录解析，本体调试与独立 APK 同一
+//   写法。注意必须是项目（文件夹）打包，单脚本文件打包只带脚本本身。
+// 也可以外置：MODEL_DIR 改成 "/sdcard/脚本/" 等绝对路径，权重不随包。
+// 运行前把目标界面切到前台（示例模型是抖音界面专用训练，
+// 停在抖音视频界面才有检出；换自己的模型改 LABELS 与阈值）。
 
-const MODEL_DIR = "/sdcard/脚本/";
+const MODEL_DIR = "models/";
 // 类别顺序必须与训练时一致，类别数写错检出恒为 0。
 // 这组是示例模型的真实 6 类：点赞/评论/收藏/转发/关注/分享。
 const LABELS = ["aixin", "pinglun", "2", "3", "4", "share"];

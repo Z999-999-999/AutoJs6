@@ -129,9 +129,16 @@ dex 代码，约 0.3 MiB 量级）。
 | 适用 | 正式分发 | 开发调试、超大模型、多脚本共享同一权重 |
 
 - YOLO 现有权重已是 NCNN `model.ncnn.param` + `model.ncnn.bin`，
-  脚本端传路径（如 `/sdcard/model.ncnn.param`）属外置用法；
-  打包内嵌时把同一对文件放入 `modelDir` 注入 assets，
-  脚本改用内置模型名/默认路径（接口兼容细节见 SCRIPT-API-SPEC）。
+  脚本端传绝对路径（如 `/sdcard/model.ncnn.param`）属外置用法；
+  随包分发时把同一对文件放进项目目录（如 `models/`，与
+  `project.json`、`main.js` 同级），打包时整个项目目录树写入 APK
+  `assets/project/`（`excludedDirs` 除外），首次运行解压到应用
+  `files/project/` 且脚本工作目录即该目录；脚本用相对路径
+  `models/model.ncnn.param` 加载，本体调试与独立 APK 同一写法
+  （2026-12-23 真机验证：只勾 YOLO、权重 42.55 MiB 随包产出
+  64.6 MB，安装启动 init 成功并检出）。单脚本文件打包只带脚本
+  本身，权重随包必须用项目（文件夹）打包。`modelDir`/`embedModel`
+  字段目前仅解析记录，不做单独注入，实际随包靠项目文件树。
 - OCR 模型按 `modelTier` 选择 det/rec/keys 一组文件，整组内嵌或整组外置，
   不允许混搭档位。
 - OCR small 内嵌已落地：本体 app 风味恒含、inrt 模板仅

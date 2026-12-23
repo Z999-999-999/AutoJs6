@@ -167,7 +167,7 @@ AutoJs6 上游文档为准。
 | `yolov8Api.getDefaultConfig(modelName, inputSize, confThreshold, iouThreshold, bindCpu, useVulkan, labels)` | 见 §3.2；`useVulkan` 此入口仅收整数 `0/1` | 配置对象（7 个字段） | 未勾选抛 `FEATURE_NOT_INCLUDED`；不含 `num_thread`/`preprocess`/`channelOrder`，需要时手动加字段 |
 | `yolov8Api.getLastRawStats()` | 无 | `string` | 最近创建实例的原始输出诊断；无实例/未检测过为 `""` |
 | 实例 `getDefaultConfig(...)` | 同上，但 `useVulkan` 另收 `"auto"`/`true`/`false`/`"cpu"`/`"vulkan"` | 配置对象（另含 `num_thread: 4`、`preprocess: "letterbox"`、`channelOrder: "rgb"`） | 推荐用实例版；参数缺失/类型不对时逐项回退默认值（`yolov8s-640`/640/0.25/0.35/`"ALL"`/关） |
-| 实例 `initYoloModel(config, paramPath, binPath)` | `config`：上面返回的对象（可改字段，见 §3.2）；路径为 NCNN param/bin 文件路径，空缺时回退 `config.paramPath`/`config.binPath` | `boolean` | 校验：inputSize 为 32 倍数、阈值 0..1、labels 非空无重复、文件存在非空、param 魔数 `7767517` |
+| 实例 `initYoloModel(config, paramPath, binPath)` | `config`：上面返回的对象（可改字段，见 §3.2）；路径为 NCNN param/bin 文件路径，空缺时回退 `config.paramPath`/`config.binPath`；相对路径按脚本工作目录（项目目录）解析，权重放项目 `models/` 时写 `models/model.ncnn.param` 即可，本体调试与打包独立 APK 同一写法；绝对路径原样使用 | `boolean` | 校验：inputSize 为 32 倍数、阈值 0..1、labels 非空无重复、文件存在非空、param 魔数 `7767517` |
 | 实例 `initYoloModel(config, paramPath, binPath, expectedParamSha256, expectedBinSha256)` | 另加可选 SHA-256 期望值（`null` 跳过） | `boolean` | 校验模型文件完整性 |
 | 实例 `detectBitmap(image, labels?)` | `image`：Bitmap 或 `images` 结果；`labels?: string[]` 只保留这些类别，缺省/`[]` 全部返回 | 结果数组 | 未初始化/失败返回 `[]` + `getErrorMsg()`；过滤名写错只会得到 `[]`，不报错 |
 | 实例 `detectImage(image, labels?)` | 同上 | 结果数组 | `detectBitmap` 别名 |

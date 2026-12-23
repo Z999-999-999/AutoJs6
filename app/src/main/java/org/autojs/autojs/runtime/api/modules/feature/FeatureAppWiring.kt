@@ -138,7 +138,11 @@ object FeatureAppWiring {
                     null
                 },
                 yoloProvider = if (BuildConfig.FEATURE_YOLO && Feature.YOLO in effective) {
-                    YoloProvider { instances.track(YoloScriptInstance(YoloEngine())) }
+                    YoloProvider {
+                        instances.track(
+                            YoloScriptInstance(YoloEngine()) { runtime.files.path(it) },
+                        )
+                    }
                 } else {
                     null
                 },
