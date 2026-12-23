@@ -135,21 +135,31 @@ val prepareOfflineDocsAssets by tasks.registering {
         // Link the fork pages from the sidebar of every official page.
         // The docs entry point is coverpage/overview, not index.html, so
         // patching only the index left the fork pages unreachable in the UI.
+        // The sidebar (#column2) is display:none at phone widths, so also
+        // inject into the visible content TOC (index.html 目录) after the
+        // Overview entry; otherwise the link is invisible on the device.
         val navLink = "<li><a class=\"nav-ocrYoloHid\" href=\"ocr-yolo-hid/index.html\">" +
+            "OCR / YOLO / HID / IME - 新增功能</a></li>\n"
+        val tocLink = "<li><a href=\"ocr-yolo-hid/index.html\">" +
             "OCR / YOLO / HID / IME - 新增功能</a></li>\n"
         docsRoot.listFiles { file -> file.isFile && file.extension == "html" }
             ?.forEach { page ->
-                val html = page.readText(Charsets.UTF_8)
-                if (!html.contains("ocr-yolo-hid/index.html") &&
+                var html = page.readText(Charsets.UTF_8)
+                if (!html.contains("nav-ocrYoloHid") &&
                     html.contains("<li><a class=\"nav-overview")
                 ) {
-                    page.writeText(
-                        html.replaceFirst(
-                            Regex("<li><a class=\"nav-overview[^\"]*\"[^<]*</a></li>\n"),
-                            "$0$navLink",
-                        ),
-                        Charsets.UTF_8,
+                    html = html.replaceFirst(
+                        Regex("<li><a class=\"nav-overview[^\"]*\"[^<]*</a></li>\n"),
+                        "$0$navLink",
                     )
+                }
+                val tocOverview =
+                    "<li><a href=\"overview.html\">Overview - 综述</a></li>\n"
+                if (html.contains(tocOverview) && !html.contains(tocLink)) {
+                    html = html.replaceFirst(tocOverview, tocOverview + tocLink)
+                }
+                if (html != page.readText(Charsets.UTF_8)) {
+                    page.writeText(html, Charsets.UTF_8)
                 }
             }
 
