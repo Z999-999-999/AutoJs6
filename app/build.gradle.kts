@@ -2476,6 +2476,27 @@ afterEvaluate {
     }
 }
 
+// R8-obfuscated template fixes (CI run 51291079450):
+// 1. minifyInrtReleaseObfuscatedWithR8 fails with "Classpath type already
+//    present: org.gradle.internal.impldep.org.bouncycastle..." because the
+//    generated gradle-api jar reaches the R8 classpath twice (via compile
+//    classpath wiring of build-logic/KSP processors). The inrt code never
+//    references Gradle API classes, so drop that jar from the R8 classpath
+//    once the task graph is ready (before input snapshotting).
+// 2. lintVitalAnalyzeInrtReleaseObfuscated crashes inside lint itself
+//    (findFirCompiledSymbol on the new build type's source set); the plain
+//    release variant already runs lint vital, so skip it for the twin.
+gradle.taskGraph.whenReady {
+    tasks.findByName("minifyInrtReleaseObfuscatedWithR8")?.let { task ->
+        val r8Task = task as com.android.build.gradle.internal.tasks.R8Task
+        r8Task.classpath.setFrom(
+            r8Task.classpath.files.filter { !it.name.startsWith("gradle-api") },
+        )
+    }
+}
+tasks.matching { it.name.startsWith("lintVital") && it.name.endsWith("InrtReleaseObfuscated") }
+    .configureEach { enabled = false }
+
 tasks.register("generateRuntimeKit") {
     group = "build"
     description = "Builds the AutoJs6 Runtime Kit consumed by the standalone APK Builder template plugin."
