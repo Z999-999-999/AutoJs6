@@ -2491,8 +2491,9 @@ gradle.taskGraph.whenReady {
     // breaks artifact transforms; the R8 classpath property name is
     // AGP-internal and differs across versions.
     tasks.findByName("minifyInrtReleaseObfuscatedWithR8")?.let { task ->
-        listOf("getReferencedClasspath", "getClasspath", "getBootClasspath").forEach { name ->
-            val getter = task.javaClass.methods.firstOrNull { it.name == name && it.parameterCount == 0 }
+        task.javaClass.methods
+            .filter { it.parameterCount == 0 && it.name.contains("Classpath", ignoreCase = true) }
+            .forEach { getter ->
             val value = getter?.let { runCatching { it.invoke(task) }.getOrNull() }
             if (value is org.gradle.api.file.ConfigurableFileCollection &&
                 value.files.any { it.name.startsWith("gradle-api") }
