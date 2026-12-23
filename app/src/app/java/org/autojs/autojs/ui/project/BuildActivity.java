@@ -2741,7 +2741,7 @@ public class BuildActivity extends BaseActivity {
 
     /** Resident ticks over the synced base selection (sub-config kept). */
     private ProjectFeatures currentFeatureSelection() {
-        ProjectFeatures base = mFeatureSelectionBase != null ? mFeatureSelectionBase : ProjectFeatures.NONE;
+        ProjectFeatures base = mFeatureSelectionBase != null ? mFeatureSelectionBase : ProjectFeatures.Companion.getNONE();
         return base.withEnabled(
                 mFeatureOcrView.isChecked(),
                 mFeatureYoloView.isChecked(),
