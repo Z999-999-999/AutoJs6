@@ -10,6 +10,11 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.CheckBox
@@ -48,6 +53,9 @@ class CloudSettingsActivity : Activity() {
     private lateinit var connectButton: Button
     private lateinit var taskListView: LinearLayout
     private lateinit var headerView: TextView
+    private lateinit var headerSubView: TextView
+    private lateinit var connBadge: TextView
+    private var lastListSignature: String = ""
 
     private val handler = Handler(Looper.getMainLooper())
     private val refreshRunnable = object : Runnable {
@@ -62,31 +70,93 @@ class CloudSettingsActivity : Activity() {
         title = "云控"
         CloudRuntime.ensureInitialized(this)
 
-        val pad = (16 * resources.displayMetrics.density).toInt()
+        val pad = dp(16)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
+            setPadding(pad, pad, pad, pad * 2)
+            setBackgroundColor(COLOR_BG)
         }
         fun label(text: String) = TextView(this).apply {
             this.text = text
-            textSize = 14f
-            setPadding(0, pad / 2, 0, pad / 4)
+            textSize = 13f
+            setTextColor(COLOR_SECONDARY)
+            setPadding(dp(4), dp(14), 0, dp(6))
         }
         fun input(hint: String) = EditText(this).apply {
             this.hint = hint
             setSingleLine(true)
+            textSize = 15f
+            setTextColor(COLOR_PRIMARY)
+            setHintTextColor(COLOR_HINT)
+            background = rounded(COLOR_INPUT_BG, dp(10))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
         }
-        fun check(text: String) = CheckBox(this).apply { this.text = text }
+        fun check(text: String) = CheckBox(this).apply {
+            this.text = text
+            textSize = 15f
+            setTextColor(COLOR_PRIMARY)
+            setPadding(dp(4), dp(8), 0, dp(8))
+        }
+        fun sectionTitle(text: String) = TextView(this).apply {
+            this.text = text
+            textSize = 17f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(COLOR_PRIMARY)
+            setPadding(dp(4), dp(22), 0, dp(10))
+        }
 
-        headerView = TextView(this).apply { textSize = 18f }
-        root.addView(headerView)
-        statusView = TextView(this).apply { textSize = 16f }
-        root.addView(statusView)
-        root.addView(label("任务列表（最近接收）"))
+        // ---- status card ----
+        val statusCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(Color.WHITE, dp(16))
+            setPadding(dp(18), dp(16), dp(18), dp(16))
+            elevation = dp(2).toFloat()
+        }
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        headerView = TextView(this).apply {
+            textSize = 20f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(COLOR_PRIMARY)
+            layoutParams = LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
+            )
+        }
+        connBadge = TextView(this).apply {
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+        }
+        headerRow.addView(headerView)
+        headerRow.addView(connBadge)
+        statusCard.addView(headerRow)
+        headerSubView = TextView(this).apply {
+            textSize = 13f
+            setTextColor(COLOR_SECONDARY)
+            setPadding(0, dp(4), 0, 0)
+        }
+        statusCard.addView(headerSubView)
+        statusView = TextView(this).apply {
+            textSize = 14f
+            setTextColor(COLOR_PRIMARY)
+            setLineSpacing(0f, 1.35f)
+            setPadding(0, dp(10), 0, 0)
+        }
+        statusCard.addView(statusView)
+        root.addView(statusCard)
+
+        root.addView(sectionTitle("任务"))
         taskListView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
         root.addView(taskListView)
+        root.addView(sectionTitle("连接设置"))
 
         val settings = CloudSettings.loadEffective(this)
         val preset = CloudSettings.loadPreset(this)
@@ -120,6 +190,8 @@ class CloudSettingsActivity : Activity() {
         root.addView(pairingInput)
         root.addView(Button(this).apply {
             text = "重新配对（清除本机设备 token）"
+            background = rounded(COLOR_INPUT_BG, dp(10))
+            setTextColor(COLOR_PRIMARY)
             setOnClickListener {
                 CloudSettings.clearDeviceToken(this@CloudSettingsActivity)
                 pairingInput.setText("")
@@ -165,11 +237,22 @@ class CloudSettingsActivity : Activity() {
 
         connectButton = Button(this).apply {
             text = "保存并连接"
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            background = rounded(COLOR_ACCENT, dp(12))
+            setPadding(0, dp(14), 0, dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(20) }
             setOnClickListener { saveAndConnect() }
         }
         root.addView(connectButton)
         root.addView(Button(this).apply {
             text = "断开连接"
+            background = rounded(COLOR_INPUT_BG, dp(10))
+            setTextColor(COLOR_PRIMARY)
             setOnClickListener {
                 CloudRuntime.disconnect(this@CloudSettingsActivity)
                 refreshStatus()
@@ -178,6 +261,8 @@ class CloudSettingsActivity : Activity() {
 
         root.addView(Button(this).apply {
             text = "忽略电池优化（长驻推荐）"
+            background = rounded(COLOR_INPUT_BG, dp(10))
+            setTextColor(COLOR_PRIMARY)
             setOnClickListener { requestIgnoreBatteryOptimizations() }
         })
 
@@ -190,6 +275,7 @@ class CloudSettingsActivity : Activity() {
             WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
         )
         setContentView(ScrollView(this).apply {
+            setBackgroundColor(COLOR_BG)
             isFillViewport = true
             addView(root)
         })
@@ -209,67 +295,177 @@ class CloudSettingsActivity : Activity() {
     private fun refreshStatus() {
         val task = CloudRuntime.currentTask()
         val since = CloudRuntime.connectedSinceMs
-        val sinceText = if (CloudRuntime.isConnected && since > 0) {
-            "\n连接于 " + SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(since))
-        } else {
-            ""
-        }
-        val taskText = when {
-            task != null -> "\n当前任务：${task.task.name}（${task.task.taskId}）" +
-                (task.progress?.let { " · ${(it * 100).toInt()}%" } ?: "")
-            CloudRuntime.queuedCount() > 0 -> "\n排队任务：${CloudRuntime.queuedCount()} 个"
-            else -> ""
-        }
-        val errorText = CloudRuntime.lastError?.let { "\n最近错误：$it" } ?: ""
-        statusView.text = "状态：" + CloudRuntime.statusText() + sinceText + taskText + errorText
+        val connected = CloudRuntime.isConnected
         val settingsNow = CloudSettings.loadEffective(this)
-        val deviceLabel = settingsNow.deviceName.ifBlank {
+        headerView.text = settingsNow.deviceName.ifBlank {
             CloudSettings.defaultDeviceName(this)
         }
-        headerView.text = deviceLabel + " · " + CloudSettings.deviceId(this) +
-            " · " + if (CloudRuntime.isConnected) "网络正常" else "未连接"
+        headerSubView.text = buildString {
+            append("编号 ").append(CloudSettings.deviceId(this@CloudSettingsActivity))
+            if (settingsNow.group.isNotBlank()) append("  ·  分组 ").append(settingsNow.group)
+        }
+        connBadge.text = if (connected) "● 已连接" else "● 未连接"
+        connBadge.setTextColor(if (connected) COLOR_GREEN else COLOR_SECONDARY)
+        connBadge.background = rounded(
+            if (connected) COLOR_GREEN_BG else COLOR_GRAY_BG, dp(999),
+        )
+        val lines = mutableListOf<String>()
+        if (connected && since > 0) {
+            lines += "连接于 " + SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+                .format(Date(since)) + " · " + CloudRuntime.statusText()
+        } else {
+            lines += CloudRuntime.statusText()
+        }
+        when {
+            task != null -> lines += "正在执行：" + task.task.name +
+                (task.progress?.let { "（${(it * 100).toInt()}%）" } ?: "")
+            CloudRuntime.queuedCount() > 0 ->
+                lines += "排队等待：" + CloudRuntime.queuedCount() + " 个任务"
+        }
+        CloudRuntime.lastError?.let { lines += "最近错误：$it" }
+        statusView.text = lines.joinToString("\n")
         renderTaskList()
     }
 
     private fun renderTaskList() {
         val records = CloudRuntime.taskRecords().take(30)
+        val signature = records.joinToString("|") {
+            it.task.taskId + ":" + it.status + ":" + it.finishedAtMs
+        }
+        if (signature == lastListSignature && taskListView.childCount > 0) return
+        lastListSignature = signature
         taskListView.removeAllViews()
         if (records.isEmpty()) {
-            taskListView.addView(TextView(this).apply {
-                text = "暂无任务，中控下发后显示在这里"
-                textSize = 14f
+            taskListView.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                background = rounded(Color.WHITE, dp(16))
+                setPadding(dp(18), dp(28), dp(18), dp(28))
+                addView(TextView(this@CloudSettingsActivity).apply {
+                    text = "暂无任务"
+                    textSize = 16f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(COLOR_PRIMARY)
+                    gravity = Gravity.CENTER
+                })
+                addView(TextView(this@CloudSettingsActivity).apply {
+                    text = "中控下发任务后会显示在这里"
+                    textSize = 13f
+                    setTextColor(COLOR_SECONDARY)
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(6), 0, 0)
+                })
             })
             return
         }
-        val fmt = SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault())
-        fun timeText(ms: Long) = if (ms > 0) fmt.format(Date(ms)) else "-"
         for (record in records) {
-            val icon = when (record.status) {
-                CloudTaskQueue.Status.SUCCEEDED -> "✓ 成功"
-                CloudTaskQueue.Status.FAILED, CloudTaskQueue.Status.TIMEOUT -> "✗ 失败"
-                CloudTaskQueue.Status.RUNNING -> "▶ 运行中"
-                CloudTaskQueue.Status.QUEUED -> "… 等待中"
-                CloudTaskQueue.Status.STOPPED -> "■ 已停止"
+            val (badgeText, badgeColor, badgeBg) = when (record.status) {
+                CloudTaskQueue.Status.SUCCEEDED ->
+                    Triple("成功", COLOR_GREEN, COLOR_GREEN_BG)
+                CloudTaskQueue.Status.FAILED, CloudTaskQueue.Status.TIMEOUT ->
+                    Triple("失败", COLOR_RED, COLOR_RED_BG)
+                CloudTaskQueue.Status.RUNNING ->
+                    Triple("运行中", COLOR_ACCENT, COLOR_BLUE_BG)
+                CloudTaskQueue.Status.QUEUED ->
+                    Triple("等待中", COLOR_SECONDARY, COLOR_GRAY_BG)
+                CloudTaskQueue.Status.STOPPED ->
+                    Triple("已停止", COLOR_SECONDARY, COLOR_GRAY_BG)
             }
-            val scheduleText = if (record.task.scheduleType.isNotEmpty()) {
-                "\n定时：" + record.task.scheduleType +
-                    (if (record.task.scheduleEnabled) "（启用）" else "（停用）") +
-                    " · 下次 " + timeText(record.task.scheduleNextRunAt)
-            } else {
-                ""
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = rounded(Color.WHITE, dp(16))
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                elevation = dp(1).toFloat()
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { bottomMargin = dp(10) }
             }
-            taskListView.addView(TextView(this).apply {
-                text = record.task.name + "  " + icon +
-                    "\n任务ID：" + record.task.taskId +
-                    "\n接收 " + timeText(record.enqueuedAtMs) +
-                    " · 开始 " + timeText(record.startedAtMs) +
-                    " · 结束 " + timeText(record.finishedAtMs) +
-                    scheduleText
-                textSize = 14f
-                setPadding(0, 8, 0, 8)
+            val titleRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            titleRow.addView(TextView(this).apply {
+                text = record.task.name
+                textSize = 16f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(COLOR_PRIMARY)
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
+                )
             })
+            titleRow.addView(TextView(this).apply {
+                text = badgeText
+                textSize = 12f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(badgeColor)
+                background = rounded(badgeBg, dp(999))
+                setPadding(dp(10), dp(3), dp(10), dp(3))
+            })
+            card.addView(titleRow)
+            card.addView(TextView(this).apply {
+                text = timeLine(record)
+                textSize = 13f
+                setTextColor(COLOR_SECONDARY)
+                setPadding(0, dp(6), 0, 0)
+            })
+            if (record.task.scheduleType.isNotEmpty()) {
+                card.addView(TextView(this).apply {
+                    text = "定时 · " + record.task.scheduleType +
+                        (if (record.task.scheduleEnabled) " · 已启用" else " · 已停用") +
+                        " · 下次 " + shortTime(record.task.scheduleNextRunAt)
+                    textSize = 13f
+                    setTextColor(COLOR_ACCENT)
+                    setPadding(0, dp(4), 0, 0)
+                })
+            }
+            card.addView(TextView(this).apply {
+                text = "ID " + record.task.taskId
+                textSize = 11f
+                setTextColor(COLOR_HINT)
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+                setPadding(0, dp(6), 0, 0)
+            })
+            taskListView.addView(card)
         }
     }
+
+    private fun shortTime(ms: Long): String {
+        if (ms <= 0) return "-"
+        val now = java.util.Calendar.getInstance()
+        val cal = java.util.Calendar.getInstance().apply { timeInMillis = ms }
+        val sameDay = now.get(java.util.Calendar.YEAR) == cal.get(java.util.Calendar.YEAR) &&
+            now.get(java.util.Calendar.DAY_OF_YEAR) == cal.get(java.util.Calendar.DAY_OF_YEAR)
+        val pattern = if (sameDay) "HH:mm:ss" else "MM-dd HH:mm"
+        return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(ms))
+    }
+
+    private fun timeLine(record: CloudTaskQueue.Record): String {
+        val parts = mutableListOf<String>()
+        parts += "接收 " + shortTime(record.enqueuedAtMs)
+        if (record.startedAtMs > 0) parts += "开始 " + shortTime(record.startedAtMs)
+        if (record.finishedAtMs > 0) {
+            parts += "结束 " + shortTime(record.finishedAtMs)
+            if (record.startedAtMs > 0) {
+                val sec = (record.finishedAtMs - record.startedAtMs) / 1000
+                parts += if (sec >= 60) "用时 ${sec / 60}分${sec % 60}秒" else "用时 ${sec}秒"
+            }
+        }
+        return parts.joinToString("  ·  ")
+    }
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density).toInt()
+
+    private fun rounded(color: Int, radiusPx: Int): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(color)
+            cornerRadius = radiusPx.toFloat()
+        }
 
     private fun saveAndConnect() {
         // Always save + (re)connect with the fields as shown, even
@@ -336,5 +532,17 @@ class CloudSettingsActivity : Activity() {
 
     companion object {
         private const val REFRESH_MS = 1_000L
+        private val COLOR_BG = Color.parseColor("#F5F6F8")
+        private val COLOR_PRIMARY = Color.parseColor("#1A1D21")
+        private val COLOR_SECONDARY = Color.parseColor("#6B7280")
+        private val COLOR_HINT = Color.parseColor("#9CA3AF")
+        private val COLOR_INPUT_BG = Color.parseColor("#EEF0F3")
+        private val COLOR_ACCENT = Color.parseColor("#2563EB")
+        private val COLOR_GREEN = Color.parseColor("#15803D")
+        private val COLOR_GREEN_BG = Color.parseColor("#DCFCE7")
+        private val COLOR_RED = Color.parseColor("#DC2626")
+        private val COLOR_RED_BG = Color.parseColor("#FEE2E2")
+        private val COLOR_BLUE_BG = Color.parseColor("#DBEAFE")
+        private val COLOR_GRAY_BG = Color.parseColor("#E5E7EB")
     }
 }
