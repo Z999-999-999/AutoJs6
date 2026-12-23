@@ -23,6 +23,12 @@ data class ApkBuildOptionCapabilities(
     val serviceDeclarations: Boolean,
     /** "Runtime DEX compilation" ([ApkBuilderTemplateCapabilityKeys.SUPPORTS_DEX_COMPILER_ADDON]). zh-CN: "运行时 DEX 编译". */
     val dexCompilerAddon: Boolean,
+    /**
+     * Antifingerprint obfuscated template ([ApkBuilderTemplateCapabilityKeys.SUPPORTS_OBFUSCATED_TEMPLATE]).
+     * Not part of [any]: it gates a resident build-page switch, not the plugin-advertised options section.
+     * zh-CN: 减少特征混淆模板; 不计入 [any], 它门控的是常驻开关而非插件选项区.
+     */
+    val obfuscatedTemplate: Boolean = false,
 ) {
 
     val any: Boolean
@@ -41,6 +47,7 @@ data class ApkBuildOptionCapabilities(
             projectLocales = coerceBoolean(capability(ApkBuilderTemplateCapabilityKeys.SUPPORTS_PROJECT_LOCALES)),
             serviceDeclarations = coerceBoolean(capability(ApkBuilderTemplateCapabilityKeys.SUPPORTS_PROJECT_SERVICE_DECLARATIONS)),
             dexCompilerAddon = coerceBoolean(capability(ApkBuilderTemplateCapabilityKeys.SUPPORTS_DEX_COMPILER_ADDON)),
+            obfuscatedTemplate = coerceBoolean(capability(ApkBuilderTemplateCapabilityKeys.SUPPORTS_OBFUSCATED_TEMPLATE)),
         )
 
         /**

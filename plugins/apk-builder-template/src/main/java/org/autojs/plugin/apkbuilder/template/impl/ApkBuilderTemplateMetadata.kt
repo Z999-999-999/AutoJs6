@@ -92,6 +92,13 @@ object ApkBuilderTemplateMetadata {
                 putString(ApkBuilderTemplateCapabilityKeys.RESOURCES_CONTRACT_HASH, contract.optStringOrNull("resourcesContractHash"))
                 putString(ApkBuilderTemplateCapabilityKeys.NATIVE_LIB_MANIFEST_HASH, contract.optStringOrNull("nativeLibManifestHash"))
                 putBoolean(ApkBuilderTemplateCapabilityKeys.SUPPORTS_TEMPLATE_APK, true)
+                // Only claim the antifingerprint template when the kit
+                // actually carries it (universal kit); older kits fail
+                // the host-side gate instead of packaging plain silently.
+                putBoolean(
+                    ApkBuilderTemplateCapabilityKeys.SUPPORTS_OBFUSCATED_TEMPLATE,
+                    kit?.optJSONObject("obfuscatedTemplate") != null,
+                )
                 putBoolean(ApkBuilderTemplateCapabilityKeys.SUPPORTS_REMOTE_BUILD, true)
                 putInt(ApkBuilderTemplateCapabilityKeys.REMOTE_BUILD_PROTOCOL_VERSION, remoteBuildProtocolVersion)
                 putBoolean(ApkBuilderTemplateCapabilityKeys.SUPPORTS_KEYSTORE_OPERATIONS, true)

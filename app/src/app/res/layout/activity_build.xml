@@ -520,6 +520,40 @@
                         android:text="@string/text_feature_packaging_precheck_tick_hid" />
                 </LinearLayout>
 
+                <!-- Antifingerprint switch (PACKAGING-ANTIFINGERPRINT-DESIGN.md): resident like the
+                     feature ticks, synced from project.json antifingerprint, default off. Identity
+                     fields (package name / signing / version) are never randomized. -->
+                <LinearLayout
+                    android:id="@+id/antifingerprint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="16dp"
+                    android:paddingBottom="16dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="8dp"
+                        android:text="@string/text_antifingerprint_title"
+                        android:textAppearance="@style/TextAppearance.AppCompat.Body2"
+                        android:textColor="?android:textColorSecondary" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="8dp"
+                        android:text="@string/text_antifingerprint_hint"
+                        android:textSize="12sp"
+                        android:textColor="?android:textColorSecondary" />
+
+                    <org.autojs.autojs.theme.widget.ThemeColorCheckBox
+                        android:id="@+id/checkbox_antifingerprint_obfuscated"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/text_antifingerprint_obfuscated_template" />
+                </LinearLayout>
+
                 <!-- Options the APK Builder plugin advertises (docs/inrt-slim/ROADMAP.md P1.5, P2.6, P3.3); hidden until then. -->
                 <!-- zh-CN: APK Builder 插件声明支持的选项 (docs/inrt-slim/ROADMAP.md P1.5, P2.6, P3.3); 插件声明前隐藏. -->
                 <LinearLayout

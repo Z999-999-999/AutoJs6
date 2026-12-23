@@ -246,6 +246,11 @@ public class BuildActivity extends BaseActivity {
     private CheckBox mFeatureOcrView;
     private CheckBox mFeatureYoloView;
     private CheckBox mFeatureHidView;
+    // Resident antifingerprint switch (obfuscated template, default off),
+    // synced from project.json antifingerprint like the feature ticks.
+    private CheckBox mAntifingerprintObfuscatedView;
+    private boolean mAntifingerprintSynced = false;
+    private boolean mAntifingerprintDirty = false;
     @Nullable
     private ProjectFeatures mFeatureSelectionBase;
     private boolean mFeatureTicksSynced = false;
@@ -418,6 +423,13 @@ public class BuildActivity extends BaseActivity {
         mFeatureOcrView.setOnCheckedChangeListener(featureTickListener);
         mFeatureYoloView.setOnCheckedChangeListener(featureTickListener);
         mFeatureHidView.setOnCheckedChangeListener(featureTickListener);
+        mAntifingerprintObfuscatedView = binding.checkboxAntifingerprintObfuscated;
+        mAntifingerprintObfuscatedView.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (!mSuppressBuildStateTracking) {
+                mAntifingerprintDirty = true;
+            }
+            onBuildUiControlChanged();
+        });
 
         mApkContentsView = binding.apkContents;
         mApkLocalesLabelView = binding.apkContentsLocalesLabel;
@@ -2690,6 +2702,10 @@ public class BuildActivity extends BaseActivity {
             syncPermissionsCheckedStates(mProjectConfig.getPermissions());
             mAccessibilityServiceView.setChecked(mProjectConfig.isAccessibilityServiceDeclared());
             mNotificationListenerServiceView.setChecked(mProjectConfig.isNotificationListenerServiceDeclared());
+            if (!mAntifingerprintDirty) {
+                mAntifingerprintObfuscatedView.setChecked(mProjectConfig.isObfuscatedTemplateEnabled());
+            }
+            mAntifingerprintSynced = true;
             setApkLocales(mProjectConfig.getLocales());
             refreshApkServicesSummary();
             scanRuntimeDexLoads(file);
@@ -2834,6 +2850,22 @@ public class BuildActivity extends BaseActivity {
                 .subscribe(decision -> {
                     if (!decision.getCanBuild()) {
                         showTemplateUnavailableDialog(decision);
+                        return;
+                    }
+                    // Antifingerprint switch on + external plugin that does
+                    // not advertise the obfuscated template: the plugin
+                    // would silently package the plain template, so stop
+                    // here instead. The built-in builder gates itself.
+                    if (mAntifingerprintObfuscatedView.isChecked()
+                            && decision.getSource() != null
+                            && !decision.getSource().getBuiltIn()
+                            && !mBuildOptionCapabilities.getObfuscatedTemplate()) {
+                        new MaterialDialog.Builder(this)
+                                .title(R.string.text_prompt)
+                                .content(R.string.text_antifingerprint_plugin_unsupported)
+                                .positiveText(R.string.dialog_button_confirm)
+                                .positiveColorRes(R.color.dialog_button_default)
+                                .show();
                         return;
                     }
                     if (!decision.getRequiresUserConfirmation()) {
@@ -3167,6 +3199,12 @@ public class BuildActivity extends BaseActivity {
                 .setAccessibilityServiceDeclared(state.accessibilityService)
                 .setNotificationListenerServiceDeclared(state.notificationListenerService)
                 .setLocales(state.locales);
+        // Antifingerprint switch: apply the resident checkbox only once
+        // it was synced from the project (or explicitly toggled), never
+        // from the unchecked default over a hand-written project.json.
+        if (mAntifingerprintSynced || mAntifingerprintDirty) {
+            resolved.setObfuscatedTemplateEnabled(mAntifingerprintObfuscatedView.isChecked());
+        }
         resolved.setLaunchConfig(launchConfig);
         return resolved;
     }

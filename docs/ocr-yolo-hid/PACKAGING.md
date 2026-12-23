@@ -364,3 +364,33 @@ id」，不再是超集警告；全勾（或与模板恰好一致）无提示。
   可用，只勾子集时成功弹窗明示已按勾选裁剪与产出模板 id，产出包
   体积接近 §9 预期、未勾选调用抛 `FEATURE_NOT_INCLUDED`、未勾 HID
   的包无蓝牙权限。
+
+## 11. 减少特征：R8 混淆模板（antifingerprint）
+
+打包页「功能勾选」下方常驻「减少特征」区，勾选「混淆类名
+(R8 模板)」后，打包改用 R8 混淆过的 inrt 模板
+（`template-obfuscated.apk`，与明文 `template.apk` 并列内置于
+Runtime Kit universal 包），activity/service 等类名不再是可读的
+AutoJs6 名字。默认关；配置写入 project.json（手写同样生效）：
+
+```json
+"antifingerprint": { "obfuscatedTemplate": true }
+```
+
+- 包名、签名、版本号是使用者手动设置的身份字段，永不随机、
+  不改动；混淆只动内部类名。资源名、assets 路径、native 库名
+  不变（设计稿 PACKAGING-ANTIFINGERPRINT-DESIGN.md）。
+- 本体（app 风味）不混淆；只有 inrt 模板的
+  `releaseObfuscated` buildType 开 R8（minify + 混淆，资源不
+  收缩），keep 规则在 `app/proguard-rules-obfuscated.pro`。
+- 功能勾选裁剪对混淆模板同样生效；builder 按类名匹配删除的
+  少数组件（HID 两个组件、外部入口、Tile、输入法服务、Node
+  服务）在 keep 规则中保留原名，否则裁剪/改名会静默失效。
+- 脚本按类名引用 AutoJs6 类（`importClass` 等）在混淆包中
+  无法解析；脚本 API（ocr/yolov8Api/hidEvent/ime 等全局对象与
+  方法名）由 keep 规则保住。
+- 开关开启但 Runtime Kit 无混淆模板（旧本体/旧插件）时打包
+  直接报错，不静默回退明文模板。产出包的 project.json 不保留
+  `antifingerprint` 字段（不自曝）；源 project.json 保留。
+- 所有混淆包共用同一套混淆名（构建期 R8），不是每次打包
+  随机；这是特征收敛，不是反逆向/加固，脚本源码仍在包内。

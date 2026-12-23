@@ -24,4 +24,8 @@
     <string name="text_feature_selection_title">功能勾选 (OCR / YOLO / HID)</string>
     <string name="text_feature_selection_hint">勾选的功能会打进独立 APK, 未勾选的在打包时裁剪 (减小体积与权限); 都不勾产出最小包. 脚本调用了未勾选功能时打包前会再提示.</string>
     <string name="text_feature_packaging_precheck_continue_as_is">按现状打包</string>
+    <string name="text_antifingerprint_title">减少特征</string>
+    <string name="text_antifingerprint_obfuscated_template">混淆类名 (R8 模板)</string>
+    <string name="text_antifingerprint_hint">用 R8 混淆模板打包, activity/service 等类名不再是可读的 AutoJs6 名字. 包名、签名、版本号保持你手动设置的不变. 脚本里按类名引用 AutoJs6 类 (importClass) 在打包应用中将无法解析.</string>
+    <string name="text_antifingerprint_plugin_unsupported">减少特征 (混淆模板) 开关已开启, 但已安装的 APK Builder 插件不支持它, 会静默用明文模板打包. 请更新插件或关闭开关.</string>
 </resources>

@@ -51,6 +51,15 @@ val flavorNameApp = "app"
 val flavorNameInrt = "inrt"
 val buildTypeDebug = "debug"
 val buildTypeRelease = "release"
+
+// R8-obfuscated packaged-app template (docs/ocr-yolo-hid/
+// PACKAGING-ANTIFINGERPRINT-DESIGN.md): the inrt flavor built with this
+// build type ships as template-obfuscated.apk in the Runtime Kit next to
+// the plain template.apk, and the build page's antifingerprint switch
+// (project.json `antifingerprint.obfuscatedTemplate`, default off)
+// selects it at packaging time. The host (app flavor) is never
+// obfuscated: its variant of this build type is disabled below.
+val buildTypeReleaseObfuscated = "releaseObfuscated"
 val sdkLintVerification = providers.gradleProperty("autojs.sdk.lint.verify")
     .map { value ->
         value.trim().toBooleanStrictOrNull()
@@ -707,7 +716,12 @@ abstract class PackageBuiltInRuntimeKitTask : DefaultTask() {
     @TaskAction
     fun copyRuntimeKit() {
         val source = runtimeKitDirectory.get().asFile
-        listOf("template.apk", "runtime-kit.json", "default_key_store.bks").forEach { name ->
+        listOf(
+            "template.apk",
+            "template-obfuscated.apk",
+            "runtime-kit.json",
+            "default_key_store.bks",
+        ).forEach { name ->
             require(source.resolve(name).isFile) {
                 "Built-in Runtime Kit is missing $name under $source; " +
                     "run :app:generateRuntimeKit or build without " +
@@ -803,6 +817,27 @@ androidComponents {
                 packageBuiltInRuntimeKit,
                 PackageBuiltInRuntimeKitTask::outputDirectory,
             )
+        }
+    }
+}
+
+// The obfuscated build type exists only for the inrt template; the host
+// app flavor never ships obfuscated (its script/plugin surfaces rely on
+// stable class names), so its variant is disabled outright.
+androidComponents {
+    beforeVariants(
+        selector().withFlavor(flavorDimension to flavorNameApp).withBuildType(buildTypeReleaseObfuscated),
+    ) { variant ->
+        variant.enable = false
+    }
+}
+
+android {
+    sourceSets {
+        // Same release-only sources as the plain release build type
+        // (the LeakCanary no-op stub main code references).
+        getByName(buildTypeReleaseObfuscated) {
+            java.directories.add("src/release/java")
         }
     }
 }
@@ -1992,6 +2027,24 @@ android {
             proguardFiles(*proguardFiles)
             niceSigningConfig?.let { signingConfig = it }
         }
+
+        // Obfuscated inrt template only (see buildTypeReleaseObfuscated):
+        // R8 minify + class-name obfuscation with the dedicated keep rules
+        // in proguard-rules-obfuscated.pro (the plain rules keep
+        // org.autojs.autojs.** wholesale, which would defeat the point).
+        // Resources are not shrunk: resource names stay stable for the
+        // builder's arsc surgery and getIdentifier lookups.
+        create(buildTypeReleaseObfuscated) {
+            initWith(getByName(buildTypeRelease))
+            isMinifyEnabled = true
+            isShrinkResources = false
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules-obfuscated.pro",
+            )
+            matchingFallbacks += buildTypeRelease
+            niceSigningConfig?.let { signingConfig = it }
+        }
     }
 
     packaging {
@@ -2398,18 +2451,31 @@ val buildRuntimeKitDexCompilerAddon = tasks.register<JavaExec>("buildRuntimeKitD
 // Configured after AGP's own creation action, like l8DexDesugarLibAppReleaseAndroidTest above.
 // zh-CN: 与上面的 l8DexDesugarLibAppReleaseAndroidTest 一样, 在 AGP 自己的配置之后追加.
 afterEvaluate {
-    tasks.named<com.android.build.gradle.internal.tasks.L8DexDesugarLibTask>("l8DexDesugarLibInrtRelease").configure {
-        dependsOn(buildRuntimeKitDexCompilerAddon)
-        keepRulesConfigurations.addAll(
-            runtimeKitDexCompilerAddonDir.map { listOf(it.file("desugared-library-keep-rules.pro").asFile.readText()) },
-        )
+    // Both inrt release templates (plain and R8-obfuscated) must retain
+    // the desugared-library members the dex-compiler add-on calls.
+    listOf("l8DexDesugarLibInrtRelease", "l8DexDesugarLibInrtReleaseObfuscated").forEach { taskName ->
+        tasks.named<com.android.build.gradle.internal.tasks.L8DexDesugarLibTask>(taskName).configure {
+            dependsOn(buildRuntimeKitDexCompilerAddon)
+            keepRulesConfigurations.addAll(
+                runtimeKitDexCompilerAddonDir.map { listOf(it.file("desugared-library-keep-rules.pro").asFile.readText()) },
+            )
+        }
     }
 }
 
 tasks.register("generateRuntimeKit") {
     group = "build"
     description = "Builds the AutoJs6 Runtime Kit consumed by the standalone APK Builder template plugin."
-    dependsOn("assembleInrtRelease", "verifyInrtReleaseNativePageAlignment", buildRuntimeKitDexCompilerAddon)
+    dependsOn(
+        "assembleInrtRelease",
+        "verifyInrtReleaseNativePageAlignment",
+        // The R8-obfuscated twin template (antifingerprint switch); only
+        // the universal kit carries it, which is the kit the host embeds
+        // and the template plugin copies.
+        "assembleInrtReleaseObfuscated",
+        "verifyInrtReleaseObfuscatedNativePageAlignment",
+        buildRuntimeKitDexCompilerAddon,
+    )
 
     val runtimeKitVersionName = versions.appVersionName
     val runtimeKitVersionCode = versions.appVersionCode
@@ -2459,6 +2525,9 @@ tasks.register("generateRuntimeKit") {
             "outputs/apk/inrt/release/inrt-v$normalizedRuntimeKitVersion-$variant.apk"
         )
     }
+    val runtimeKitObfuscatedTemplateApk = layout.buildDirectory.file(
+        "outputs/apk/inrt/$buildTypeReleaseObfuscated/inrt-v$normalizedRuntimeKitVersion-universal.apk"
+    )
     val runtimeApiSourceRoots = listOf(
         rootDir.resolve("app/src/main/assets/declarations"),
         rootDir.resolve("app/src/main/assets/modules"),
@@ -2479,6 +2548,7 @@ tasks.register("generateRuntimeKit") {
     inputs.property("feature.templateId", featureTemplateId)
     inputs.property("feature.hid.transports", featureHidTransportsInTemplate.joinToString(","))
     inputs.files(runtimeKitTemplateApks.values)
+    inputs.file(runtimeKitObfuscatedTemplateApk)
     inputs.files(runtimeApiSourceRoots)
     inputs.file(projectDir.resolve("src/main/assets/default_key_store.bks"))
     inputs.dir(runtimeKitDexCompilerAddonDir).withPropertyName("dexCompilerAddon")
@@ -2565,6 +2635,25 @@ tasks.register("generateRuntimeKit") {
             templateApk.copyTo(templateOut, overwrite = true)
             val templateSha256 = templateOut.sha256String()
             kitDir.resolve("template.apk.sha256").writeText("$templateSha256\n", Charsets.UTF_8)
+
+            // R8-obfuscated twin template, universal kit only (the kit
+            // the host embeds and the template plugin copies). The
+            // per-ABI kits stay plain; a builder asked for the
+            // obfuscated template without this file must fail loudly
+            // instead of silently packaging the plain template.
+            val obfuscatedTemplateOut = if (variantSlug == "universal") {
+                val obfuscatedApk = runtimeKitObfuscatedTemplateApk.get().asFile
+                require(obfuscatedApk.isFile) {
+                    "Missing INRT obfuscated universal APK: $obfuscatedApk"
+                }
+                kitDir.resolve("template-obfuscated.apk").also { out ->
+                    obfuscatedApk.copyTo(out, overwrite = true)
+                    kitDir.resolve("template-obfuscated.apk.sha256")
+                        .writeText("${out.sha256String()}\n", Charsets.UTF_8)
+                }
+            } else {
+                null
+            }
 
             val defaultKeyStoreOut = kitDir.resolve("default_key_store.bks")
             defaultKeyStore.copyTo(defaultKeyStoreOut, overwrite = true)
@@ -2710,6 +2799,14 @@ tasks.register("generateRuntimeKit") {
                     appendLine("    \"features\": {\"ocr\": $featureOcrInTemplate, \"yolo\": $featureYoloInTemplate, \"hid\": $featureHidInTemplate},")
                     appendLine("    \"supportedAbis\": $supportedAbisJson")
                     appendLine("  },")
+                    if (obfuscatedTemplateOut != null) {
+                        appendLine("  \"obfuscatedTemplate\": {")
+                        appendLine("    \"fileName\": \"template-obfuscated.apk\",")
+                        appendLine("    \"sha256\": ${obfuscatedTemplateOut.sha256String().toJsonLiteral()},")
+                        appendLine("    \"sizeBytes\": ${obfuscatedTemplateOut.length()},")
+                        appendLine("    \"featureTemplateId\": ${featureTemplateId.toJsonLiteral()}")
+                        appendLine("  },")
+                    }
                     appendLine("  \"defaultKeyStore\": {")
                     appendLine("    \"fileName\": \"default_key_store.bks\",")
                     appendLine("    \"sha256\": ${defaultKeyStoreSha256.toJsonLiteral()},")
@@ -2927,6 +3024,10 @@ tasks.register("verifyAppReleaseBuiltInTemplate") {
                 val template = zip.getEntry("assets/runtime-kit/template.apk")
                 require(template != null && template.size != 0L) {
                     "$apk does not embed assets/runtime-kit/template.apk"
+                }
+                val obfuscatedTemplate = zip.getEntry("assets/runtime-kit/template-obfuscated.apk")
+                require(obfuscatedTemplate != null && obfuscatedTemplate.size != 0L) {
+                    "$apk does not embed assets/runtime-kit/template-obfuscated.apk"
                 }
                 require(zip.getEntry("assets/runtime-kit/default_key_store.bks") != null) {
                     "$apk does not embed assets/runtime-kit/default_key_store.bks"

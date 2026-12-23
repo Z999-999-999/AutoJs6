@@ -105,6 +105,8 @@ internal object BuiltInApkBuilder {
         val featureTemplateId: String,
         val templateSizeBytes: Long,
         val runtimeKitId: String?,
+        /** True when the kit also carries template-obfuscated.apk (antifingerprint switch). */
+        val obfuscatedTemplateAvailable: Boolean = false,
     )
 
     /**
@@ -129,10 +131,14 @@ internal object BuiltInApkBuilder {
             // asset set is incomplete and the plugin fallback should be used.
             appContext.assets.open(ApkBuilderTemplateAssets.TEMPLATE_APK_ASSET).use { }
             appContext.assets.open(ApkBuilderTemplateAssets.DEFAULT_KEY_STORE_ASSET).use { }
+            val obfuscatedTemplateAvailable = runCatching {
+                appContext.assets.open(ApkBuilderTemplateAssets.TEMPLATE_OBFUSCATED_APK_ASSET).use { }
+            }.isSuccess
             Info(
                 featureTemplateId = featureTemplateId,
                 templateSizeBytes = template?.optLong("sizeBytes", 0L) ?: 0L,
                 runtimeKitId = kit.optString("runtimeKitId").takeIf { it.isNotBlank() },
+                obfuscatedTemplateAvailable = obfuscatedTemplateAvailable,
             )
         }.onFailure {
             Log.w(TAG, "built-in APK builder template is unavailable", it)
@@ -165,6 +171,19 @@ internal object BuiltInApkBuilder {
             return RemoteApkBuildClient.BuildOutcome(
                 status = ApkBuildResult.STATUS_UNSUPPORTED,
                 errors = listOf(BuiltInTemplatePolicy.missingError(info.featureTemplateId, requested)),
+            )
+        }
+        // Antifingerprint switch on but this host's kit has no obfuscated
+        // template: fail loudly instead of silently packaging plain.
+        if (projectConfig.isObfuscatedTemplateEnabled && !info.obfuscatedTemplateAvailable) {
+            return RemoteApkBuildClient.BuildOutcome(
+                status = ApkBuildResult.STATUS_UNSUPPORTED,
+                errors = listOf(
+                    "The antifingerprint (obfuscated template) switch is on, but this " +
+                        "AutoJs6 build does not embed template-obfuscated.apk. Update " +
+                        "AutoJs6 or turn the switch off; packaging stopped instead of " +
+                        "silently using the plain template.",
+                ),
             )
         }
         val pruningNotice = BuiltInTemplatePolicy.pruningNotice(info.featureTemplateId, requested)

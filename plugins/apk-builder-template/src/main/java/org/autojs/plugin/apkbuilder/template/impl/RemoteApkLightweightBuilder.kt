@@ -45,6 +45,7 @@ class RemoteApkLightweightBuilder(
 
     fun build(): Output {
         val projectConfig = parseProjectConfig()
+        val obfuscatedTemplate = parseObfuscatedTemplate(projectConfig)
         val featureSelection = parseFeatureSelection()
         val pruningPlan = featureSelection?.let { selection ->
             FeatureTemplatePruning.plan(
@@ -58,7 +59,7 @@ class RemoteApkLightweightBuilder(
 
         ensureActive()
         progress(ApkBuildProgress(ApkBuildProgress.STEP_PREPARE, "Extracting template APK", buildDir.path))
-        unzipTemplate(buildDir)
+        unzipTemplate(buildDir, obfuscatedTemplate)
 
         ensureActive()
         progress(ApkBuildProgress(ApkBuildProgress.STEP_BUILD, "Copying remote build inputs", null))
@@ -101,6 +102,13 @@ class RemoteApkLightweightBuilder(
             warnings = arrayListOf(
                 "Remote APK build currently uses a lightweight plugin-side builder.",
             ).apply {
+                if (obfuscatedTemplate) {
+                    add(
+                        "Packaged with the R8-obfuscated template (antifingerprint): " +
+                            "class names are obfuscated; scripts referencing AutoJs6 " +
+                            "classes by name (importClass) will not resolve.",
+                    )
+                }
                 pruningPlan?.takeIf { it.prunesAnything }?.let { plan ->
                     add(
                         "Template pruned to the ticked feature selection " +
@@ -170,14 +178,48 @@ class RemoteApkLightweightBuilder(
         }
     }
 
-    private fun unzipTemplate(targetDir: File) {
+    /**
+     * The antifingerprint switch (project.json
+     * `antifingerprint.obfuscatedTemplate`, default off): package from
+     * the R8-obfuscated twin template instead of the plain one. Read
+     * from the request project config, which the host serializes from
+     * the modeled ProjectConfig field; older hosts never send it and
+     * keep packaging the plain template exactly as before.
+     */
+    private fun parseObfuscatedTemplate(projectConfig: RemoteProjectConfig): Boolean =
+        projectConfig.json.optJSONObject(KEY_ANTIFINGERPRINT)
+            ?.optBoolean(KEY_OBFUSCATED_TEMPLATE, false)
+            ?: false
+
+    private fun unzipTemplate(targetDir: File, obfuscatedTemplate: Boolean) {
         if (targetDir.exists()) {
             targetDir.deleteRecursively()
         }
         if (!targetDir.mkdirs()) {
             throw IOException("Failed to create APK build directory: ${targetDir.path}")
         }
-        ZipInputStream(appContext.assets.open(TEMPLATE_APK_ASSET).buffered(BUFFER_SIZE)).use { zip ->
+        val templateAsset = if (obfuscatedTemplate) {
+            ApkBuilderTemplateAssets.TEMPLATE_OBFUSCATED_APK_ASSET
+        } else {
+            TEMPLATE_APK_ASSET
+        }
+        val templateStream = try {
+            appContext.assets.open(templateAsset)
+        } catch (error: IOException) {
+            // Never silently fall back to the plain template: the user
+            // explicitly asked for reduced fingerprinting.
+            throw IOException(
+                if (obfuscatedTemplate) {
+                    "The obfuscated template is not available in this Runtime Kit " +
+                        "($templateAsset missing). Update AutoJs6 / the APK Builder " +
+                        "template plugin, or turn off the antifingerprint switch."
+                } else {
+                    "Template APK asset is missing: $templateAsset"
+                },
+                error,
+            )
+        }
+        ZipInputStream(templateStream.buffered(BUFFER_SIZE)).use { zip ->
             val canonicalRoot = targetDir.canonicalFile
             while (true) {
                 val entry = zip.nextEntry ?: break
@@ -356,6 +398,12 @@ class RemoteApkLightweightBuilder(
         // exact selection that was pruned to; without a selection extra
         // (older host) the packaged config stays as it was.
         featureSelection?.let { projectConfig.json.put(KEY_FEATURES, it.json) }
+        // The antifingerprint switch is a packaging-time choice, not a
+        // runtime one: strip it from the packaged project.json so the
+        // output does not advertise that it was obfuscated on purpose.
+        // The source project keeps it (the host merges only build info
+        // back into the original config).
+        projectConfig.json.remove(KEY_ANTIFINGERPRINT)
         return projectConfig.json.toString(2)
     }
 
@@ -753,6 +801,8 @@ class RemoteApkLightweightBuilder(
         private const val KEY_LAUNCH_CONFIG = "launchConfig"
         private const val KEY_SPLASH_VISIBLE = "splashVisible"
         private const val KEY_FEATURES = "features"
+        private const val KEY_ANTIFINGERPRINT = "antifingerprint"
+        private const val KEY_OBFUSCATED_TEMPLATE = "obfuscatedTemplate"
         private const val KEY_ENABLED = "enabled"
         private const val KEY_TRANSPORTS = "transports"
         private const val KEY_BUILD = "build"

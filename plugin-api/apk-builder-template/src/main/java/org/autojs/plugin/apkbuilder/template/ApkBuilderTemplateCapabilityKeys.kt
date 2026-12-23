@@ -44,4 +44,14 @@ object ApkBuilderTemplateCapabilityKeys {
      * zh-CN: Runtime Kit 带有 DEX 编译器附加件, `projectConfigJson.libs` 选中 "Runtime DEX Compilation" 时并入 (P2.4 / P2.6, D3, S3).
      */
     const val SUPPORTS_DEX_COMPILER_ADDON = "supportsDexCompilerAddon"
+
+    /**
+     * The Runtime Kit carries the R8-obfuscated twin template and the builder selects it when
+     * `projectConfigJson.antifingerprint.obfuscatedTemplate` is true (antifingerprint switch).
+     * An older plugin ignores the field and packages the plain template, so the host must refuse
+     * to build with the switch on instead of silently shipping unobfuscated.
+     * zh-CN: Runtime Kit 带有 R8 混淆模板, 且构建器在 antifingerprint 开关开启时选用它;
+     * 旧插件会忽略该字段用明文模板, 宿主必须拒绝打包而不是静默产出未混淆包.
+     */
+    const val SUPPORTS_OBFUSCATED_TEMPLATE = "supportsObfuscatedTemplate"
 }
