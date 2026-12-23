@@ -153,6 +153,14 @@ object CloudRuntime {
             deviceInfoProvider = { deviceInfo(ctx) },
             listener = object : CloudClient.Listener {
                 override fun onRegistered(registered: CloudProtocol.Registered) {
+                    if (registered.deviceToken.isNotEmpty()) {
+                        // Pairing / renewal / legacy migration: save
+                        // device token, pairing code no longer needed.
+                        CloudSettings.saveDeviceToken(
+                            ctx, registered.deviceToken,
+                            registered.owner, registered.tokenExpiresAt,
+                        )
+                    }
                     flushOutbound()
                     // Report tasks interrupted by process death and
                     // the currently running task, so the center's
@@ -177,6 +185,14 @@ object CloudRuntime {
 
                 override fun onStopTask(taskId: String) {
                     runner.stopTask(taskId)
+                }
+
+                override fun onAuthError(code: String, message: String) {
+                    if (code == "TOKEN_REVOKED" || code == "TOKEN_EXPIRED") {
+                        CloudSettings.clearDeviceToken(ctx)
+                    }
+                    stateDetail = "需要重新配对：$message"
+                    notifyObservers()
                 }
 
                 override fun onStateChanged(state: CloudClient.State, detail: String) {
@@ -208,6 +224,12 @@ object CloudRuntime {
             screenWidth = width,
             screenHeight = height,
             imeDefault = host?.imeDefault?.invoke() ?: false,
+            pairingCode = if (CloudSettings.loadDeviceToken(context).isEmpty()) {
+                settings.pairingCode
+            } else {
+                ""
+            },
+            deviceToken = CloudSettings.loadDeviceToken(context),
         )
     }
 
