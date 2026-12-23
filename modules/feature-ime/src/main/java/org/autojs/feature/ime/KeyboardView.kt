@@ -9,6 +9,7 @@ import android.view.View
 import android.widget.Button
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 
 /**
@@ -29,6 +30,12 @@ class KeyboardView(context: Context) : LinearLayout(context) {
         fun onSpace()
         fun onEnter()
         fun onCandidate(word: String)
+
+        /** Clipboard panel: tap an entry to commit it. */
+        fun onClipboardCommit(text: String)
+        fun onClipboardPin(text: String, pinned: Boolean)
+        fun onClipboardDelete(text: String)
+        fun onClipboardClear()
     }
 
     var listener: Listener? = null
@@ -36,6 +43,12 @@ class KeyboardView(context: Context) : LinearLayout(context) {
     private val candidateBar: LinearLayout
     private val composingLabel: TextView
     private val keyRows: LinearLayout
+    private val clipboardPanel: LinearLayout
+    private val clipboardList: LinearLayout
+    private val clipboardToggle: Button
+
+    var clipboardShown: Boolean = false
+        private set
 
     private enum class Page { PINYIN, ENGLISH, SYMBOLS }
 
@@ -68,11 +81,112 @@ class KeyboardView(context: Context) : LinearLayout(context) {
             },
             LayoutParams(0, dp(44), 1f),
         )
+        // Toolbar entry for the clipboard panel (Sogou-style).
+        clipboardToggle = Button(context).apply {
+            text = "剪贴板"
+            textSize = 14f
+            isAllCaps = false
+            background = null
+            setTextColor(Color.rgb(0x1A, 0x73, 0xE8))
+            setPadding(dp(8), 0, dp(8), 0)
+            setOnClickListener { showClipboard(!clipboardShown) }
+        }
+        bar.addView(clipboardToggle)
         addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, dp(44)))
 
         keyRows = LinearLayout(context).apply { orientation = VERTICAL }
         addView(keyRows)
+
+        // Clipboard panel replaces the key rows while shown.
+        clipboardList = LinearLayout(context).apply { orientation = VERTICAL }
+        clipboardPanel = LinearLayout(context).apply {
+            orientation = VERTICAL
+            visibility = GONE
+            val header = LinearLayout(context).apply {
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            header.addView(panelButton("⌨ 键盘") { showClipboard(false) })
+            header.addView(
+                TextView(context).apply {
+                    text = "剪贴板（点选上屏，置顶为常用短语）"
+                    textSize = 13f
+                    setTextColor(Color.rgb(0x5F, 0x63, 0x68))
+                },
+                LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f),
+            )
+            header.addView(panelButton("清空历史") { listener?.onClipboardClear() })
+            addView(header, LayoutParams(LayoutParams.MATCH_PARENT, dp(40)))
+            addView(
+                ScrollView(context).apply { addView(clipboardList) },
+                LayoutParams(LayoutParams.MATCH_PARENT, dp(216)),
+            )
+        }
+        addView(clipboardPanel)
         rebuildKeys()
+    }
+
+    private fun panelButton(label: String, onClick: () -> Unit): Button =
+        Button(context).apply {
+            text = label
+            textSize = 14f
+            isAllCaps = false
+            background = null
+            setTextColor(Color.rgb(0x1A, 0x73, 0xE8))
+            setPadding(dp(8), 0, dp(8), 0)
+            setOnClickListener { onClick() }
+        }
+
+    fun showClipboard(show: Boolean) {
+        clipboardShown = show
+        clipboardPanel.visibility = if (show) VISIBLE else GONE
+        keyRows.visibility = if (show) GONE else VISIBLE
+        clipboardToggle.text = if (show) "键盘" else "剪贴板"
+    }
+
+    /** Renders clipboard entries; pinned entries carry a 📌 marker. */
+    fun setClipboardEntries(entries: List<ClipboardEntry>) {
+        clipboardList.removeAllViews()
+        if (entries.isEmpty()) {
+            clipboardList.addView(
+                TextView(context).apply {
+                    text = "暂无剪贴板记录，复制文字后会出现在这里"
+                    textSize = 14f
+                    setTextColor(Color.rgb(0x5F, 0x63, 0x68))
+                    setPadding(dp(12), dp(16), dp(12), dp(16))
+                },
+            )
+            return
+        }
+        for (entry in entries) {
+            val row = LinearLayout(context).apply {
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundColor(Color.WHITE)
+                val m = dp(4)
+                layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, dp(48))
+                    .apply { setMargins(m, m, m, 0) }
+            }
+            row.addView(
+                TextView(context).apply {
+                    text = (if (entry.pinned) "📌 " else "") + entry.text
+                    textSize = 15f
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setTextColor(Color.rgb(0x20, 0x21, 0x24))
+                    setPadding(dp(10), 0, dp(6), 0)
+                    setOnClickListener { listener?.onClipboardCommit(entry.text) }
+                },
+                LayoutParams(0, LayoutParams.MATCH_PARENT, 1f),
+            )
+            row.addView(panelButton(if (entry.pinned) "取消置顶" else "置顶") {
+                listener?.onClipboardPin(entry.text, !entry.pinned)
+            })
+            row.addView(panelButton("删除") {
+                listener?.onClipboardDelete(entry.text)
+            })
+            clipboardList.addView(row)
+        }
     }
 
     fun setComposing(text: String) {

@@ -1,5 +1,8 @@
 package org.autojs.feature.ime
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.inputmethodservice.InputMethodService
 import android.os.Handler
 import android.os.Looper
@@ -29,10 +32,37 @@ class AutoJsImeService : InputMethodService(), ImeInputTarget, KeyboardView.List
     private var engine: PinyinEngine? = null
     private val composing = StringBuilder()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private lateinit var clipboardStore: ClipboardStore
+    private var clipboardManager: ClipboardManager? = null
+
+    /**
+     * Records copied text into the clipboard history. As the default
+     * IME this service may read the primary clip on change (Android
+     * 10+ restricts clipboard reads to the focused app / default IME).
+     * Recording runs in both modes; the panel only shows in normal mode.
+     */
+    private val clipChangedListener =
+        ClipboardManager.OnPrimaryClipChangedListener {
+            val text = runCatching {
+                clipboardManager?.primaryClip
+                    ?.takeIf { it.itemCount > 0 }
+                    ?.getItemAt(0)?.coerceToText(this)?.toString()
+            }.getOrNull() ?: return@OnPrimaryClipChangedListener
+            if (clipboardStore.history.add(text, System.currentTimeMillis())) {
+                clipboardStore.save()
+                refreshClipboardPanel()
+            }
+        }
 
     override fun onCreate() {
         super.onCreate()
         ImeController.registerTarget(this)
+        clipboardStore = ClipboardStore(this)
+        clipboardManager =
+            getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboardManager?.addPrimaryClipChangedListener(clipChangedListener)
+        // Seed with whatever is already on the clipboard.
+        clipChangedListener.onPrimaryClipChanged()
         // Load the dictionary off the main thread; typing before it is
         // ready simply shows no candidates for a moment.
         Executors.newSingleThreadExecutor().execute {
@@ -47,6 +77,7 @@ class AutoJsImeService : InputMethodService(), ImeInputTarget, KeyboardView.List
     }
 
     override fun onDestroy() {
+        clipboardManager?.removePrimaryClipChangedListener(clipChangedListener)
         ImeController.registerTarget(null)
         super.onDestroy()
     }
@@ -78,15 +109,16 @@ class AutoJsImeService : InputMethodService(), ImeInputTarget, KeyboardView.List
     override fun onScriptModeChanged(scriptMode: Boolean) {
         mainHandler.post {
             composing.clear()
-            if (scriptMode) {
-                requestHideSelf(0)
-            }
+            keyboardView?.showClipboard(false)
+            // Always collapse: entering script mode must not cover the
+            // screen, and restoring normal mode at script end must not
+            // pop the keyboard back up over the app (the next field tap
+            // shows it again naturally).
+            runCatching { requestHideSelf(0) }
             // Rebuild the input view so the next field tap uses the new
             // mode; setInputView also swaps a currently shown keyboard.
             runCatching { setInputView(onCreateInputView()) }
-            if (!scriptMode) {
-                runCatching { requestShowSelf(0) }
-            }
+            runCatching { requestHideSelf(0) }
         }
     }
 
@@ -94,7 +126,48 @@ class AutoJsImeService : InputMethodService(), ImeInputTarget, KeyboardView.List
         keyboardView ?: KeyboardView(this).also {
             it.listener = this
             keyboardView = it
+            refreshClipboardPanel()
         }
+
+    private fun refreshClipboardPanel() {
+        keyboardView?.setClipboardEntries(clipboardStore.history.entries())
+    }
+
+    // ---- clipboard panel ---------------------------------------------------
+
+    override fun onClipboardCommit(text: String) {
+        val ic = currentInputConnection ?: return
+        composing.clear()
+        ic.finishComposingText()
+        ic.commitText(text, 1)
+        // Keep the system clipboard in sync with the picked entry.
+        runCatching {
+            clipboardManager?.setPrimaryClip(ClipData.newPlainText("autojs-ime", text))
+        }
+        keyboardView?.showClipboard(false)
+        refreshCandidates()
+    }
+
+    override fun onClipboardPin(text: String, pinned: Boolean) {
+        if (clipboardStore.history.setPinned(text, pinned, System.currentTimeMillis())) {
+            clipboardStore.save()
+            refreshClipboardPanel()
+        }
+    }
+
+    override fun onClipboardDelete(text: String) {
+        if (clipboardStore.history.delete(text)) {
+            clipboardStore.save()
+            refreshClipboardPanel()
+        }
+    }
+
+    override fun onClipboardClear() {
+        if (clipboardStore.history.clearHistory()) {
+            clipboardStore.save()
+            refreshClipboardPanel()
+        }
+    }
 
     // ---- normal-mode typing ------------------------------------------------
 
