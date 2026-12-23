@@ -39,6 +39,16 @@ data class CloudConnectionSettings(
     /** One-time pairing code (配对码); exchanged for a device token on first register, then cleared. Last param keeps Java positional callers compatible. */
     val pairingCode: String = "",
 ) {
+    /** Java callers (BuildActivity) predate pairingCode; Kotlin defaults are invisible to Java. */
+    constructor(
+        serverUrl: String, token: String, deviceName: String, group: String,
+        autoStart: Boolean, bootStart: Boolean, foregroundService: Boolean,
+        heartbeatMs: Long,
+    ) : this(
+        serverUrl, token, deviceName, group,
+        autoStart, bootStart, foregroundService, heartbeatMs, "",
+    )
+
     /** True when there is somewhere to connect to. */
     val isConfigured: Boolean get() = serverUrl.isNotBlank()
 
