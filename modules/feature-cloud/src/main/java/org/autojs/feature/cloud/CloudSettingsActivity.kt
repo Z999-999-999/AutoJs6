@@ -241,14 +241,12 @@ class CloudSettingsActivity : Activity() {
             setOnClickListener { settingsDialog?.dismiss() }
         })
         settingsRoot.addView(drawerHeader)
-        val mainRoot = root
         // From here on, "root" additions for settings go to the drawer.
-        @Suppress("NAME_SHADOWING") val root = settingsRoot
 
         val settings = CloudSettings.loadEffective(this)
         val preset = CloudSettings.loadPreset(this)
         val user = CloudSettings.loadUser(this)
-        root.addView(label(
+        settingsRoot.addView(label(
             when {
                 user != null -> "当前设置来源：本机保存（覆盖打包预设）"
                 preset != null -> "当前设置来源：打包预设（修改保存后以本机为准）"
@@ -256,15 +254,15 @@ class CloudSettingsActivity : Activity() {
             } + "\n设备 ID：" + CloudSettings.deviceId(this),
         ))
 
-        root.addView(label("中控地址（手机端发起连接）"))
+        settingsRoot.addView(label("中控地址（手机端发起连接）"))
         serverUrlInput = input("ws://172.16.100.211:8766").apply {
             setText(settings.serverUrl)
         }
-        root.addView(serverUrlInput)
+        settingsRoot.addView(serverUrlInput)
 
         val pairedOwner = CloudSettings.pairedOwner(this)
         val hasDeviceToken = CloudSettings.loadDeviceToken(this).isNotEmpty()
-        root.addView(label(
+        settingsRoot.addView(label(
             if (hasDeviceToken) {
                 "已配对" + (if (pairedOwner.isNotEmpty()) "（用户 $pairedOwner）" else "") +
                     "，设备 token 自动续期，无需再填配对码"
@@ -272,10 +270,10 @@ class CloudSettingsActivity : Activity() {
                 "未配对：在中控面板生成配对码后填入"
             },
         ))
-        root.addView(label("配对码（首次配对/换用户后台时填）"))
+        settingsRoot.addView(label("配对码（首次配对/换用户后台时填）"))
         pairingInput = input("如 AB3K9XYZ").apply { setText(settings.pairingCode) }
-        root.addView(pairingInput)
-        root.addView(Button(this).apply {
+        settingsRoot.addView(pairingInput)
+        settingsRoot.addView(Button(this).apply {
             text = "重新配对（清除本机设备 token）"
             background = rounded(COLOR_INPUT_BG, dp(10))
             setTextColor(COLOR_PRIMARY)
@@ -290,37 +288,37 @@ class CloudSettingsActivity : Activity() {
             }
         })
 
-        root.addView(label("高级：旧共享 Token（可空，兼容旧方式）"))
+        settingsRoot.addView(label("高级：旧共享 Token（可空，兼容旧方式）"))
         tokenInput = input("token").apply { setText(settings.token) }
-        root.addView(tokenInput)
+        settingsRoot.addView(tokenInput)
 
-        root.addView(label("设备名（可空，默认型号+后缀）"))
+        settingsRoot.addView(label("设备名（可空，默认型号+后缀）"))
         deviceNameInput = input(CloudSettings.defaultDeviceName(this)).apply {
             setText(settings.deviceName)
         }
-        root.addView(deviceNameInput)
+        settingsRoot.addView(deviceNameInput)
 
-        root.addView(label("分组（可空，如 douyin-a）"))
+        settingsRoot.addView(label("分组（可空，如 douyin-a）"))
         groupInput = input("group").apply { setText(settings.group) }
-        root.addView(groupInput)
+        settingsRoot.addView(groupInput)
 
-        root.addView(label("心跳间隔 ms（5000–120000，默认 15000）"))
+        settingsRoot.addView(label("心跳间隔 ms（5000–120000，默认 15000）"))
         heartbeatInput = input("15000").apply {
             setText(settings.heartbeatMs.toString())
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
         }
-        root.addView(heartbeatInput)
+        settingsRoot.addView(heartbeatInput)
 
         autoStartCheck = check("应用启动自动连接").apply { isChecked = settings.autoStart }
-        root.addView(autoStartCheck)
+        settingsRoot.addView(autoStartCheck)
         bootStartCheck = check("开机自动连接（首次安装需手动打开一次应用）").apply {
             isChecked = settings.bootStart
         }
-        root.addView(bootStartCheck)
+        settingsRoot.addView(bootStartCheck)
         foregroundCheck = check("前台服务保活（常驻通知，推荐）").apply {
             isChecked = settings.foregroundService
         }
-        root.addView(foregroundCheck)
+        settingsRoot.addView(foregroundCheck)
 
         connectButton = Button(this).apply {
             text = "保存并连接"
@@ -335,8 +333,8 @@ class CloudSettingsActivity : Activity() {
             ).apply { topMargin = dp(20) }
             setOnClickListener { saveAndConnect() }
         }
-        root.addView(connectButton)
-        root.addView(Button(this).apply {
+        settingsRoot.addView(connectButton)
+        settingsRoot.addView(Button(this).apply {
             text = "断开连接"
             background = rounded(COLOR_INPUT_BG, dp(10))
             setTextColor(COLOR_PRIMARY)
@@ -346,14 +344,14 @@ class CloudSettingsActivity : Activity() {
             }
         })
 
-        root.addView(Button(this).apply {
+        settingsRoot.addView(Button(this).apply {
             text = "忽略电池优化（长驻推荐）"
             background = rounded(COLOR_INPUT_BG, dp(10))
             setTextColor(COLOR_PRIMARY)
             setOnClickListener { requestIgnoreBatteryOptimizations() }
         })
 
-        root.addView(label(
+        settingsRoot.addView(label(
             "说明：连接后中控可下发 JS 任务在本机串行执行；" +
                 "手动断开后自动/开机连接暂停，直到再次手动连接。",
         ))
@@ -365,7 +363,7 @@ class CloudSettingsActivity : Activity() {
         window.setSoftInputMode(
             WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
         )
-        setContentView(mainRoot)
+        setContentView(root)
         requestNotificationPermissionIfNeeded()
     }
 
