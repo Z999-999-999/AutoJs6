@@ -2486,30 +2486,25 @@ afterEvaluate {
 // 2. lintVitalAnalyzeInrtReleaseObfuscated crashes inside lint itself
 //    (findFirCompiledSymbol on the new build type's source set); the plain
 //    release variant already runs lint vital, so skip it for the twin.
-// Filter in doFirst (execution time, right before the R8 worker reads its
-// inputs) and log what was found: filtering at taskGraph.whenReady did not
-// take effect (CI runs 51298273776, 51306008809).
-tasks.matching { it.name == "minifyInrtReleaseObfuscatedWithR8" }.configureEach {
-    doFirst {
-        val task = this
-        task.javaClass.methods
-            .filter {
-                it.parameterCount == 0 && it.name.startsWith("get") &&
-                    listOf("classpath", "boot", "referenced", "library", "compile")
-                        .any { key -> it.name.contains(key, ignoreCase = true) }
+// referencedClasses is final at execution time (CI run 51313136608), so
+// filter it in afterEvaluate, before the task graph finalizes inputs.
+// Diagnostic from that run: getReferencedClasses files=30 with the
+// generated gradle-api jar among them; getBootClasspath has none.
+afterEvaluate {
+    tasks.named("minifyInrtReleaseObfuscatedWithR8").configure {
+        val getter = javaClass.methods.firstOrNull {
+            it.name == "getReferencedClasses" && it.parameterCount == 0
+        }
+        val value = getter?.let { runCatching { it.invoke(this) }.getOrNull() }
+        if (value is org.gradle.api.file.ConfigurableFileCollection) {
+            val gradleApi = value.files.filter { it.name.startsWith("gradle-api") }
+            logger.lifecycle(
+                "R8 referencedClasses filter: files=${value.files.size} gradleApi=$gradleApi",
+            )
+            if (gradleApi.isNotEmpty()) {
+                value.setFrom(value.files.filter { !it.name.startsWith("gradle-api") })
             }
-            .forEach { getter ->
-                val value = runCatching { getter.invoke(task) }.getOrNull()
-                if (value is org.gradle.api.file.ConfigurableFileCollection) {
-                    val gradleApi = value.files.filter { it.name.startsWith("gradle-api") }
-                    logger.lifecycle(
-                        "R8 classpath filter: ${getter.name} files=${value.files.size} gradleApi=$gradleApi",
-                    )
-                    if (gradleApi.isNotEmpty()) {
-                        value.setFrom(value.files.filter { !it.name.startsWith("gradle-api") })
-                    }
-                }
-            }
+        }
     }
 }
 tasks.matching { it.name.startsWith("lintVital") && it.name.endsWith("InrtReleaseObfuscated") }
