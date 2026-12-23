@@ -104,6 +104,8 @@ object CloudProtocol {
         val screenHeight: Int,
         /** True when the built-in IME is the system default input method. */
         val imeDefault: Boolean,
+        val pairingCode: String = "",
+        val deviceToken: String = "",
     )
 
     fun deviceRegisterPayload(info: DeviceInfo): Map<String, Any?> = linkedMapOf(
@@ -116,6 +118,8 @@ object CloudProtocol {
         "androidVersion" to info.androidVersion,
         "screen" to linkedMapOf("width" to info.screenWidth, "height" to info.screenHeight),
         "imeDefault" to info.imeDefault,
+        "pairingCode" to info.pairingCode,
+        "deviceToken" to info.deviceToken,
     )
 
     fun taskAckPayload(taskId: String, accepted: Boolean, reason: String?): Map<String, Any?> =
@@ -163,12 +167,20 @@ object CloudProtocol {
         val sessionId: String,
         val serverTime: Long,
         val pendingTasks: Int,
+        val deviceToken: String = "",
+        val tokenExpiresAt: Long = 0L,
+        val owner: String = "",
+        val authMode: String = "",
     )
 
     fun parseRegistered(payload: Map<String, Any?>): Registered = Registered(
         sessionId = CloudJson.stringOf(payload, "sessionId") ?: "",
         serverTime = CloudJson.longOf(payload, "serverTime") ?: 0L,
         pendingTasks = (CloudJson.longOf(payload, "pendingTasks") ?: 0L).toInt(),
+        deviceToken = CloudJson.stringOf(payload, "deviceToken") ?: "",
+        tokenExpiresAt = CloudJson.longOf(payload, "tokenExpiresAt") ?: 0L,
+        owner = CloudJson.stringOf(payload, "owner") ?: "",
+        authMode = CloudJson.stringOf(payload, "authMode") ?: "",
     )
 
     /**
