@@ -33,6 +33,7 @@ object CloudSettings {
         return CloudConnectionSettings(
             serverUrl = p.getString("serverUrl", "") ?: "",
             token = p.getString("token", "") ?: "",
+            pairingCode = p.getString("pairingCode", "") ?: "",
             deviceName = p.getString("deviceName", "") ?: "",
             group = p.getString("group", "") ?: "",
             autoStart = p.getBoolean("autoStart", true),
@@ -51,6 +52,7 @@ object CloudSettings {
             .putBoolean(KEY_SAVED, true)
             .putString("serverUrl", settings.serverUrl.trim())
             .putString("token", settings.token.trim())
+            .putString("pairingCode", settings.pairingCode.trim().uppercase())
             .putString("deviceName", settings.deviceName.trim())
             .putString("group", settings.group.trim())
             .putBoolean("autoStart", settings.autoStart)
@@ -81,6 +83,31 @@ object CloudSettings {
      * connects again manually, so "disconnect" is not undone by the
      * next process start.
      */
+    /** Per-device token minted by pairing; auto-renewed, never hand-typed. */
+    fun loadDeviceToken(context: Context): String =
+        prefs(context).getString("deviceToken", "") ?: ""
+
+    fun saveDeviceToken(context: Context, token: String, owner: String,
+                        expiresAtMs: Long) {
+        prefs(context).edit()
+            .putString("deviceToken", token)
+            .putString("pairedOwner", owner)
+            .putLong("deviceTokenExpiresAt", expiresAtMs)
+            .putString("pairingCode", "")
+            .apply()
+    }
+
+    fun clearDeviceToken(context: Context) {
+        prefs(context).edit().remove("deviceToken")
+            .remove("pairedOwner").remove("deviceTokenExpiresAt").apply()
+    }
+
+    fun pairedOwner(context: Context): String =
+        prefs(context).getString("pairedOwner", "") ?: ""
+
+    fun deviceTokenExpiresAt(context: Context): Long =
+        prefs(context).getLong("deviceTokenExpiresAt", 0L)
+
     fun isManualStop(context: Context): Boolean =
         prefs(context).getBoolean(KEY_MANUAL_STOP, false)
 
