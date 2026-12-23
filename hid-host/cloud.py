@@ -158,10 +158,10 @@ class _Task:
                  "status", "progress", "message", "result",
                  "created_at", "updated_at", "dispatched_at",
                  "ack_accepted", "ack_reason", "stop_requested",
-                 "logs", "log_seq", "history")
+                 "logs", "log_seq", "history", "schedule")
 
     def __init__(self, task_id, device_id, name, source, params,
-                 requires, timeout_ms, expire_at, created_at):
+                 requires, timeout_ms, expire_at, created_at, schedule=None):
         self.task_id = task_id
         self.device_id = device_id
         self.name = name
@@ -185,6 +185,7 @@ class _Task:
         self.logs = collections.deque(maxlen=MAX_LOG_LINES_PER_TASK)
         self.log_seq = 0
         self.history = []                   # [{status, at, message}]
+        self.schedule = dict(schedule) if isinstance(schedule, dict) else {}
 
 
 class _Connection:
@@ -770,7 +771,7 @@ class CloudManager:
     def dispatch(self, name, source, params=None, requires=None,
                  timeout_ms=None, expire_at=None, device_id=None,
                  device_ids=None, group=None, all_devices=False,
-                 task_id=None) -> dict:
+                 task_id=None, schedule=None) -> dict:
         """Create (idempotently) and deliver a task per target device.
 
         Target is exactly one of device_id / device_ids / group /
@@ -812,7 +813,7 @@ class CloudManager:
                     continue
                 task = _Task(task_id, dev.device_id, name, source,
                              params, requires, timeout_ms, expire_at,
-                             now)
+                             now, schedule=schedule)
                 self._tasks[(dev.device_id, task_id)] = task
                 missing = [r for r in requires
                            if dev.capabilities
@@ -890,7 +891,8 @@ class CloudManager:
                        "sha256": task.sha256},
             "params": task.params, "requires": task.requires,
             "timeoutMs": task.timeout_ms,
-            "expireAt": task.expire_at}), task))
+            "expireAt": task.expire_at,
+            "schedule": task.schedule}), task))
 
     def stop_task(self, task_id, device_id=None) -> dict:
         """Remote stop.  Pending (never sent) tasks stop in place;
@@ -1072,6 +1074,7 @@ class CloudManager:
             "ackReason": task.ack_reason,
             "stopRequested": task.stop_requested,
             "logCount": task.log_seq,
+            "schedule": dict(task.schedule),
             "history": list(task.history),
         }
 
