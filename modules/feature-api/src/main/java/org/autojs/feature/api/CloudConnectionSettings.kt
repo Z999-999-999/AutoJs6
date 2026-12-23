@@ -20,8 +20,6 @@ data class CloudConnectionSettings(
     val serverUrl: String = "",
     /** Handshake token, sent as `?token=` on the connect URL. Empty = no token (trusted LAN only). */
     val token: String = "",
-    /** One-time pairing code (配对码); exchanged for a device token on first register, then cleared. */
-    val pairingCode: String = "",
     /** Display name reported at registration; empty = device model + id suffix. */
     val deviceName: String = "",
     /** Single group label for batch assignment, e.g. "douyin-a". Empty = ungrouped. */
@@ -38,6 +36,8 @@ data class CloudConnectionSettings(
     val foregroundService: Boolean = true,
     /** Application-level ping interval; the center marks the device offline after ~3 missed beats. */
     val heartbeatMs: Long = DEFAULT_HEARTBEAT_MS,
+    /** One-time pairing code (配对码); exchanged for a device token on first register, then cleared. Last param keeps Java positional callers compatible. */
+    val pairingCode: String = "",
 ) {
     /** True when there is somewhere to connect to. */
     val isConfigured: Boolean get() = serverUrl.isNotBlank()
