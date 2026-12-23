@@ -195,6 +195,31 @@ class CloudProtocolTest {
         assertEquals(1798000000000.0, parsed["big"])
     }
 
+    @Test
+    fun pairingRegisterAndRegisteredParse() {
+        val payload = CloudProtocol.deviceRegisterPayload(
+            CloudProtocol.DeviceInfo(
+                deviceId = "dev-1", deviceName = "n", group = "g",
+                capabilities = listOf("cloud"), appVersion = "1",
+                model = "M", androidVersion = "13",
+                screenWidth = 1080, screenHeight = 2400,
+                imeDefault = true, pairingCode = "AB3K9XYZ",
+            ),
+        )
+        assertEquals("AB3K9XYZ", payload["pairingCode"])
+        val registered = CloudProtocol.parseRegistered(
+            mapOf(
+                "sessionId" to "s", "serverTime" to 1L,
+                "pendingTasks" to 0L, "deviceToken" to "dt",
+                "tokenExpiresAt" to 2L, "owner" to "alice",
+                "authMode" to "paired",
+            ),
+        )
+        assertEquals("dt", registered.deviceToken)
+        assertEquals("alice", registered.owner)
+        assertEquals("paired", registered.authMode)
+    }
+
     private fun task(
         scriptMode: String = "inline",
         source: String = "log('hi')",
