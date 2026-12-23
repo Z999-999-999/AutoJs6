@@ -44,7 +44,7 @@ activity org.autojs.autojs.runtime.api.modules.feature.HidConnectionActivity # H
 receiver org.autojs.autojs.runtime.api.modules.feature.HidAccessoryReceiver actions=android.hardware.usb.action.USB_ACCESSORY_ATTACHED # HID usb transport AOA auto-connect in packaged apps (hid ticked with usb transport; full ocr-yolo-hid built-in template)
 activity org.autojs.autojs.runtime.api.modules.feature.ImeSettingsActivity # built-in dual-mode IME settings (always packaged)
 service org.autojs.feature.ime.AutoJsImeService actions=android.view.InputMethod # built-in dual-mode IME (always packaged)
-receiver org.autojs.feature.cloud.CloudBootReceiver actions=android.intent.action.BOOT_COMPLETED # cloud control boot auto-connect in packaged apps (cloud ticked)
+receiver org.autojs.feature.cloud.CloudBootReceiver actions=android.intent.action.BOOT_COMPLETED,android.intent.action.QUICKBOOT_POWERON # cloud control boot auto-connect in packaged apps (cloud ticked)
 service org.autojs.feature.cloud.CloudService # cloud control long-lived connection service (cloud ticked)
 activity org.autojs.feature.cloud.CloudSettingsActivity # cloud control settings in packaged apps (cloud ticked)
 receiver org.autojs.autojs.inrt.InrtBootCompletedReceiver actions=android.intent.action.BOOT_COMPLETED,android.intent.action.LOCKED_BOOT_COMPLETED,android.intent.action.USER_UNLOCKED
