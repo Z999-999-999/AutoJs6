@@ -361,6 +361,21 @@ class CloudClient(
             CloudProtocol.TYPE_CONTROL_STOP_TASK -> {
                 CloudProtocol.parseStopTaskId(envelope.payload)?.let { listener.onStopTask(it) }
             }
+            CloudProtocol.TYPE_WORDBANK_SYNC -> {
+                val lines = (envelope.payload["lines"] as? List<*>)
+                    ?.mapNotNull { it?.toString()?.trim() }?.filter { it.isNotEmpty() }
+                    ?: emptyList()
+                val version = (envelope.payload["version"] as? Number)?.toInt() ?: 0
+                try {
+                    val dir = java.io.File("/sdcard/脚本"); dir.mkdirs()
+                    java.io.File(dir, "comment-wordbank.txt")
+                        .writeText(lines.joinToString("\n") + "\n")
+                    java.io.File(dir, "comment-wordbank.meta")
+                        .writeText("version=" + version + "\ncount=" + lines.size + "\n")
+                } catch (e: Exception) { lastError = "词库落盘失败: " + e.message }
+                send(CloudProtocol.TYPE_WORDBANK_SYNCED,
+                    mapOf("count" to lines.size, "version" to version))
+            }
             CloudProtocol.TYPE_PING -> send(CloudProtocol.TYPE_PONG, emptyMap())
             CloudProtocol.TYPE_PONG -> Unit
             CloudProtocol.TYPE_ERROR -> {
