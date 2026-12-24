@@ -90,6 +90,17 @@ class CloudClient(
         thread(name = "cloud-client", isDaemon = true) { connectionLoop() }
     }
 
+    /**
+     * Restarts the connection loop so changed settings (device name,
+     * group, server address) re-register immediately instead of
+     * waiting for a natural disconnect. No-op when not running.
+     */
+    fun restart() {
+        if (!running.get()) { start(); return }
+        restartRequested.set(true)
+        closeSocket() // reader/backoff wakes and re-registers fresh
+    }
+
     /** Stops reconnecting and closes the current connection. */
     fun stop() {
         running.set(false)
@@ -122,6 +133,7 @@ class CloudClient(
     private fun connectionLoop() {
         var attempt = 0
         while (running.get()) {
+            if (restartRequested.getAndSet(false)) attempt = 0
             val settings = settingsProvider()
             if (!settings.isConfigured) {
                 setState(State.DISCONNECTED, "未配置中控地址")
@@ -149,7 +161,15 @@ class CloudClient(
             }
             if (!running.get()) break
             reconnectAttempts = attempt
-            sleepInterruptibly(CloudBackoff.delayMs(attempt - 1))
+            if (restartRequested.get()) {
+                attempt = 0
+            } else if (sessionReplaced.getAndSet(false)) {
+                setState(State.RECONNECTING, "同一设备已在其他实例连接，等待接管")
+                sleepInterruptibly(SESSION_REPLACED_BACKOFF_MS)
+                attempt = 0
+            } else {
+                sleepInterruptibly(CloudBackoff.delayMs(attempt - 1))
+            }
             // A successful registration resets the backoff (see below).
             if (registeredOnce.getAndSet(false)) attempt = 0
         }
@@ -157,10 +177,12 @@ class CloudClient(
     }
 
     private val registeredOnce = AtomicBoolean(false)
+    private val sessionReplaced = AtomicBoolean(false)
+    private val restartRequested = AtomicBoolean(false)
 
     private fun sleepInterruptibly(ms: Long) {
         var remaining = ms
-        while (remaining > 0 && running.get()) {
+        while (remaining > 0 && running.get() && !restartRequested.get()) {
             val step = minOf(remaining, 200L)
             Thread.sleep(step)
             remaining -= step
@@ -345,7 +367,13 @@ class CloudClient(
                 val code = CloudJson.stringOf(envelope.payload, "code") ?: "ERROR"
                 val message = CloudJson.stringOf(envelope.payload, "message") ?: ""
                 lastError = "$code: $message"
-                if (code in AUTH_ERROR_CODES) {
+                if (code == "SESSION_REPLACED") {
+                    // Another instance of this device registered; back
+                    // off long instead of flapping against it.
+                    sessionReplaced.set(true)
+                    lastError = "同一设备已在其他实例连接，本实例暂停重连"
+                    closeSocket()
+                } else if (code in AUTH_ERROR_CODES) {
                     listener.onAuthError(code, message)
                     closeSocket() // server closes too; backoff applies
                 }
@@ -525,6 +553,7 @@ class CloudClient(
         /** Inline scripts can be large; 16 MiB cap still bounds memory. */
         private const val MAX_FRAME_BYTES = 16L * 1024 * 1024
         private const val SETTINGS_POLL_MS = 5_000L
+        private const val SESSION_REPLACED_BACKOFF_MS = 60_000L
         private val AUTH_ERROR_CODES = setOf(
             "PAIRING_INVALID", "AUTH_REQUIRED",
             "TOKEN_REVOKED", "TOKEN_EXPIRED",
