@@ -126,8 +126,13 @@ object CloudSettings {
         val androidId = runCatching {
             Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
         }.getOrNull().orEmpty()
+        // Include packageName: host app and a packaged cloud app on
+        // the same phone (same signing key => same ANDROID_ID) are
+        // distinct logical devices; sharing one deviceId made the
+        // two sessions replace each other in a reconnect loop while
+        // the panel showed the device online.
         val seed = if (androidId.isNotBlank()) {
-            "android-id:$androidId"
+            "android-id:$androidId:${context.packageName}"
         } else {
             val p = prefs(context)
             var fallback = p.getString("deviceIdSeed", "") ?: ""
