@@ -38,6 +38,7 @@ data class NetworkHidOptions(
     val offsetX: Int = 0,
     val offsetY: Int = 0,
     val deviceId: String = "",
+    val hardwareId: String = "",
     /** Per-command ACK wait; long gestures extend it by their duration. */
     val ackTimeoutMs: Long = 5_000,
     val heartbeatIntervalMs: Long = 15_000,
@@ -296,7 +297,7 @@ class NetworkHidTransport(
 
             // Host needs the screen size to map pixels -> Digitizer range.
             val helloOk = sendCommand({ id ->
-                HidJson.hello(id, screenInfo, options.deviceId, offsetX, offsetY)
+                HidJson.hello(id, screenInfo, options.deviceId, offsetX, offsetY, options.hardwareId)
             })
             if (!helloOk) {
                 val reason = lastError ?: "hello rejected"
