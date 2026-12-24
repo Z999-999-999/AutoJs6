@@ -294,7 +294,7 @@ class CloudSettingsActivity : Activity() {
                 user != null -> "当前设置来源：本机保存（覆盖打包预设）"
                 preset != null -> "当前设置来源：打包预设（修改保存后以本机为准）"
                 else -> "尚未配置：填写中控地址后连接"
-            } + "\n设备 ID：" + CloudSettings.deviceId(this),
+            } + "\n设备唯一编号：" + CloudSettings.hardwareId(this) + "\n应用连接 ID：" + CloudSettings.deviceId(this),
         ))
 
         settingsRoot.addView(sectionTitle("连接与配对"))
@@ -469,7 +469,7 @@ class CloudSettingsActivity : Activity() {
             CloudSettings.defaultDeviceName(this)
         }
         headerSubView.text = buildString {
-            append("编号 ").append(CloudSettings.deviceId(this@CloudSettingsActivity))
+            append("设备唯一编号 ").append(CloudSettings.hardwareId(this@CloudSettingsActivity))
             if (settingsNow.group.isNotBlank()) append("  ·  分组 ").append(settingsNow.group)
             val owner = CloudSettings.pairedOwner(this@CloudSettingsActivity)
             if (owner.isNotBlank()) append("  ·  用户 ").append(owner)
