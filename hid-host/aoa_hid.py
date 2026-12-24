@@ -150,9 +150,15 @@ MOUSE_REPORT_SIZE = 5  # 1 button byte + X uint16 + Y uint16
 def _touch_descriptor(max_contacts: int = MAX_CONTACTS) -> bytes:
     """Digitizer / Touch Screen descriptor with ``max_contacts`` fingers.
 
-    Per contact (6 report bytes): Tip Switch (1 bit) + padding (7 bits),
-    Contact Identifier (8 bits), X (16 bits), Y (16 bits).  A trailing
-    Contact Count byte reports how many contacts are currently down.
+    Per contact (6 report bytes): Tip Switch + In Range + Confidence
+    (1 bit each) + padding (5 bits), Contact Identifier (8 bits),
+    X (16 bits), Y (16 bits).  A trailing Contact Count byte reports
+    how many contacts are currently down.  In Range / Confidence are
+    the standard Digitizer usages (Win8-style reports): some Android
+    kernels only start a contact when In Range is set together with
+    Tip Switch, and only end it when both clear, so a tip-only report
+    can leave a stuck / never-clicking contact on those devices while
+    working fine on others.
     """
     desc = bytearray([
         0x05, 0x0D,    # Usage Page (Digitizer)
@@ -164,12 +170,14 @@ def _touch_descriptor(max_contacts: int = MAX_CONTACTS) -> bytes:
             0x09, 0x22,        #   Usage (Finger)
             0xA1, 0x02,        #   Collection (Logical)
             0x09, 0x42,        #     Usage (Tip Switch)
+            0x09, 0x32,        #     Usage (In Range)
+            0x09, 0x47,        #     Usage (Confidence)
             0x15, 0x00,        #     Logical Minimum (0)
             0x25, 0x01,        #     Logical Maximum (1)
             0x75, 0x01,        #     Report Size (1)
-            0x95, 0x01,        #     Report Count (1)
+            0x95, 0x03,        #     Report Count (3)
             0x81, 0x02,        #     Input (Data,Var,Abs)
-            0x75, 0x07,        #     Report Size (7)
+            0x75, 0x05,        #     Report Size (5)
             0x95, 0x01,        #     Report Count (1)
             0x81, 0x01,        #     Input (Const,Array,Abs)  -- padding
             0x09, 0x51,        #     Usage (Contact Identifier)
@@ -304,6 +312,16 @@ class TouchContact:
     x_abs: int
     y_abs: int
     tip: bool = True
+    # In Range without Tip = hover / position priming report.  Defaults
+    # to following tip so a plain down/up pair sets/clears both.
+    in_range: bool = None
+
+    @property
+    def flags(self) -> int:
+        in_range = self.tip if self.in_range is None else self.in_range
+        return ((1 if self.tip else 0)
+                | (2 if in_range else 0)
+                | (4 if self.tip else 0))  # Confidence while down
 
 
 def pack_touch_report(contacts: Sequence[TouchContact],
@@ -311,7 +329,10 @@ def pack_touch_report(contacts: Sequence[TouchContact],
     """Pack a multitouch report with exactly ``max_contacts`` slots.
 
     Contacts are placed in slot order given; remaining slots are tip-up
-    with id 0.  Contact Count is the number of contacts with tip down.
+    with their own slot id (never a duplicate of a live contact id:
+    drivers that key contacts by id would otherwise see the same id
+    down and up in one report and may cancel the click).  Contact
+    Count is the number of contacts with tip down.
     """
     if len(contacts) > max_contacts:
         raise ValueError("at most %d contacts per report" % max_contacts)
@@ -327,16 +348,21 @@ def pack_touch_report(contacts: Sequence[TouchContact],
         seen.add(cid)
         if c.tip:
             down += 1
-        out += struct.pack("<BBHH", 1 if c.tip else 0, cid,
+        out += struct.pack("<BBHH", c.flags, cid,
                            _clamp_abs(c.x_abs), _clamp_abs(c.y_abs))
-    for _ in range(max_contacts - len(contacts)):
-        out += struct.pack("<BBHH", 0, 0, 0, 0)
+    for slot in range(len(contacts), max_contacts):
+        out += struct.pack("<BBHH", 0, slot, 0, 0)
     out.append(down)
     return bytes(out)
 
 
 def empty_touch_report(max_contacts: int = MAX_CONTACTS) -> bytes:
-    """All-fingers-up report (used by stopAll / release)."""
+    """All-fingers-up report (used by stopAll / release).
+
+    Every slot tip-up / out-of-range with its slot id and count 0, so
+    any contact a driver still holds (whatever id it tracked) is
+    explicitly ended instead of relying on one slot clearing.
+    """
     return pack_touch_report([], max_contacts=max_contacts)
 
 
