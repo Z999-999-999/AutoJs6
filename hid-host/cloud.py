@@ -126,7 +126,8 @@ class _Device:
                  "connected", "registered_at", "last_seen_at",
                  "disconnected_at", "disconnect_reason",
                  "current_task_id", "queue_length", "last_error",
-                 "conn", "owner", "auth_mode", "wordbank_count", "wordbank_version")
+                 "conn", "owner", "auth_mode", "wordbank_count", "wordbank_version",
+                 "hardware_id", "app_package")
 
     def __init__(self, device_id):
         self.device_id = device_id
@@ -154,6 +155,8 @@ class _Device:
         self.conn = None        # current _Connection or None
         self.owner = ""
         self.auth_mode = ""
+        self.hardware_id = ""
+        self.app_package = ""
 
 
 class _Task:
@@ -679,6 +682,8 @@ class CloudManager:
         dev.ime_default = payload.get("imeDefault")
         if payload.get("serial"):
             dev.serial = str(payload["serial"])
+        dev.hardware_id = str(payload.get("hardwareId") or dev.hardware_id or "")
+        dev.app_package = str(payload.get("appPackage") or dev.app_package or "")
         dev.owner = owner or ""
         dev.auth_mode = auth_mode or ""
         # Keep name/group/owner on the pairing record too, so the
@@ -689,6 +694,8 @@ class CloudManager:
             trec["deviceName"] = dev.device_name
             trec["group"] = dev.group
             trec["owner"] = dev.owner or trec.get("owner")
+            trec["hardwareId"] = dev.hardware_id
+            trec["appPackage"] = dev.app_package
             trec["lastSeenAt"] = now
             self._state_changed_locked()
         dev.peer = conn.peer
@@ -777,7 +784,9 @@ class CloudManager:
                     task, "rejected", now,
                     task.ack_reason or "设备拒绝任务")
             events.append(("cloud-task-rejected", {
-                "deviceId": dev.device_id, "taskId": task.task_id,
+                "deviceId": dev.device_id,
+            "hardwareId": dev.hardware_id or dev.device_id,
+            "appPackage": dev.app_package, "taskId": task.task_id,
                 "reason": task.ack_reason}))
         elif task.status == "pending":
             self._set_status_locked(task, "queued", now, "")
@@ -1087,21 +1096,49 @@ class CloudManager:
                 "下发目标需且仅需一个：deviceId / deviceIds / "
                 "group / all")
         if device_id:
-            return [self._device_or_placeholder_locked(
-                str(device_id))]
+            return [self._resolve_target_locked(str(device_id))]
         if device_ids:
-            return [self._device_or_placeholder_locked(str(d))
-                    for d in device_ids]
+            out, seen = [], set()
+            for d in device_ids:
+                dev = self._resolve_target_locked(str(d))
+                if dev.device_id not in seen:
+                    seen.add(dev.device_id); out.append(dev)
+            return out
         if group is not None:
             targets = [d for d in self._devices.values()
                        if d.group == str(group)]
             if not targets:
                 raise CloudError("分组 %r 下暂无已注册设备" % group)
-            return targets
+            return self._dedupe_physical_locked(targets)
         targets = list(self._devices.values())
         if not targets:
             raise CloudError("暂无已注册云控设备，无法按全部下发")
-        return targets
+        return self._dedupe_physical_locked(targets)
+
+    def _resolve_target_locked(self, target_id):
+        """deviceId = specific app connection; hardwareId = physical
+        device, picks an online connection (latest registered)."""
+        dev = self._devices.get(target_id)
+        if dev is not None:
+            return dev
+        matches = [d for d in self._devices.values()
+                   if d.hardware_id and d.hardware_id == target_id]
+        if matches:
+            matches.sort(key=lambda d: (bool(d.connected),
+                                        d.registered_at or 0,
+                                        d.last_seen_at or 0), reverse=True)
+            return matches[0]
+        return self._device_or_placeholder_locked(target_id)
+
+    def _dedupe_physical_locked(self, devs):
+        by_hw = {}
+        for d in devs:
+            key = d.hardware_id or d.device_id
+            cur = by_hw.get(key)
+            if cur is None or (d.connected, d.registered_at or 0) > \
+                    (cur.connected, cur.registered_at or 0):
+                by_hw[key] = d
+        return list(by_hw.values())
 
     def _device_or_placeholder_locked(self, device_id):
         dev = self._devices.get(device_id)
@@ -1250,6 +1287,8 @@ class CloudManager:
         device_paired = bool(trec and not trec.get("revoked"))
         return {
             "deviceId": dev.device_id,
+            "hardwareId": dev.hardware_id or dev.device_id,
+            "appPackage": dev.app_package,
             "deviceName": dev.device_name,
             "group": dev.group,
             "capabilities": list(dev.capabilities),
@@ -1320,11 +1359,38 @@ class CloudManager:
         with self._lock:
             now = self._now()
             self._expire_locked(now, actions, events)
-            devices = [self._device_view_locked(d, now)
-                       for d in self._devices.values()]
+            raw_devices = [self._device_view_locked(d, now)
+                           for d in self._devices.values()]
+            # Merge app connections of one physical phone (same
+            # hardwareId) into a single list row.
+            merged = {}
+            for d in raw_devices:
+                key = d["hardwareId"] or d["deviceId"]
+                row = merged.get(key)
+                if row is None:
+                    row = dict(d); row["connections"] = []
+                    merged[key] = row
+                row["connections"].append(d)
+            devices = []
+            for row in merged.values():
+                conns = sorted(row["connections"],
+                               key=lambda c: (c["online"],
+                                              c["lastSeenAt"] or ""),
+                               reverse=True)
+                primary = conns[0]
+                keep = row["connections"]
+                row.update(primary)
+                row["connections"] = keep
+                row["online"] = any(c["online"] for c in keep)
+                row["queueLength"] = sum(c["queueLength"] for c in keep)
+                row["pendingTasks"] = sum(c["pendingTasks"] for c in keep)
+                row["connectionCount"] = len(keep)
+                row["onlineConnections"] = sum(
+                    1 for c in keep if c["online"])
+                devices.append(row)
             devices.sort(key=lambda d: (not d["online"],
                                         d["group"], d["deviceName"],
-                                        d["deviceId"]))
+                                        d["hardwareId"]))
             groups = {}
             for dev in devices:
                 entry = groups.setdefault(
@@ -1359,6 +1425,13 @@ class CloudManager:
                                         key=lambda r: -r["createdAt"])],
                 "pairedDevices": [
                     {"deviceId": r["deviceId"],
+                     "hardwareId": (self._devices[r["deviceId"]].hardware_id
+                                    if r["deviceId"] in self._devices
+                                    and self._devices[r["deviceId"]].hardware_id
+                                    else r.get("hardwareId") or r["deviceId"]),
+                     "appPackage": (self._devices[r["deviceId"]].app_package
+                                    if r["deviceId"] in self._devices
+                                    else r.get("appPackage") or ""),
                      "deviceName": (self._devices[r["deviceId"]]
                                     .device_name
                                     if r["deviceId"] in self._devices
