@@ -26,11 +26,13 @@ object CloudProtocol {
     const val TYPE_TASK_ACK = "task.ack"
     const val TYPE_TASK_STATUS = "task.status"
     const val TYPE_LOG_BATCH = "log.batch"
+    const val TYPE_WORDBANK_SYNCED = "wordbank.synced"
 
     // Center -> device
     const val TYPE_DEVICE_REGISTERED = "device.registered"
     const val TYPE_TASK_ASSIGN = "task.assign"
     const val TYPE_CONTROL_STOP_TASK = "control.stopTask"
+    const val TYPE_WORDBANK_SYNC = "wordbank.sync"
 
     // Both directions
     const val TYPE_PING = "ping"
@@ -42,6 +44,7 @@ object CloudProtocol {
         TYPE_DEVICE_REGISTERED,
         TYPE_TASK_ASSIGN,
         TYPE_CONTROL_STOP_TASK,
+        TYPE_WORDBANK_SYNC,
         TYPE_PING,
         TYPE_PONG,
         TYPE_ERROR,
