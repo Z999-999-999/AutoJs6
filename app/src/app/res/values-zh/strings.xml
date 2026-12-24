@@ -2428,6 +2428,8 @@
     <string name="text_reload_or_convert_to_encoding">重新加载或转换为 %1$s</string>
     <string name="text_remote_address">远端地址</string>
     <string name="text_remote_connections">远程连接</string>
+    <string name="text_automation_connections">云控与连接</string>
+    <string name="text_remote_debug">远程与调试</string>
     <string name="text_remove_all_breakpoints">删除所有断点</string>
     <string name="text_remove_broken_items">移除失效条目</string>
     <string name="text_remove_broken_items_confirm">移除 %1$d 个数据缺失的失效条目? 这些条目无法恢复.</string>
