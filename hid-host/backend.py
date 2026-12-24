@@ -2256,6 +2256,12 @@ class DeviceManager:
                 if str(view.get("hardwareId") or "") == \
                         str(ident["hardwareId"]):
                     return True
+        if self.cloud is not None and entry.get("peer"):
+            ws_ip = str(entry["peer"]).rsplit(":", 1)[0]
+            for view in self.cloud.status()["devices"]:
+                if view.get("online") and str(
+                        view.get("peer") or "").rsplit(":", 1)[0] == ws_ip:
+                    return True
         session = self._session_for_ws_entry_locked(entry)
         for row in rows:
             if row.get("kind") == "other":
