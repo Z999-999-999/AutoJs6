@@ -4,7 +4,9 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
+import android.media.MediaDrm
 import android.provider.Settings
+import java.security.MessageDigest
 import androidx.core.app.NotificationCompat
 import org.autojs.autojs6.BuildConfig
 import org.autojs.feature.api.HidConnectionSettings
@@ -65,6 +67,32 @@ object HidConnectionManager {
         else "${Build.MODEL}-$suffix-$appTag"
     }
 
+    /** Hardware-unique id identical across apps (Widevine hash);
+     *  same algorithm as cloud hardwareId so panel merges rows. */
+    fun hardwareId(context: Context): String {
+        val prefs = context.getSharedPreferences("hid_connection", Context.MODE_PRIVATE)
+        prefs.getString("hardwareId", "")?.takeIf { it.isNotBlank() }?.let { return it }
+        val widevine = runCatching {
+            val drm = MediaDrm(java.util.UUID.fromString("edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"))
+            try { drm.getPropertyByteArray(MediaDrm.PROPERTY_DEVICE_UNIQUE_ID) }
+            finally { drm.release() }
+        }.getOrNull()
+        val seed = if (widevine != null && widevine.isNotEmpty())
+            "widevine:" + widevine.joinToString("") { "%02x".format(it) }
+        else {
+            val aid = runCatching {
+                Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
+            }.getOrNull().orEmpty()
+            if (aid.isNotBlank()) "android-id:$aid"
+            else "build:${Build.FINGERPRINT}:${Build.MODEL}"
+        }
+        val id = "hw-" + MessageDigest.getInstance("SHA-256")
+            .digest(seed.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }.take(24)
+        prefs.edit().putString("hardwareId", id).apply()
+        return id
+    }
+
     fun setDeviceLabel(context: Context, label: String) {
         context.getSharedPreferences("hid_connection", Context.MODE_PRIVATE)
             .edit().putString("deviceLabel", label.trim()).apply()
@@ -113,6 +141,7 @@ object HidConnectionManager {
         map["offsetX"] = offset.getInt("offsetX", 0)
         map["offsetY"] = offset.getInt("offsetY", 0)
         map["deviceId"] = deviceIdentity(context)
+        map["hardwareId"] = hardwareId(context)
         return bridge.connectFromApp(map)
     }
 
