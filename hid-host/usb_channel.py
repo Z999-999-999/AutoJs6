@@ -100,7 +100,7 @@ def serve_usb_channel(channel, executor: CommandExecutor,
                 lines = decoder.feed(chunk)
             except ValueError as exc:
                 if log:
-                    log("usb channel protocol error: %s" % exc)
+                    log("USB 通道协议错误： %s" % exc)
                 break
             for line in lines:
                 ack = handle_line(executor, line)

@@ -147,10 +147,10 @@ class WsClient:
 
 def _open_device(args):
     if args.dry_run:
-        print("[dry-run] no USB device; HID reports will be printed")
+        print("[试运行] 无 USB 设备，HID 报告将打印输出")
         return RecordingDevice(echo=True)
     if args.usb_vid and args.usb_pid:
-        print("switching %s:%s into accessory mode..." % (args.usb_vid, args.usb_pid))
+        print("正在把 %s:%s 切换到配件模式…" % (args.usb_vid, args.usb_pid))
         phone = AoaDevice.find_by_ids(int(args.usb_vid, 0), int(args.usb_pid, 0))
         phone.start_accessory()
         # Phone re-enumerates as 18d1:2d00/2d01; give it a moment.
@@ -166,7 +166,7 @@ def _open_device(args):
     else:
         device = AoaDevice.find_accessory()
     device.register_all()
-    print("AOA HID registered: keyboard=1 mouse=2 touch=3")
+    print("AOA HID 已注册：键盘=1 鼠标=2 触摸=3")
     return device
 
 
@@ -174,7 +174,7 @@ def cmd_serve(args) -> int:
     try:
         device = _open_device(args)
     except AoaError as exc:
-        print("error: %s" % exc, file=sys.stderr)
+        print("错误：%s" % exc, file=sys.stderr)
         return 1
     executor = CommandExecutor(device, default_screen_w=args.screen_width,
                                default_screen_h=args.screen_height,
@@ -183,7 +183,7 @@ def cmd_serve(args) -> int:
     token = args.token or os.environ.get("HID_HOST_TOKEN")
     ssl_context = None
     if bool(args.tls_cert) != bool(args.tls_key):
-        print("error: --tls-cert and --tls-key must be given together",
+        print("错误：--tls-cert and --tls-key must be given together",
               file=sys.stderr)
         device.close()
         return 2
@@ -191,12 +191,12 @@ def cmd_serve(args) -> int:
         try:
             ssl_context = make_server_ssl_context(args.tls_cert, args.tls_key)
         except (OSError, ssl.SSLError, ValueError) as exc:
-            print("error: cannot load TLS certificate/key: %s" % exc,
+            print("错误：cannot load TLS certificate/key: %s" % exc,
                   file=sys.stderr)
             device.close()
             return 1
     if args.allow_insecure and not is_loopback_host(args.host):
-        print("warning: --allow-insecure on %s: plaintext ws://%s, anyone "
+        print("警告：--allow-insecure on %s: plaintext ws://%s, anyone "
               "on the path can sniff the token and control the phone; "
               "trusted LAN only" % (args.host, " without a token"
                                      if not token else ""),
@@ -206,7 +206,7 @@ def cmd_serve(args) -> int:
                        ssl_context=ssl_context,
                        allow_insecure=args.allow_insecure)
     except ValueError as exc:
-        print("error: %s" % exc, file=sys.stderr)
+        print("错误：%s" % exc, file=sys.stderr)
         device.close()
         return 2
     reporter = make_reporter(getattr(args, "backend_url", None), "network")
@@ -215,12 +215,12 @@ def cmd_serve(args) -> int:
             reporter.connected(peer) if event == "connected"
             else reporter.disconnected(reason))
     scheme = "wss" if ssl_context is not None else "ws"
-    print("hid-host listening on %s://%s:%d (Ctrl-C to stop)"
+    print("主控监听于 %s://%s:%d （Ctrl-C 停止）"
           % (scheme, args.host, args.port))
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\nstopping...")
+        print("\n正在停止…")
     finally:
         if reporter is not None:
             reporter.close()
@@ -255,7 +255,7 @@ def cmd_serve_usb(args) -> int:
     try:
         device = _open_device(args)
     except AoaError as exc:
-        print("error: %s" % exc, file=sys.stderr)
+        print("错误：%s" % exc, file=sys.stderr)
         return 1
     executor = CommandExecutor(device, default_screen_w=args.screen_width,
                                default_screen_h=args.screen_height,
@@ -263,13 +263,13 @@ def cmd_serve_usb(args) -> int:
                                                   and args.screen_height))
     if args.dry_run:
         channel = _StdioChannel()
-        print("[dry-run] NDJSON commands on stdin, ACKs on stdout",
+        print("[试运行] 标准输入 NDJSON 命令，标准输出回执",
               file=sys.stderr)
     else:
         try:
             channel = device.open_bulk_channel()
         except AoaError as exc:
-            print("error: %s" % exc, file=sys.stderr)
+            print("错误：%s" % exc, file=sys.stderr)
             device.close()
             return 1
         print("hid-host USB direct channel open "
@@ -288,14 +288,14 @@ def cmd_serve_usb(args) -> int:
         handled = serve_usb_channel(
             channel, executor,
             log=lambda msg: print(msg, file=sys.stderr))
-        print("usb channel closed after %d commands" % handled,
+        print("USB 通道已关闭，共处理 %d 条命令" % handled,
               file=sys.stderr)
     except KeyboardInterrupt:
-        print("\nstopping...", file=sys.stderr)
+        print("\n正在停止…", file=sys.stderr)
     except AoaError as exc:
-        print("usb channel lost: %s" % exc, file=sys.stderr)
+        print("USB 通道丢失： %s" % exc, file=sys.stderr)
         if reporter is not None:
-            reporter.disconnected("usb channel lost: %s" % exc)
+            reporter.disconnected("USB 通道丢失： %s" % exc)
         return 1
     finally:
         if reporter is not None:
@@ -316,7 +316,7 @@ def cmd_serve_ble(args) -> int:
     try:
         device = _open_device(args)
     except AoaError as exc:
-        print("error: %s" % exc, file=sys.stderr)
+        print("错误：%s" % exc, file=sys.stderr)
         return 1
     executor = CommandExecutor(device, default_screen_w=args.screen_width,
                                default_screen_h=args.screen_height,
@@ -333,7 +333,7 @@ def cmd_serve_ble(args) -> int:
             session = BleSession(
                 executor, lambda packet: os.write(1, packet),
                 log=lambda msg: print(msg, file=sys.stderr))
-            print("[dry-run] BLE NDJSON chunks on stdin, ACK chunks on "
+            print("[试运行] 标准输入蓝牙 NDJSON 分片，回执分片输出于 "
                   "stdout", file=sys.stderr)
             try:
                 while True:
@@ -348,13 +348,13 @@ def cmd_serve_ble(args) -> int:
             handled = serve_ble(
                 executor, device_name=args.ble_name,
                 log=lambda msg: print(msg, file=sys.stderr))
-        print("ble channel closed after %d commands" % handled,
+        print("蓝牙通道已关闭，共处理 %d 条命令" % handled,
               file=sys.stderr)
     except RuntimeError as exc:
-        print("error: %s" % exc, file=sys.stderr)
+        print("错误：%s" % exc, file=sys.stderr)
         return 1
     except KeyboardInterrupt:
-        print("\nstopping...", file=sys.stderr)
+        print("\n正在停止…", file=sys.stderr)
     finally:
         if reporter is not None:
             reporter.close("ble serve stopping")
@@ -386,27 +386,27 @@ def cmd_serve_backend(args) -> int:
           % (args.host, args.port, args.dry_run))
     ws = manager.status().get("ws") or {}
     if ws.get("running"):
-        print("WS remote: phone HID settings -> WS, address %s, "
+        print("远程 WS：手机 HID 设置选 WS，地址 %s， "
               "token %s" % (ws.get("address"),
                              ws.get("token") or "(none, LAN only)"))
     elif not args.no_ws:
-        print("warning: WS service not running: %s" % ws.get("error"),
+        print("警告：WS 服务未运行： %s" % ws.get("error"),
               file=sys.stderr)
     cloud = manager.status().get("cloud") or {}
     if cloud.get("running"):
-        print("Cloud control: phone cloud settings -> address %s, "
+        print("云控：手机云控设置地址 %s， "
               "token %s" % (cloud.get("address"),
                             cloud.get("token") or "(none, LAN only)"))
     elif not args.no_cloud:
-        print("warning: cloud service not running: %s"
+        print("警告：云控服务未运行： %s"
               % cloud.get("error"), file=sys.stderr)
     if args.host not in ("127.0.0.1", "localhost", "::1"):
-        print("warning: non-loopback bind without authentication; "
+        print("警告：non-loopback bind without authentication; "
               "trusted LAN only", file=sys.stderr)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\nstopping...")
+        print("\n正在停止…")
     finally:
         manager.shutdown()
         server.shutdown()
@@ -442,7 +442,7 @@ def _send_command(args, command: dict) -> int:
                           use_tls=args.tls, tls_cafile=args.tls_cafile,
                           tls_insecure=args.tls_insecure)
     except (OSError, ConnectionError) as exc:
-        print("error: cannot connect to %s://%s:%d: %s"
+        print("错误：cannot connect to %s://%s:%d: %s"
               % ("wss" if args.tls else "ws", args.host, args.port, exc),
               file=sys.stderr)
         return 1

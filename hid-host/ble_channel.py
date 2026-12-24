@@ -81,7 +81,7 @@ class BleSession:
             lines = self._decoder.feed(packet)
         except ValueError as exc:
             if self.log:
-                self.log("ble channel protocol error: %s" % exc)
+                self.log("蓝牙通道协议错误： %s" % exc)
             self.close()
             return 0
         for line in lines:
@@ -154,7 +154,7 @@ def serve_ble(executor: CommandExecutor,
             GATTAttributePermissions.readable)
         await server.start()
         if log:
-            log("ble GATT server advertising as %r (service %s); phone "
+            log("蓝牙 GATT 服务广播名 %r (service %s); phone "
                 "script: hidEvent.init({transport:\"ble\", "
                 "deviceName:\"%s\"})" % (device_name, SERVICE_UUID,
                                           device_name))

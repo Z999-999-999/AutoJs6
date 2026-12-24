@@ -3358,6 +3358,13 @@ async function dispatchCloudTask(paramsOverride){let params=paramsOverride;
 async function stopCloudTask(taskId,deviceId){if(!confirm('远程停止任务 '+taskId+'？'))return;
  await api('/api/cloud/task/stop',{taskId,deviceId},'停止云控任务')}
 async function showCloudLogs(taskId,deviceId){cloudLogTask={taskId,deviceId};await pullCloudLogs()}
+
+const EVENT_ZH={'activate':'激活配件模式','activate-failed':'激活配件模式失败','activate-refused':'拒绝激活配件模式','app-channel-off':'关闭 App 通道','app-channel-on':'开启 App 通道','app-channel-requested':'已请求 App 通道连接','auto-activate':'自动激活配件模式','auto-activate-failed':'自动激活失败','auto-switches':'自动开关变更','channel-connected':'通道已连接','channel-disconnect':'通道已断开','channel-inject-failed':'通道注入失败','cloud-start-failed':'云控服务启动失败','cloud-started':'云控服务已启动','cloud-token-changed':'云控令牌已变更','device-disconnect':'设备已断开','device-reconnect':'设备已重连','disconnect':'已断开连接','five-point-test':'五点校准测试','inject':'注入操作','inject-failed':'注入失败','logs-cleared':'日志已清空','register-hid':'注册 HID','reset':'重置设备','scan':'扫描设备','set-offset':'设置坐标偏移','unregister-hid':'注销 HID','usb-channel-closed':'USB 通道已关闭','usb-channel-open':'USB 通道已打开','usb-channel-open-failed':'USB 通道打开失败','ws-connected':'远程连接已建立','ws-disconnect':'远程连接已断开','ws-hello':'远程设备已注册','ws-inject-failed':'远程注入失败','ws-start-failed':'远程服务启动失败','ws-started':'远程服务已启动','ws-token-changed':'远程令牌已变更','cloud-auth-rejected':'云控认证被拒绝','cloud-device-error':'云控设备错误','cloud-device-offline':'云控设备离线','cloud-device-registered':'云控设备已注册','cloud-session-replaced':'云控会话被新连接替换','cloud-sweeper':'云控离线清理','cloud-task-dispatched':'云控任务已下发','cloud-task-expired':'云控任务已过期','cloud-task-rejected':'云控任务被拒绝','cloud-task-status':'云控任务状态变更','cloud-task-stop':'云控任务远程停止','cloud-token':'云控令牌','cloud-wordbank-synced':'评论词库已同步到设备'};
+const DETAIL_KEY_ZH={deviceId:'设备编号',deviceName:'设备名',owner:'用户',group:'分组',status:'状态',reason:'原因',error:'错误',channel:'通道',peer:'对端',taskId:'任务编号',name:'名称',count:'数量',cleared:'已清空条数',durationSeconds:'持续秒数',serial:'序列号',address:'地址',bus:'总线',model:'型号',version:'版本',progress:'进度',message:'消息',code:'错误码',online:'在线',authMode:'认证方式',capabilities:'能力',scriptId:'脚本编号',scriptVersion:'脚本版本'};
+const VALUE_ZH={succeeded:'成功',failed:'失败',stopped:'已停止',running:'运行中',queued:'排队中',pending:'待发',timeout:'超时',expired:'已过期',rejected:'已拒绝',connected:'已连接',disconnected:'已断开',heartbeat:'心跳',usb:'USB 通道',network:'远程通道',ble:'蓝牙通道',paired:'已配对','device-token':'设备令牌','legacy-shared':'旧共享令牌',true:'是',false:'否'};
+function zhDetail(d){if(d==null)return '';if(typeof d!=='object')return String(d);return Object.keys(d).map(k=>{let v=d[k];if(v&&typeof v==='object')v=JSON.stringify(v);else if(VALUE_ZH[String(v)]!=null)v=VALUE_ZH[String(v)];return (DETAIL_KEY_ZH[k]||k)+'='+v}).join('，')}
+function zhEvent(e){return EVENT_ZH[e]||e}
+
 function fmtLogTime(v){if(v==null||v==='')return '--:--:--';let d=(typeof v==='number')?new Date(v):new Date(String(v).replace(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})([+-]\d{2})(\d{2})$/,'$1$2:$3'));if(isNaN(d))return String(v);const p=n=>String(n).padStart(2,'0');const t=p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());const now=new Date();if(d.getFullYear()!==now.getFullYear())return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+t;if(d.getMonth()!==now.getMonth()||d.getDate()!==now.getDate())return p(d.getMonth()+1)+'-'+p(d.getDate())+' '+t;return t}
 async function pullCloudLogs(){if(!cloudLogTask)return;
  try{const r=await fetch('/api/cloud/logs?taskId='+encodeURIComponent(cloudLogTask.taskId)+'&deviceId='+encodeURIComponent(cloudLogTask.deviceId)+'&limit=1000');
@@ -3563,7 +3570,7 @@ async function refresh(){try{const r=await fetch('/api/status');status=await r.j
 }catch(e){$('stateBadge').textContent='状态获取失败'}}
 async function pullLogs(){try{const r=await fetch('/api/logs?limit=200&since='+lastSeq);const d=await r.json();
  if(d.logs&&d.logs.length){const el=$('logs');
-  el.textContent+=d.logs.map(e=>'#'+e.seq+' '+fmtLogTime(e.time)+' ['+e.event+'] '+(e.detail==null?'':JSON.stringify(e.detail))).join('\n')+'\n';
+  el.textContent+=d.logs.map(e=>'#'+e.seq+' '+fmtLogTime(e.time)+' ['+zhEvent(e.event)+'] '+zhDetail(e.detail)).join('\n')+'\n';
   if(el.textContent.length>60000)el.textContent=el.textContent.slice(-40000);
   if($('follow').checked)el.scrollTop=el.scrollHeight}
  lastSeq=d.nextSeq||lastSeq;$('logMeta').textContent='已拉取至 #'+lastSeq}catch(e){}}
