@@ -492,6 +492,13 @@ class CloudSettingsActivity : Activity() {
                 lines += "排队等待：" + CloudRuntime.queuedCount() + " 个任务"
         }
         lines += "截图权限：" + ScreenCapturePreauth.statusText()
+        lines += try {
+            val f = java.io.File("/sdcard/脚本/comment-wordbank.txt")
+            if (f.exists()) {
+                val n = f.readLines().count { it.isNotBlank() }
+                "本地评论词库：" + n + " 条（commentSource=local）"
+            } else "本地评论词库：未同步（面板粘贴后点同步到设备）"
+        } catch (e: Exception) { "本地评论词库：读取失败" }
         CloudRuntime.lastError?.let { lines += "最近错误：$it" }
         statusView.text = lines.joinToString("\n")
         renderTaskList()
