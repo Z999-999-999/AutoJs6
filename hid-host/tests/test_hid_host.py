@@ -75,15 +75,26 @@ class TestReportPacking(unittest.TestCase):
             TouchContact(1, 300, 400, tip=True),
         ])
         self.assertEqual(len(report), aoa_hid.TOUCH_REPORT_SIZE)
-        self.assertEqual(report[0:6], struct.pack("<BBHH", 1, 0, 100, 200))
-        self.assertEqual(report[6:12], struct.pack("<BBHH", 1, 1, 300, 400))
+        self.assertEqual(report[0:6], struct.pack("<BBHH", 0b111, 0, 100, 200))  # tip+in-range+confidence
+        self.assertEqual(report[6:12], struct.pack("<BBHH", 0b111, 1, 300, 400))
         self.assertEqual(report[-1], 2)  # contact count
 
     def test_touch_report_tip_up_and_empty(self):
         report = aoa_hid.pack_touch_report([TouchContact(0, 5, 6, tip=False)])
         self.assertEqual(report[0], 0)
         self.assertEqual(report[-1], 0)
-        self.assertEqual(aoa_hid.empty_touch_report(), bytes(61))
+        empty = aoa_hid.empty_touch_report()
+        self.assertEqual(len(empty), 61)
+        self.assertEqual(empty[-1], 0)
+        # Inactive slots carry unique slot ids, never a duplicate of a
+        # live contact id (drivers keying by id could cancel a click).
+        self.assertEqual([empty[i * 6 + 1] for i in range(10)],
+                         list(range(10)))
+        self.assertTrue(all(empty[i * 6] == 0 for i in range(10)))
+        hover = aoa_hid.pack_touch_report(
+            [TouchContact(0, 5, 6, tip=False, in_range=True)])
+        self.assertEqual(hover[0], 0b010)  # in-range, tip up
+        self.assertEqual(hover[-1], 0)
 
     def test_touch_report_rejects_duplicates_and_overflow(self):
         with self.assertRaises(ValueError):
@@ -210,10 +221,13 @@ class TestExecutorAndStopAll(unittest.TestCase):
         result = self.executor.execute(cmd)
         self.assertEqual(result["xAbs"], 32767)
         kinds = [k for k, _ in self.device.events]
-        self.assertEqual(kinds, ["touch", "touch"])
-        down, up = self.device.events[0][1], self.device.events[1][1]
-        self.assertEqual(down[0], 1)   # tip down
-        self.assertEqual(up[0], 0)     # tip up
+        # hover prime -> down -> up -> empty (no stuck contact)
+        self.assertEqual(kinds, ["touch", "touch", "touch", "touch"])
+        prime, down, up, empty = [e[1] for e in self.device.events]
+        self.assertEqual(prime[0], 0b010)  # in-range, tip up
+        self.assertEqual(down[0], 0b111)   # tip+in-range+confidence
+        self.assertEqual(up[0], 0)         # tip up, out of range
+        self.assertEqual(empty[-1], 0)
         self.assertEqual(down[-1], 1)  # contact count
 
     def test_key_press_and_release(self):
@@ -1384,7 +1398,7 @@ class TestPerDeviceChannels(unittest.TestCase):
 
     def test_panel_has_channel_column(self):
         page = backend._PANEL_HTML
-        for marker in ("<th>通道</th>", "chanCell", "未上报",
+        for marker in ("<th>云控</th>", "<th>WS 远程</th>", "<th>USB 配件 / App 通道</th>", "<th>蓝牙</th>", "chanCell", "未上报",
                        "已连接", "断过"):
             self.assertIn(marker, page)
 
@@ -1554,10 +1568,11 @@ class TestMultiDeviceSessions(unittest.TestCase):
         dev_a = sessions["serial:AAA"].device
         dev_b = sessions["serial:BBB"].device
         self.assertIsNot(dev_a, dev_b)
+        # hover prime + down + up + empty per click
         self.assertEqual(len([e for e in dev_a.events
-                              if e[0] == "touch"]), 2)  # down+up
+                              if e[0] == "touch"]), 4)
         self.assertEqual(len([e for e in dev_b.events
-                              if e[0] == "touch"]), 2)
+                              if e[0] == "touch"]), 4)
         # Ambiguous no-target inject asks to check a device.
         with self.assertRaises(backend.BackendError) as ctx:
             manager.inject({"type": "click", "x": 1, "y": 2})
