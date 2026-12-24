@@ -2,6 +2,7 @@ package org.autojs.autojs.runtime.api.modules.feature
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.graphics.Point
 import android.os.Build
 import android.util.Log
@@ -18,6 +19,7 @@ import org.autojs.feature.bridge.CloudTaskHandle
 import org.autojs.feature.cloud.CloudExecutionOutcome
 import org.autojs.feature.cloud.CloudProtocol
 import org.autojs.feature.cloud.CloudRuntime
+import org.autojs.feature.cloud.CloudSettingsActivity
 import org.autojs.feature.cloud.CloudScriptExecutor
 import org.autojs.feature.cloud.CloudTaskContext
 import java.io.File
@@ -81,6 +83,17 @@ object CloudAppWiring {
         if (isMainProcess(application) && isIncluded) {
             CloudRuntime.maybeAutoStart(application)
         }
+    }
+
+    /**
+     * Opens the cloud page (status card + task list) as the packaged
+     * app's home when cloud is ticked. Returns false when cloud is
+     * not included so the caller falls back to the normal launch.
+     */
+    fun openCloudPage(context: Context): Boolean {
+        if (!isIncluded) return false
+        context.startActivity(Intent(context, CloudSettingsActivity::class.java))
+        return true
     }
 
     /** Drawer / settings toggle. Blocking work happens on runtime threads. */

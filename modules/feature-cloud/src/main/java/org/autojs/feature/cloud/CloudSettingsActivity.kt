@@ -21,6 +21,7 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -112,6 +113,49 @@ class CloudSettingsActivity : Activity() {
             setTextColor(COLOR_PRIMARY)
             setPadding(dp(4), dp(22), 0, dp(10))
         }
+
+        // ---- header: title + overflow (⋮) to app settings / log ----
+        val headerBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), 0, 0, dp(10))
+        }
+        headerBar.addView(TextView(this).apply {
+            text = "云控"
+            textSize = 20f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(COLOR_PRIMARY)
+            layoutParams = LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
+            )
+        })
+        headerBar.addView(Button(this).apply {
+            text = "⋮"
+            textSize = 20f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(COLOR_PRIMARY)
+            background = rounded(Color.WHITE, dp(999))
+            setPadding(dp(14), dp(2), dp(14), dp(2))
+            minHeight = 0
+            minimumHeight = 0
+            setOnClickListener { anchor ->
+                PopupMenu(this@CloudSettingsActivity, anchor).apply {
+                    menu.add("设置")
+                    menu.add("连接设置")
+                    menu.add("日志")
+                    setOnMenuItemClickListener { item ->
+                        when (item.title) {
+                            "设置" -> openInrtPage("org.autojs.autojs.inrt.SettingsActivity")
+                            "连接设置" -> showSettingsDrawer()
+                            "日志" -> openInrtPage("org.autojs.autojs.inrt.LogActivity")
+                        }
+                        true
+                    }
+                    show()
+                }
+            }
+        })
+        root.addView(headerBar)
 
         // ---- status card ----
         val statusCard = LinearLayout(this).apply {
@@ -375,6 +419,15 @@ class CloudSettingsActivity : Activity() {
     override fun onPause() {
         handler.removeCallbacks(refreshRunnable)
         super.onPause()
+    }
+
+    /** Opens an inrt page by class name (feature module cannot depend on app). */
+    private fun openInrtPage(className: String) {
+        runCatching {
+            startActivity(Intent().setClassName(packageName, className))
+        }.onFailure {
+            Toast.makeText(this, "无法打开该页面", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun refreshStatus() {

@@ -18,6 +18,7 @@ import org.autojs.autojs.inrt.autojs.AutoJs
 import org.autojs.autojs.inrt.launch.GlobalProjectLauncher
 import org.autojs.autojs.project.LaunchConfig
 import org.autojs.autojs.project.ProjectConfig
+import org.autojs.autojs.runtime.api.modules.feature.CloudAppWiring
 import org.autojs.autojs6.R
 import org.autojs.autojs6.databinding.ActivitySplashInrtBinding
 
@@ -89,6 +90,16 @@ class SplashActivity : AppCompatActivity() {
     }
 
     private fun runScript() {
+        // Cloud-ticked packaged apps land directly on the cloud page
+        // (status + task list, overflow menu to settings); the main
+        // script still runs, just without the log page taking over.
+        if (CloudAppWiring.openCloudPage(this)) {
+            CoroutineScope(Dispatchers.IO).launch {
+                runCatching { GlobalProjectLauncher.launchOnBoot() }
+            }
+            finish()
+            return
+        }
         CoroutineScope(Dispatchers.IO).launch {
             val context = this@SplashActivity
             try {
