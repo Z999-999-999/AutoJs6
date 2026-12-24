@@ -148,6 +148,7 @@ class Command:
     model: Optional[str] = None
     manufacturer: Optional[str] = None
     serial: Optional[str] = None
+    hardware_id: Optional[str] = None
 
 
 def make_ack(cmd_id, ok: bool, error: Optional[str] = None,
@@ -238,7 +239,8 @@ def parse_command(raw, default_screen_w: Optional[int] = None,
                         ("device_name", ("deviceName", "name")),
                         ("model", ("model",)),
                         ("manufacturer", ("manufacturer",)),
-                        ("serial", ("serial",))):
+                        ("serial", ("serial",)),
+                        ("hardware_id", ("hardwareId",))):
         for name in names:
             value = raw.get(name)
             if isinstance(value, str) and value.strip():
