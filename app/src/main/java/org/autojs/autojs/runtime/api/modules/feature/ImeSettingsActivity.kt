@@ -54,6 +54,7 @@ class ImeSettingsActivity : AppCompatActivity() {
             ),
         )
 
+        root.addView(label("【启用输入法】", 16f))
         root.addView(Button(this).apply {
             text = "① 去系统设置开启输入法"
             setOnClickListener {
@@ -68,7 +69,7 @@ class ImeSettingsActivity : AppCompatActivity() {
             }
         })
 
-        root.addView(label("脚本模式（不弹键盘）", 16f))
+        root.addView(label("【脚本模式】不弹键盘", 16f))
         scriptModeSwitch = Switch(this).apply {
             text = "脚本模式"
             setOnCheckedChangeListener { _, checked ->
