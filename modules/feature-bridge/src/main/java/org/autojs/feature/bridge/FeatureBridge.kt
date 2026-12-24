@@ -95,6 +95,7 @@ data class HidInitConfig(
     val offsetX: Int = 0,
     val offsetY: Int = 0,
     val deviceId: String = "",
+    val hardwareId: String = "",
 )
 
 /**
@@ -889,6 +890,7 @@ class HidBridge(private val config: FeatureBridgeConfig) {
         offsetX = map.int("offsetX", 0),
         offsetY = map.int("offsetY", 0),
         deviceId = map.string("deviceId", ""),
+        hardwareId = map.string("hardwareId", ""),
     )
 }
 
