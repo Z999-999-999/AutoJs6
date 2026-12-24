@@ -50,7 +50,6 @@ The current README.md supports the following languages:
 - 文档仓库: https://github.com/Z999-999-999/AutoJs6-Documentation
 - 仓库内索引: [docs/ocr-yolo-hid/README.md](docs/ocr-yolo-hid/README.md)
 
-
 ******
 
 ### Introduction
