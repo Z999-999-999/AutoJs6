@@ -32,7 +32,7 @@ object ScreenCapturePreauth {
     fun statusText(): String = when {
         isGranted() -> "已授权"
         requesting -> "申请中"
-        else -> "未授权（⋮ 菜单可手动申请）"
+        else -> "未授权（连接设置 → 权限里可手动申请）"
     }
 
     fun request(activity: Activity, done: (granted: Boolean, error: String?) -> Unit) {
