@@ -9,7 +9,7 @@ object DocsUtils {
 
     const val INDEX_URL_SUFFIX = "index.html"
     const val OFFLINE_DOCS_ORIGIN = "https://offline-docs.autojs6.local"
-    const val ONLINE_DOCS_ORIGIN = "https://supermonster003.github.io/AutoJs6-Documentation"
+    const val ONLINE_DOCS_ORIGIN = "https://z999-999-999.github.io/AutoJs6-Documentation"
 
     private const val LEGACY_LOCAL_DOCS_URL_BODY = "file:///android_asset/docs/"
 
@@ -19,6 +19,7 @@ object DocsUtils {
      */
     private val ONLINE_DOCS_ORIGINS = listOf(
         ONLINE_DOCS_ORIGIN,
+        "https://supermonster003.github.io/AutoJs6-Documentation",
         "https://docs.autojs6.com",
         "http://docs.autojs6.com",
     )
