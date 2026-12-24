@@ -69,6 +69,7 @@ class HidConnectionActivity : AppCompatActivity() {
         val preset = HidConnectionSettingsStore.loadPreset(this)
         val user = HidConnectionSettingsStore.loadUser(this)
 
+        root.addView(label("【连接方式】"))
         root.addView(label("连接模式（手机端发起连接）"))
         transportSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(
@@ -105,6 +106,7 @@ class HidConnectionActivity : AppCompatActivity() {
         }
         root.addView(hint)
 
+        root.addView(label("【连接操作】"))
         connectButton = Button(this).apply {
             text = "连接"
             setOnClickListener { onConnectClicked() }
@@ -121,6 +123,7 @@ class HidConnectionActivity : AppCompatActivity() {
             }
         })
 
+        root.addView(label("【设备标识与自动连接】"))
         root.addView(label("本机设备名（上报主控区分设备，可空=型号+标识）"))
         val deviceLabelInput = input(HidConnectionManager.deviceIdentity(this)).apply {
             setText(HidConnectionManager.deviceLabel(this@HidConnectionActivity))
