@@ -140,15 +140,12 @@ class CloudSettingsActivity : Activity() {
             minimumHeight = 0
             setOnClickListener { anchor ->
                 PopupMenu(this@CloudSettingsActivity, anchor).apply {
-                    menu.add("申请截图权限")
-                    menu.add("设置")
-                    menu.add("连接设置")
+                    // 连接设置/截图权限只在下方抽屉一处, 菜单不重复放.
+                    menu.add("应用设置")
                     menu.add("日志")
                     setOnMenuItemClickListener { item ->
                         when (item.title) {
-                            "申请截图权限" -> requestScreenCapturePermission()
-                            "设置" -> openInrtPage("org.autojs.autojs.inrt.SettingsActivity")
-                            "连接设置" -> showSettingsDrawer()
+                            "应用设置" -> openInrtPage("org.autojs.autojs.inrt.SettingsActivity")
                             "日志" -> openInrtPage("org.autojs.autojs.inrt.LogActivity")
                         }
                         true
@@ -223,7 +220,7 @@ class CloudSettingsActivity : Activity() {
         }
         taskHeaderRow.addView(taskCountView)
         taskHeaderRow.addView(Button(this).apply {
-            text = "⚙ 设置"
+            text = "⚙ 连接设置"
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(COLOR_ACCENT)
@@ -300,6 +297,7 @@ class CloudSettingsActivity : Activity() {
             } + "\n设备 ID：" + CloudSettings.deviceId(this),
         ))
 
+        settingsRoot.addView(sectionTitle("连接与配对"))
         settingsRoot.addView(label("中控地址（手机端发起连接）"))
         serverUrlInput = input("ws://172.16.100.211:8766").apply {
             setText(settings.serverUrl)
@@ -338,6 +336,7 @@ class CloudSettingsActivity : Activity() {
         tokenInput = input("token").apply { setText(settings.token) }
         settingsRoot.addView(tokenInput)
 
+        settingsRoot.addView(sectionTitle("设备标识"))
         settingsRoot.addView(label("设备名（可空，默认型号+后缀）"))
         deviceNameInput = input(CloudSettings.defaultDeviceName(this)).apply {
             setText(settings.deviceName)
@@ -348,6 +347,7 @@ class CloudSettingsActivity : Activity() {
         groupInput = input("group").apply { setText(settings.group) }
         settingsRoot.addView(groupInput)
 
+        settingsRoot.addView(sectionTitle("自动连接与保活"))
         settingsRoot.addView(label("心跳间隔 ms（5000–120000，默认 15000）"))
         heartbeatInput = input("15000").apply {
             setText(settings.heartbeatMs.toString())
@@ -390,6 +390,7 @@ class CloudSettingsActivity : Activity() {
             }
         })
 
+        settingsRoot.addView(sectionTitle("权限"))
         settingsRoot.addView(Button(this).apply {
             text = "申请截图权限（下发截图脚本前预授权）"
             background = rounded(COLOR_INPUT_BG, dp(10))
