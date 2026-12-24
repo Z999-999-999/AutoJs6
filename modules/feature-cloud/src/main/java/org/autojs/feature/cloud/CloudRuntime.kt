@@ -233,6 +233,8 @@ object CloudRuntime {
             } else {
                 ""
             },
+            hardwareId = CloudSettings.hardwareId(context),
+            appPackage = context.packageName,
             deviceToken = CloudSettings.loadDeviceToken(context),
         )
     }
