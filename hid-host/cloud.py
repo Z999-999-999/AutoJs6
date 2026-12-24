@@ -6,7 +6,9 @@ dedicated WebSocket endpoint (default :8766) where phones running the
 cloud runtime connect in, register, heartbeat, receive inline JS
 tasks and report status/logs back.  The panel dispatches tasks by
 device / group / all, watches the task list and logs, and can stop a
-task remotely.  Scheduling (定时) and bundle script packages are
+task remotely.  Scripts live in a server-side script library
+(upload .js once, dispatch by scriptId; inline source remains an
+advanced option).  Scheduling (定时) and bundle script packages are
 phase 2 and deliberately not here.
 
 Wire protocol (v1, fixed with the phone client):
@@ -158,10 +160,12 @@ class _Task:
                  "status", "progress", "message", "result",
                  "created_at", "updated_at", "dispatched_at",
                  "ack_accepted", "ack_reason", "stop_requested",
-                 "logs", "log_seq", "history", "schedule")
+                 "logs", "log_seq", "history", "schedule",
+                 "script_id", "script_version")
 
     def __init__(self, task_id, device_id, name, source, params,
-                 requires, timeout_ms, expire_at, created_at, schedule=None):
+                 requires, timeout_ms, expire_at, created_at, schedule=None,
+                 script_id=None, script_version=None):
         self.task_id = task_id
         self.device_id = device_id
         self.name = name
@@ -186,6 +190,8 @@ class _Task:
         self.log_seq = 0
         self.history = []                   # [{status, at, message}]
         self.schedule = dict(schedule) if isinstance(schedule, dict) else {}
+        self.script_id = script_id
+        self.script_version = script_version
 
 
 class _Connection:
@@ -253,6 +259,7 @@ class CloudManager:
         self._on_state_change = on_state_change
         self._pairing_codes = {}        # id -> record (code hashed)
         self._device_tokens = {}        # device_id -> record (hashed)
+        self._scripts = {}              # script_id -> library record
 
     # -- auth ---------------------------------------------------------
     def check_token(self, provided) -> bool:
@@ -286,7 +293,8 @@ class CloudManager:
 
     def export_state_locked(self):
         return {"pairingCodes": list(self._pairing_codes.values()),
-                "deviceTokens": list(self._device_tokens.values())}
+                "deviceTokens": list(self._device_tokens.values()),
+                "scripts": list(self._scripts.values())}
 
     def export_state(self):
         with self._lock:
@@ -302,6 +310,10 @@ class CloudManager:
             for rec in state.get("deviceTokens") or []:
                 if isinstance(rec, dict) and rec.get("deviceId"):
                     self._device_tokens[rec["deviceId"]] = rec
+            for rec in state.get("scripts") or []:
+                if isinstance(rec, dict) and rec.get("id") \
+                        and isinstance(rec.get("source"), str):
+                    self._scripts[rec["id"]] = rec
 
     def create_pairing_code(self, owner="default",
                             ttl_hours=DEFAULT_PAIRING_TTL_HOURS,
@@ -767,19 +779,118 @@ class CloudManager:
                              "message": message or ""})
         del task.history[:-50]
 
+
+    # -- script library (脚本库) ----------------------------------------
+    @staticmethod
+    def _script_view(rec, include_source=False):
+        view = {"scriptId": rec["id"], "id": rec["id"],
+                "name": rec.get("name", ""),
+                "description": rec.get("description", ""),
+                "version": rec.get("version", 1),
+                "size": len(rec.get("source", "").encode("utf-8")),
+                "sha256": hashlib.sha256(
+                    rec.get("source", "").encode("utf-8")).hexdigest(),
+                "createdAt": _fmt_ts(rec.get("createdAt")),
+                "updatedAt": _fmt_ts(rec.get("updatedAt"))}
+        if include_source:
+            view["source"] = rec.get("source", "")
+        return view
+
+    @staticmethod
+    def _validate_script(name, source):
+        name = str(name or "").strip()
+        if not name:
+            raise CloudError("脚本名称不能为空")
+        if len(name) > 120:
+            raise CloudError("脚本名称过长（上限 120 字符）")
+        if not isinstance(source, str) or not source.strip():
+            raise CloudError("脚本源码不能为空")
+        if len(source) > MAX_SOURCE_CHARS:
+            raise CloudError("脚本源码过大（上限 %d 字符）"
+                             % MAX_SOURCE_CHARS)
+        return name
+
+    def create_script(self, name, source, description=""):
+        """Upload a .js script into the library (version 1)."""
+        name = self._validate_script(name, source)
+        now = self._now()
+        rec = {"id": uuid.uuid4().hex[:16], "name": name,
+               "description": str(description or "")[:500],
+               "source": source, "version": 1,
+               "createdAt": now, "updatedAt": now}
+        with self._lock:
+            self._scripts[rec["id"]] = rec
+            self._state_changed_locked()
+            return self._script_view(rec, include_source=True)
+
+    def update_script(self, script_id, name=None, source=None,
+                      description=None):
+        """Edit a library script; a source change bumps the version.
+        Already-dispatched tasks keep their source snapshot."""
+        with self._lock:
+            rec = self._scripts.get(str(script_id))
+            if rec is None:
+                raise CloudError("脚本不存在: %s" % script_id)
+            new_name = rec["name"] if name is None else name
+            new_source = rec["source"] if source is None else source
+            rec["name"] = self._validate_script(new_name, new_source)
+            if source is not None and source != rec["source"]:
+                rec["source"] = source
+                rec["version"] = int(rec.get("version", 1)) + 1
+            if description is not None:
+                rec["description"] = str(description or "")[:500]
+            rec["updatedAt"] = self._now()
+            self._state_changed_locked()
+            return self._script_view(rec, include_source=True)
+
+    def delete_script(self, script_id):
+        with self._lock:
+            rec = self._scripts.pop(str(script_id), None)
+            if rec is None:
+                raise CloudError("脚本不存在: %s" % script_id)
+            self._state_changed_locked()
+            return {"deleted": rec["id"], "name": rec.get("name", "")}
+
+    def get_script(self, script_id, include_source=True):
+        with self._lock:
+            rec = self._scripts.get(str(script_id))
+            if rec is None:
+                raise CloudError("脚本不存在: %s" % script_id)
+            return self._script_view(rec,
+                                     include_source=include_source)
+
+    def list_scripts(self):
+        with self._lock:
+            return [self._script_view(r) for r in sorted(
+                self._scripts.values(),
+                key=lambda r: -r.get("updatedAt", 0))]
+
     # -- tasks: dispatch / stop -----------------------------------------
-    def dispatch(self, name, source, params=None, requires=None,
-                 timeout_ms=None, expire_at=None, device_id=None,
-                 device_ids=None, group=None, all_devices=False,
-                 task_id=None, schedule=None) -> dict:
+    def dispatch(self, name=None, source=None, params=None,
+                 requires=None, timeout_ms=None, expire_at=None,
+                 device_id=None, device_ids=None, group=None,
+                 all_devices=False, task_id=None, schedule=None,
+                 script_id=None) -> dict:
         """Create (idempotently) and deliver a task per target device.
 
         Target is exactly one of device_id / device_ids / group /
         all_devices.  An unknown device_id creates an offline
         placeholder so the task is delivered when it first registers;
         group/all only cover already-known devices."""
+        script_version = None
+        if script_id:
+            # Library dispatch: snapshot the current version's source
+            # so later edits never change an in-flight task.
+            with self._lock:
+                rec = self._scripts.get(str(script_id))
+                if rec is None:
+                    raise CloudError("脚本不存在: %s" % script_id)
+                source = rec["source"]
+                script_version = rec.get("version", 1)
+                if not name:
+                    name = rec.get("name")
         if not isinstance(source, str) or not source.strip():
-            raise CloudError("脚本源码不能为空")
+            raise CloudError("脚本源码不能为空（或从脚本库选择脚本）")
         if len(source) > MAX_SOURCE_CHARS:
             raise CloudError("脚本源码过大（上限 %d 字符）"
                              % MAX_SOURCE_CHARS)
@@ -813,7 +924,10 @@ class CloudManager:
                     continue
                 task = _Task(task_id, dev.device_id, name, source,
                              params, requires, timeout_ms, expire_at,
-                             now, schedule=schedule)
+                             now, schedule=schedule,
+                             script_id=(str(script_id)
+                                        if script_id else None),
+                             script_version=script_version)
                 self._tasks[(dev.device_id, task_id)] = task
                 missing = [r for r in requires
                            if dev.capabilities
@@ -888,7 +1002,9 @@ class CloudManager:
         actions.append((dev.conn, make_envelope("task.assign", {
             "taskId": task.task_id, "name": task.name,
             "script": {"mode": "inline", "source": task.source,
-                       "sha256": task.sha256},
+                       "sha256": task.sha256,
+                       "scriptId": task.script_id,
+                       "scriptVersion": task.script_version},
             "params": task.params, "requires": task.requires,
             "timeoutMs": task.timeout_ms,
             "expireAt": task.expire_at,
@@ -1075,6 +1191,8 @@ class CloudManager:
             "stopRequested": task.stop_requested,
             "logCount": task.log_seq,
             "schedule": dict(task.schedule),
+            "scriptId": task.script_id,
+            "scriptVersion": task.script_version,
             "history": list(task.history),
         }
 
@@ -1113,6 +1231,9 @@ class CloudManager:
                     "running": counts.get("running", 0),
                 },
                 "heartbeatTimeoutSeconds": self.heartbeat_timeout,
+                "scripts": [self._script_view(r) for r in sorted(
+                    self._scripts.values(),
+                    key=lambda r: -r.get("updatedAt", 0))],
                 "pairingCodes": [self._pairing_view(r, now) for r in
                                  sorted(self._pairing_codes.values(),
                                         key=lambda r: -r["createdAt"])],
