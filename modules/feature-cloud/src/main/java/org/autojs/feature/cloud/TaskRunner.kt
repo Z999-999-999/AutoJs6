@@ -332,9 +332,10 @@ class TaskRunner(
                 outcome.message ?: "task timed out after ${task.timeoutMs}ms",
                 outcome.result,
             )
-            record.cancelRequested && !outcome.succeeded -> finish(
+            // 远程停止后脚本优雅退出也算 stopped，不报 succeeded。
+            record.cancelRequested -> finish(
                 record, CloudTaskQueue.Status.STOPPED,
-                outcome.message ?: "stopped by center",
+                outcome.message ?: "远程停止",
                 outcome.result,
             )
             outcome.succeeded -> finish(

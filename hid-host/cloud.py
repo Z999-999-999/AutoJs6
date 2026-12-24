@@ -44,7 +44,7 @@ Semantics:
   * Tasks for offline (or not-yet-seen, when addressed by deviceId)
     devices wait in a pending queue and are delivered on register;
     past expireAt they are voided (status "expired") instead.
-  * 45s without any frame (app ping/pong or other message) marks a
+  * 20s without any frame (app ping/pong or other message) marks a
     device offline; the record (and its pending tasks) is kept.
   * Same deviceId reconnecting replaces the old session; the old
     connection gets an error {code: "SESSION_REPLACED"} and is closed.
@@ -74,8 +74,8 @@ from urllib.parse import parse_qs, urlsplit
 
 PROTOCOL_VERSION = 1
 DEFAULT_CLOUD_PORT = 8766
-HEARTBEAT_TIMEOUT_SECONDS = 45.0
-PING_INTERVAL_SECONDS = 15.0
+HEARTBEAT_TIMEOUT_SECONDS = 20.0
+PING_INTERVAL_SECONDS = 5.0
 MAX_FRAME_PAYLOAD = 8 << 20          # inline scripts can be large
 MAX_SOURCE_CHARS = 2 << 20
 MAX_LOG_LINES_PER_TASK = 2000
@@ -802,6 +802,12 @@ class CloudManager:
         if task.status in TERMINAL_STATUSES \
                 and status != task.status:
             return            # no regression out of a terminal state
+        # 远程停止后脚本优雅退出常上报 succeeded，面板应显示
+        # stopped（已停止）而非成功：服务端以 stop_requested 为准纠正。
+        if task.stop_requested and status == "succeeded":
+            status = "stopped"
+            if not payload.get("message"):
+                payload = dict(payload, message="远程停止")
         if isinstance(payload.get("progress"), (int, float)):
             task.progress = payload["progress"]
         if payload.get("message") is not None:

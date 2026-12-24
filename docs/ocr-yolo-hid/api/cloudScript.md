@@ -240,6 +240,14 @@ while (!cloud.isCancelled()) { /* 业务循环 */ sleep(1000); }
 - 任务串行执行（同一时刻一个，其余排队），每任务独立引擎，
   全局变量互不污染；结束统一释放 OCR/YOLO/HID/IME。
 - 脚本返回值作为结果摘要回传；终态 `succeeded/failed/stopped/timeout`。
+  远程停止后脚本优雅退出也记 `stopped`（已停止），不记成功。
+- 云控断线快速重连：首重试约 0.5 秒、退避封顶 10 秒，心跳 5 秒；
+  服务重启后通常数秒内重新上线。
+- 抖音任务启动参数拆分：`autoLaunchDouyin`（自动启动抖音）与
+  `confirmDouyinHome`（OCR 确认首页）两个开关；旧名 `launchDouyin`
+  兼容，`launchDouyin=false` = 不自动启动且不确认首页（假定已手动
+  进抖音）。手动启动但仍确认：`autoLaunchDouyin=false` +
+  `confirmDouyinHome=true`。
 - 下发带 `requires`（如 `["ocr","yolo","hid"]`）时设备预检能力，
   缺功能拒绝入队回原因。
 - 截图类任务先在云控页连接设置里手动申请一次截图权限，

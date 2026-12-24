@@ -65,9 +65,9 @@ data class CloudConnectionSettings(
     )
 
     companion object {
-        const val DEFAULT_HEARTBEAT_MS: Long = 15_000
+        const val DEFAULT_HEARTBEAT_MS: Long = 5_000
         const val MIN_HEARTBEAT_MS: Long = 5_000
-        const val MAX_HEARTBEAT_MS: Long = 120_000
+        const val MAX_HEARTBEAT_MS: Long = 10_000
 
         /** Default cloud WS port on the control center (HID WS stays on 8765). */
         const val DEFAULT_PORT: Int = 8766

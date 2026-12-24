@@ -169,15 +169,16 @@ class CloudProtocolTest {
 
     @Test
     fun backoffStepsAndJitterBounds() {
-        assertEquals(2_000L, CloudBackoff.baseDelayMs(0))
-        assertEquals(5_000L, CloudBackoff.baseDelayMs(1))
-        assertEquals(15_000L, CloudBackoff.baseDelayMs(2))
-        assertEquals(30_000L, CloudBackoff.baseDelayMs(3))
-        assertEquals(30_000L, CloudBackoff.baseDelayMs(99))
+        assertEquals(500L, CloudBackoff.baseDelayMs(0))
+        assertEquals(1_000L, CloudBackoff.baseDelayMs(1))
+        assertEquals(2_000L, CloudBackoff.baseDelayMs(2))
+        assertEquals(5_000L, CloudBackoff.baseDelayMs(3))
+        assertEquals(10_000L, CloudBackoff.baseDelayMs(4))
+        assertEquals(10_000L, CloudBackoff.baseDelayMs(99))
         val random = Random(42)
         repeat(200) {
             val delay = CloudBackoff.delayMs(3, random)
-            assertTrue("delay $delay out of jitter bounds", delay in 24_000..36_000)
+            assertTrue("delay $delay out of jitter bounds", delay in 4_000..6_000)
         }
     }
 

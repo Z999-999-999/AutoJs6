@@ -445,6 +445,20 @@ class TestStopTask(CloudTestBase):
         self.assertEqual(self.manager.status()["tasks"][0]["status"],
                          "stopped")
 
+    def test_stop_running_graceful_exit_reports_stopped(self):
+        # 脚本收到取消后优雅退出上报 succeeded，面板须显示 stopped。
+        client = FakeClient(self.manager)
+        client.register()
+        result = self.manager.dispatch(name="t", source="log(1)",
+                                       device_id="dev-1")
+        client.send("task.status", {"taskId": result["taskId"],
+                                    "status": "running"})
+        self.manager.stop_task(result["taskId"], device_id="dev-1")
+        client.send("task.status", {"taskId": result["taskId"],
+                                    "status": "succeeded"})
+        tasks = self.manager.status()["tasks"]
+        self.assertEqual(tasks[0]["status"], "stopped")
+
     def test_stop_while_offline_delivered_on_register(self):
         client = FakeClient(self.manager)
         client.register()

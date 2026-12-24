@@ -276,8 +276,9 @@ class CloudClient(
                 while (running.get() && socket != null) {
                     Thread.sleep(interval)
                     if (!running.get() || socket == null) break
-                    // ~3 missed beats (no frame of any kind) = dead peer.
-                    if (System.currentTimeMillis() - lastSeenAtMs > interval * 3) {
+                    // ~2 missed beats (no frame of any kind) = dead peer;
+                    // 5s 心跳时约 10-15s 判定断线并快速重连。
+                    if (System.currentTimeMillis() - lastSeenAtMs > interval * 2 + 1_000) {
                         lastError = "心跳超时，判定断线"
                         closeSocket()
                         break
@@ -563,7 +564,7 @@ class CloudClient(
         private const val OP_PING = 0x9
         private const val OP_PONG = 0xA
         private const val WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-        private const val CONNECT_TIMEOUT_MS = 10_000
+        private const val CONNECT_TIMEOUT_MS = 4_000
         private const val MAX_HEADER_BYTES = 16 * 1024
         /** Inline scripts can be large; 16 MiB cap still bounds memory. */
         private const val MAX_FRAME_BYTES = 16L * 1024 * 1024
