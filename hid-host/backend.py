@@ -2277,6 +2277,24 @@ class DeviceManager:
             # Legacy client without identity: only unambiguous when a
             # single phone session exists (old serve behaviour).
             return self._first_session()
+        if len(self._sessions) == 1 and self.cloud is not None:
+            # USB session hello may carry no deviceId/hardwareId yet
+            # (App channel not opened since panel restart), so the
+            # identity match above misses even though the phone is
+            # the one registered HID session. Bind via the cloud
+            # registry: same peer IP online, or same hardwareId.
+            peer_ip = str(entry.get("peer") or "").rsplit(":", 1)[0]
+            for view in self.cloud.status()["devices"]:
+                if not view.get("online"):
+                    continue
+                cloud_ip = str(view.get("peer") or "").rsplit(
+                    ":", 1)[0]
+                if peer_ip and cloud_ip == peer_ip:
+                    return self._first_session()
+                if ident.get("hardwareId") and str(
+                        ident["hardwareId"]) == str(
+                        view.get("hardwareId") or ""):
+                    return self._first_session()
         return None
 
     def _ws_matches_any_row_locked(self, entry, rows) -> bool:
