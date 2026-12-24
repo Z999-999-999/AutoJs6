@@ -42,6 +42,17 @@
 
 ******
 
+## 本分支新增功能文档 (OCR / YOLO / HID / 云控)
+
+> 二开新增功能文档已按类型分二级目录 (识别类 / 控制类 / 云控类 / 打包类), 全部 215 页文档同样按类型分类。
+
+- 在线文档 (二级目录): https://z999-999-999.github.io/AutoJs6-Documentation/
+- 文档仓库: https://github.com/Z999-999-999/AutoJs6-Documentation
+- 仓库内索引: [docs/ocr-yolo-hid/README.md](docs/ocr-yolo-hid/README.md)
+
+
+******
+
 ### 簡介
 
 ******
