@@ -241,7 +241,7 @@ while (!cloud.isCancelled()) { /* 业务循环 */ sleep(1000); }
   全局变量互不污染；结束统一释放 OCR/YOLO/HID/IME。
 - 脚本返回值作为结果摘要回传；终态 `succeeded/failed/stopped/timeout`。
   远程停止后脚本优雅退出也记 `stopped`（已停止），不记成功。
-- 云控断线快速重连：首重试约 0.5 秒、退避封顶 10 秒，心跳 5 秒；
+- 云控断线快速重连：首重试约 0.5 秒、退避封顶 5 秒，心跳 5 秒；
   服务重启后通常数秒内重新上线。
 - 抖音任务启动参数拆分：`autoLaunchDouyin`（自动启动抖音）与
   `confirmDouyinHome`（OCR 确认首页）两个开关；旧名 `launchDouyin`

@@ -309,9 +309,9 @@ object CloudProtocol {
  */
 object CloudBackoff {
 
-    // 内网优先快速重连：首重试 0.5s，封顶 10s（原 2/5/15/30s，
+    // 内网优先快速重连：首重试 0.5s，封顶 5s（原 2/5/15/30s，
     // 服务重启时累计等待约 30s）。
-    private val STEPS_MS = longArrayOf(500, 1_000, 2_000, 5_000, 10_000)
+    private val STEPS_MS = longArrayOf(500, 1_000, 2_000, 3_000, 5_000)
 
     /** Base delay (before jitter) for a 0-based failed-attempt count. */
     fun baseDelayMs(attempt: Int): Long =
