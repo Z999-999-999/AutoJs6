@@ -3262,11 +3262,12 @@ async function dispatchCloudTask(){let params;
 async function stopCloudTask(taskId,deviceId){if(!confirm('远程停止任务 '+taskId+'？'))return;
  await api('/api/cloud/task/stop',{taskId,deviceId},'停止云控任务')}
 async function showCloudLogs(taskId,deviceId){cloudLogTask={taskId,deviceId};await pullCloudLogs()}
+function fmtLogTime(v){if(v==null||v==='')return '--:--:--';let d=(typeof v==='number')?new Date(v):new Date(String(v).replace(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})([+-]\d{2})(\d{2})$/,'$1$2:$3'));if(isNaN(d))return String(v);const p=n=>String(n).padStart(2,'0');const t=p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());const now=new Date();if(d.getFullYear()!==now.getFullYear())return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+t;if(d.getMonth()!==now.getMonth()||d.getDate()!==now.getDate())return p(d.getMonth()+1)+'-'+p(d.getDate())+' '+t;return t}
 async function pullCloudLogs(){if(!cloudLogTask)return;
  try{const r=await fetch('/api/cloud/logs?taskId='+encodeURIComponent(cloudLogTask.taskId)+'&deviceId='+encodeURIComponent(cloudLogTask.deviceId)+'&limit=1000');
   const d=await r.json();if(!r.ok||d.ok===false)throw new Error(d.error||('HTTP '+r.status));
   $('cloudLogMeta').textContent='任务 '+d.taskId+' · 设备 '+d.deviceId+' · 状态 '+d.status+' · 共 '+d.logCount+' 行';
-  const el=$('cloudLogs');el.textContent=(d.lines||[]).map(l=>'['+(l.level||'info')+'] '+l.text).join('\n')||'（暂无日志）';
+  const el=$('cloudLogs');el.textContent=(d.lines||[]).map(l=>fmtLogTime(l.ts||l.receivedAt)+' ['+(l.level||'info')+'] '+l.text).join('\n')||'（暂无日志）';
   el.scrollTop=el.scrollHeight}catch(e){$('cloudLogMeta').textContent='日志拉取失败：'+e.message}}
 function cloudStatusPill(st){const m={pending:['warn','待发（离线排队）'],queued:['blue','已下发排队'],running:['on','运行中'],succeeded:['on','成功'],failed:['err','失败'],stopped:['off','已停止'],timeout:['err','超时'],expired:['off','已过期作废'],rejected:['err','设备拒绝']};
  const x=m[st]||['off',st];return '<span class="pill '+x[0]+'">'+x[1]+'</span>'}
@@ -3463,7 +3464,7 @@ async function refresh(){try{const r=await fetch('/api/status');status=await r.j
 }catch(e){$('stateBadge').textContent='状态获取失败'}}
 async function pullLogs(){try{const r=await fetch('/api/logs?limit=200&since='+lastSeq);const d=await r.json();
  if(d.logs&&d.logs.length){const el=$('logs');
-  el.textContent+=d.logs.map(e=>'#'+e.seq+' '+e.time+' ['+e.event+'] '+(e.detail==null?'':JSON.stringify(e.detail))).join('\n')+'\n';
+  el.textContent+=d.logs.map(e=>'#'+e.seq+' '+fmtLogTime(e.time)+' ['+e.event+'] '+(e.detail==null?'':JSON.stringify(e.detail))).join('\n')+'\n';
   if(el.textContent.length>60000)el.textContent=el.textContent.slice(-40000);
   if($('follow').checked)el.scrollTop=el.scrollHeight}
  lastSeq=d.nextSeq||lastSeq;$('logMeta').textContent='已拉取至 #'+lastSeq}catch(e){}}
