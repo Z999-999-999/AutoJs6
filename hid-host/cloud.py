@@ -420,6 +420,36 @@ class CloudManager:
         candidates = [str(payload.get("deviceToken") or "")]
         candidates += [str(t or "") for t in conn.auth_tokens]
         rec = self._device_tokens.get(device_id)
+        if rec is None:
+            # deviceId migration (e.g. client started including the
+            # package name so host + packaged apps are distinct
+            # devices): a valid device token presented under a new
+            # deviceId rebinds the pairing record instead of forcing
+            # a re-pair.
+            for other_id, other in list(self._device_tokens.items()):
+                if other.get("revoked"):
+                    continue
+                for cand in candidates:
+                    if not cand:
+                        continue
+                    digest = self._hash_secret(cand)
+                    if hmac.compare_digest(
+                            digest, other.get("tokenHash") or "x") or (
+                            other.get("prevTokenHash")
+                            and now < other.get("prevValidUntil", 0)
+                            and hmac.compare_digest(
+                                digest, other["prevTokenHash"])):
+                        if now >= other.get("expiresAt", 0):
+                            return None, None, None, (
+                                "TOKEN_EXPIRED",
+                                "设备 token 已过期（长期离线），请重新配对")
+                        del self._device_tokens[other_id]
+                        token, trec = self._issue_device_token_locked(
+                            device_id, other.get("owner") or "default",
+                            now)
+                        self._state_changed_locked()
+                        return "device-token", trec["owner"], \
+                            (token, trec), None
         if rec is not None and not rec.get("revoked"):
             for cand in candidates:
                 if not cand:
@@ -633,6 +663,16 @@ class CloudManager:
             dev.serial = str(payload["serial"])
         dev.owner = owner or ""
         dev.auth_mode = auth_mode or ""
+        # Keep name/group/owner on the pairing record too, so the
+        # paired-devices list shows them even while offline and
+        # renames in the app sync on every (re)register.
+        trec = self._device_tokens.get(device_id)
+        if trec is not None:
+            trec["deviceName"] = dev.device_name
+            trec["group"] = dev.group
+            trec["owner"] = dev.owner or trec.get("owner")
+            trec["lastSeenAt"] = now
+            self._state_changed_locked()
         dev.peer = conn.peer
         dev.session_id = conn.session_id
         dev.connected = True
@@ -1239,6 +1279,16 @@ class CloudManager:
                                         key=lambda r: -r["createdAt"])],
                 "pairedDevices": [
                     {"deviceId": r["deviceId"],
+                     "deviceName": (self._devices[r["deviceId"]]
+                                    .device_name
+                                    if r["deviceId"] in self._devices
+                                    else r.get("deviceName") or ""),
+                     "group": (self._devices[r["deviceId"]].group
+                               if r["deviceId"] in self._devices
+                               else r.get("group") or ""),
+                     "online": bool(
+                         r["deviceId"] in self._devices
+                         and self._devices[r["deviceId"]].connected),
                      "owner": r.get("owner"),
                      "issuedAt": _fmt_ts(r.get("issuedAt")),
                      "expiresAt": _fmt_ts(r.get("expiresAt")),
