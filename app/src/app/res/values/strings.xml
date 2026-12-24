@@ -2427,6 +2427,8 @@
     <string name="text_reload_or_convert_to_encoding">Reload or convert to %1$s</string>
     <string name="text_remote_address">Remote address</string>
     <string name="text_remote_connections">Remote connections</string>
+    <string name="text_automation_connections">Cloud &amp; connections</string>
+    <string name="text_remote_debug">Remote &amp; debug</string>
     <string name="text_remove_all_breakpoints">Remove all breakpoints</string>
     <string name="text_remove_broken_items">Remove broken items</string>
     <string name="text_remove_broken_items_confirm">Remove %1$d broken item(s) whose data is missing? They cannot be restored.</string>
