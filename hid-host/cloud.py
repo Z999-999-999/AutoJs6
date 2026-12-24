@@ -1364,8 +1364,21 @@ class CloudManager:
             # Merge app connections of one physical phone (same
             # hardwareId) into a single list row.
             merged = {}
+            peer_alias = {}
             for d in raw_devices:
                 key = d["hardwareId"] or d["deviceId"]
+                # Secondary merge: same LAN peer IP + model + screen
+                # = same phone even if signing keys differ (hardware
+                # id is signing-key scoped on modern Android).
+                peer_ip = str(d.get("peer") or "").rsplit(":", 1)[0]
+                peer_key = (peer_ip, d.get("model"),
+                            (d.get("screen") or {}).get("width"),
+                            (d.get("screen") or {}).get("height"))
+                if peer_ip and d.get("model"):
+                    if peer_key in peer_alias:
+                        key = peer_alias[peer_key]
+                    else:
+                        peer_alias[peer_key] = key
                 row = merged.get(key)
                 if row is None:
                     row = dict(d); row["connections"] = []
