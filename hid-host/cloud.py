@@ -126,7 +126,7 @@ class _Device:
                  "connected", "registered_at", "last_seen_at",
                  "disconnected_at", "disconnect_reason",
                  "current_task_id", "queue_length", "last_error",
-                 "conn", "owner", "auth_mode")
+                 "conn", "owner", "auth_mode", "wordbank_count", "wordbank_version")
 
     def __init__(self, device_id):
         self.device_id = device_id
@@ -138,6 +138,8 @@ class _Device:
         self.android_version = ""
         self.screen = {}
         self.ime_default = None
+        self.wordbank_count = None
+        self.wordbank_version = None
         self.serial = None
         self.peer = None
         self.session_id = None
@@ -260,6 +262,9 @@ class CloudManager:
         self._pairing_codes = {}        # id -> record (code hashed)
         self._device_tokens = {}        # device_id -> record (hashed)
         self._scripts = {}              # script_id -> library record
+        self._wordbank = {"name":"默认评论词库","lines":[],"version":0,"updatedAt":None}
+        self._last_params = {}          # script_id -> last dispatch params
+        self._wordbank_synced = {}      # device_id -> {count,version,at}
 
     # -- auth ---------------------------------------------------------
     def check_token(self, provided) -> bool:
@@ -294,7 +299,9 @@ class CloudManager:
     def export_state_locked(self):
         return {"pairingCodes": list(self._pairing_codes.values()),
                 "deviceTokens": list(self._device_tokens.values()),
-                "scripts": list(self._scripts.values())}
+                "scripts": list(self._scripts.values()),
+                "wordbank": self._wordbank,
+                "lastParams": self._last_params}
 
     def export_state(self):
         with self._lock:
@@ -314,6 +321,10 @@ class CloudManager:
                 if isinstance(rec, dict) and rec.get("id") \
                         and isinstance(rec.get("source"), str):
                     self._scripts[rec["id"]] = rec
+            if isinstance(state.get("wordbank"), dict):
+                self._wordbank = state["wordbank"]
+            if isinstance(state.get("lastParams"), dict):
+                self._last_params = state["lastParams"]
 
     def create_pairing_code(self, owner="default",
                             ttl_hours=DEFAULT_PAIRING_TTL_HOURS,
@@ -600,6 +611,13 @@ class CloudManager:
             self._task_ack_locked(dev, payload, now, events)
         elif msg_type == "task.status":
             self._task_status_locked(dev, payload, now, events)
+        elif msg_type == "wordbank.synced":
+            dev.wordbank_count = payload.get("count")
+            dev.wordbank_version = payload.get("version")
+            self._wordbank_synced[dev.device_id] = {
+                "count": dev.wordbank_count, "version": dev.wordbank_version, "at": _fmt_ts(now)}
+            events.append(("cloud-wordbank-synced", {"deviceId": dev.device_id,
+                "count": dev.wordbank_count, "version": dev.wordbank_version}))
         elif msg_type == "log.batch":
             self._log_batch_locked(dev, payload, now)
         elif msg_type == "error":
@@ -824,8 +842,7 @@ class CloudManager:
 
 
     # -- script library (脚本库) ----------------------------------------
-    @staticmethod
-    def _script_view(rec, include_source=False):
+    def _script_view(self, rec, include_source=False):
         view = {"scriptId": rec["id"], "id": rec["id"],
                 "name": rec.get("name", ""),
                 "description": rec.get("description", ""),
@@ -835,6 +852,8 @@ class CloudManager:
                     rec.get("source", "").encode("utf-8")).hexdigest(),
                 "createdAt": _fmt_ts(rec.get("createdAt")),
                 "updatedAt": _fmt_ts(rec.get("updatedAt"))}
+        view["paramTemplate"] = self._param_template(rec.get("source",""))
+        view["lastParams"] = self._last_params.get(rec["id"]) or {}
         if include_source:
             view["source"] = rec.get("source", "")
         return view
@@ -902,6 +921,49 @@ class CloudManager:
             return self._script_view(rec,
                                      include_source=include_source)
 
+    @staticmethod
+    def _param_template(source):
+        import re
+        m = re.search(r"@params\s+(\{.*\})", source or "")
+        if m:
+            try:
+                v = json.loads(m.group(1))
+                if isinstance(v, dict): return v
+            except Exception: pass
+        return {}
+
+    def save_wordbank(self, text, name=None):
+        lines = [x.strip() for x in str(text or "").splitlines() if x.strip()]
+        if not lines: raise CloudError("评论词不能为空（每行一条）")
+        if len(lines) > 5000: raise CloudError("评论词过多（上限 5000 条）")
+        with self._lock:
+            self._wordbank = {"name": str(name or "默认评论词库")[:80], "lines": lines,
+                "version": int(self._wordbank.get("version",0))+1, "updatedAt": self._now()}
+            self._state_changed_locked()
+            return self.wordbank_view()
+
+    def wordbank_view(self, include_lines=True):
+        wb = dict(self._wordbank); lines = wb.pop("lines", [])
+        wb["count"] = len(lines); wb["updatedAt"] = _fmt_ts(wb.get("updatedAt"))
+        if include_lines: wb["lines"] = lines; wb["text"] = "\n".join(lines)
+        wb["syncedDevices"] = dict(self._wordbank_synced)
+        return wb
+
+    def sync_wordbank(self, device_id=None, group=None, all_devices=False):
+        actions=[]; targets=[]
+        with self._lock:
+            if not self._wordbank.get("lines"): raise CloudError("远程词库为空，先粘贴保存评论词")
+            devs = self._targets_locked(device_id, None, group, all_devices)
+            for dev in devs:
+                online = bool(dev.connected and dev.conn is not None)
+                if online:
+                    actions.append((dev.conn, make_envelope("wordbank.sync", {
+                        "name": self._wordbank.get("name"), "version": self._wordbank.get("version"),
+                        "lines": list(self._wordbank["lines"])}), None))
+                targets.append({"deviceId": dev.device_id, "deviceName": dev.device_name, "online": online})
+        self._deliver(actions)
+        return {"version": self._wordbank.get("version"), "count": len(self._wordbank["lines"]), "targets": targets}
+
     def list_scripts(self):
         with self._lock:
             return [self._script_view(r) for r in sorted(
@@ -939,6 +1001,18 @@ class CloudManager:
                              % MAX_SOURCE_CHARS)
         if params is None:
             params = {}
+        if isinstance(params, dict):
+            params = dict(params)
+            if params.get("commentSource") == "remote":
+                with self._lock:
+                    lines = list(self._wordbank.get("lines") or [])
+                if lines and not params.get("comments"):
+                    params["comments"] = lines
+                    params["wordbankVersion"] = self._wordbank.get("version")
+            if script_id:
+                with self._lock:
+                    self._last_params[str(script_id)] = dict(params)
+                    self._state_changed_locked()
         if not isinstance(params, dict):
             raise CloudError("params 必须是 JSON 对象")
         requires = [str(r).lower() for r in (requires or [])]
@@ -1207,6 +1281,8 @@ class CloudManager:
             "tokenExpiresAt": _fmt_ts(
                 trec.get("expiresAt")) if trec else None,
             "tokenRevoked": bool(trec and trec.get("revoked")),
+            "wordbankCount": dev.wordbank_count,
+            "wordbankVersion": dev.wordbank_version,
         }
 
     def _task_view_locked(self, task):
@@ -1274,6 +1350,7 @@ class CloudManager:
                     "running": counts.get("running", 0),
                 },
                 "heartbeatTimeoutSeconds": self.heartbeat_timeout,
+                "wordbank": self.wordbank_view(),
                 "scripts": [self._script_view(r) for r in sorted(
                     self._scripts.values(),
                     key=lambda r: -r.get("updatedAt", 0))],
