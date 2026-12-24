@@ -71,25 +71,25 @@ object HidConnectionManager {
      *  same algorithm as cloud hardwareId so panel merges rows. */
     fun hardwareId(context: Context): String {
         val prefs = context.getSharedPreferences("hid_connection", Context.MODE_PRIVATE)
-        prefs.getString("hardwareId", "")?.takeIf { it.isNotBlank() }?.let { return it }
-        val widevine = runCatching {
+        prefs.getString("hardwareId2", "")?.takeIf { it.isNotBlank() }?.let { return it }
+        val aid = runCatching {
+            Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
+        }.getOrNull().orEmpty()
+        val widevine = if (aid.isBlank()) runCatching {
             val drm = MediaDrm(java.util.UUID.fromString("edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"))
             try { drm.getPropertyByteArray(MediaDrm.PROPERTY_DEVICE_UNIQUE_ID) }
             finally { drm.release() }
-        }.getOrNull()
-        val seed = if (widevine != null && widevine.isNotEmpty())
-            "widevine:" + widevine.joinToString("") { "%02x".format(it) }
-        else {
-            val aid = runCatching {
-                Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
-            }.getOrNull().orEmpty()
-            if (aid.isNotBlank()) "android-id:$aid"
-            else "build:${Build.FINGERPRINT}:${Build.MODEL}"
+        }.getOrNull() else null
+        val seed = when {
+            aid.isNotBlank() -> "android-id:$aid"
+            widevine != null && widevine.isNotEmpty() ->
+                "widevine:" + widevine.joinToString("") { "%02x".format(it) }
+            else -> "build:${Build.FINGERPRINT}:${Build.MODEL}"
         }
         val id = "hw-" + MessageDigest.getInstance("SHA-256")
             .digest(seed.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }.take(24)
-        prefs.edit().putString("hardwareId", id).apply()
+        prefs.edit().putString("hardwareId2", id).apply()
         return id
     }
 
