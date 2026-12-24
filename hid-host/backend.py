@@ -259,6 +259,10 @@ class DeviceManager:
         self.state_file = None
         self.auto_stable_seconds = 2.0
         self._auto_seen = {}
+        # serial -> last hello identity (hardwareId/deviceId/model),
+        # persisted so a panel restart still merges the USB row with
+        # the cloud row before the App bulk channel reconnects.
+        self._hello_by_serial = {}
         self._auto_failures = {}
         self._lock = threading.RLock()
         self._sessions = {}            # key -> _Session
@@ -1005,6 +1009,21 @@ class DeviceManager:
             g["ghost"] = True
             present.append(g)
         rows = self._classify_locked(present)
+        # Enrich USB rows with the session hello identity BEFORE the
+        # WS/cloud merge checks below: hardwareId/deviceId only live
+        # in hello (the raw USB scan row has neither), so matching
+        # against the bare row never hits and the same phone got a
+        # second cloud-only row next to its USB row.
+        for row in rows:
+            session = self._session_for_row_locked(row)
+            hello = dict(self._hello_by_serial.get(
+                str(row.get("serial") or "")) or {})
+            if session:
+                hello.update(session.hello_identity or {})
+            if hello.get("hardwareId") and not row.get("hardwareId"):
+                row["hardwareId"] = hello["hardwareId"]
+            if hello.get("deviceId") and not row.get("deviceId"):
+                row["deviceId"] = hello["deviceId"]
         # WS-only phones (no matching USB row) get their own row;
         # a WS identity matching a USB row merges into that row.
         for key, entry in list(self._ws_devices.items()):
@@ -1340,6 +1359,11 @@ class DeviceManager:
                 self.cloud_token = data["cloudToken"]
             if self.cloud is not None and data.get("cloudAuth"):
                 self.cloud.import_state(data["cloudAuth"])
+            if isinstance(data.get("helloBySerial"), dict):
+                self._hello_by_serial = {
+                    str(k): dict(v) for k, v
+                    in data["helloBySerial"].items()
+                    if isinstance(v, dict)}
             if not cloud_token_explicit \
                     and not cloud_no_token_explicit \
                     and data.get("cloudNoToken"):
@@ -1359,7 +1383,8 @@ class DeviceManager:
                            "cloudToken": self.cloud_token,
                            "cloudNoToken": self.cloud_no_token,
                            "cloudAuth": (self.cloud.export_state()
-                                         if self.cloud else None)}, fh)
+                                         if self.cloud else None),
+                           "helloBySerial": self._hello_by_serial}, fh)
         except Exception:
             pass
 
@@ -1693,6 +1718,11 @@ class DeviceManager:
                         session.key, session.ident, "usb",
                         hello=session.hello_identity)
                 session.bulk_connected = True
+                serial = str(session.ident.get("serial") or "")
+                if serial and session.hello_identity:
+                    self._hello_by_serial[serial] = dict(
+                        session.hello_identity)
+                    self._save_auto_state_locked()
                 session.app_requested_at = None
                 session.last_hello_at = time.time()
                 self._log("usb-" + str(ctype),
@@ -2433,7 +2463,7 @@ class DeviceManager:
                         or {})
                     for field in ("deviceName", "model",
                                   "manufacturer", "serial",
-                                  "deviceId"):
+                                  "deviceId", "hardwareId"):
                         if (entry["identity"] or {}).get(field):
                             session.hello_identity[field] = \
                                 entry["identity"][field]
