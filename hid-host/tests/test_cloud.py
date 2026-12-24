@@ -371,6 +371,48 @@ class TestOfflinePendingAndExpire(CloudTestBase):
         self.assertEqual(result["tasks"][0]["status"], "expired")
 
 
+
+class TestScriptLibrary(CloudTestBase):
+    def test_crud_version_and_dispatch_by_script_id(self):
+        created = self.manager.create_script("养号任务", "log('v1')")
+        self.assertEqual(created["version"], 1)
+        sid = created["scriptId"]
+        listed = self.manager.list_scripts()
+        self.assertEqual([x["name"] for x in listed], ["养号任务"])
+        self.assertNotIn("source", listed[0])
+        # Dispatch from the library to a registered device.
+        client = FakeClient(self.manager)
+        client.register()
+        result = self.manager.dispatch(script_id=sid, device_id="dev-1",
+                                       params={"n": 1})
+        self.assertEqual(result["name"], "养号任务")
+        task = result["tasks"][0]
+        self.assertEqual(task["scriptId"], sid)
+        self.assertEqual(task["scriptVersion"], 1)
+        assign = client.last("task.assign")
+        self.assertEqual(assign["payload"]["script"]["source"],
+                         "log('v1')")
+        self.assertEqual(assign["payload"]["script"]["scriptId"], sid)
+        # Editing bumps the version; dispatched snapshot is unchanged.
+        updated = self.manager.update_script(sid, source="log('v2')")
+        self.assertEqual(updated["version"], 2)
+        self.assertEqual(self.manager.get_script(sid)["source"],
+                         "log('v2')")
+        # State round-trip keeps the library (restart persistence).
+        other = CloudManager()
+        other.import_state(self.manager.export_state())
+        self.assertEqual(other.get_script(sid)["version"], 2)
+        self.assertEqual(other.status()["scripts"][0]["name"],
+                         "养号任务")
+        # Delete, then dispatch by the stale id fails clearly.
+        self.manager.delete_script(sid)
+        with self.assertRaises(CloudError):
+            self.manager.dispatch(script_id=sid, device_id="dev-1")
+        with self.assertRaises(CloudError):
+            self.manager.create_script("", "log(1)")
+        with self.assertRaises(CloudError):
+            self.manager.create_script("空脚本", "  ")
+
 class TestStopTask(CloudTestBase):
     def test_stop_pending_cancels_in_place(self):
         result = self.manager.dispatch(name="t", source="log(1)",
@@ -657,13 +699,42 @@ class TestBackendIntegration(unittest.TestCase):
             code, page = call("/")
             self.assertEqual(code, 200)
             for marker in ("云控（任务下发）", "cloudInfo",
-                           "下发任务", "远程停止"):
+                           "下发任务", "远程停止", "脚本库",
+                           "上传到脚本库", "从脚本库选择"):
                 self.assertIn(marker, page)
             code, body = call("/api/cloud/status")
             cloud_status = json.loads(body)
             self.assertTrue(cloud_status["ok"])
             self.assertTrue(cloud_status["running"])
             self.assertEqual(cloud_status["token"], "http-secret")
+            # Script library: upload, list, dispatch by scriptId.
+            code, body = call("/api/cloud/scripts", {
+                "name": "库脚本", "source": "log('lib')",
+                "filename": "库脚本.js"})
+            created = json.loads(body)
+            self.assertTrue(created["ok"])
+            self.assertEqual(created["version"], 1)
+            code, body = call("/api/cloud/scripts")
+            self.assertEqual(
+                json.loads(body)["scripts"][0]["name"], "库脚本")
+            code, body = call(
+                "/api/cloud/scripts/" + created["scriptId"])
+            self.assertEqual(json.loads(body)["source"], "log('lib')")
+            code, body = call("/api/cloud/task", {
+                "scriptId": created["scriptId"],
+                "deviceId": "dev-lib", "params": {},
+                "requires": ["cloud"]})
+            lib_task = json.loads(body)
+            self.assertTrue(lib_task["ok"])
+            self.assertEqual(lib_task["name"], "库脚本")
+            self.assertEqual(lib_task["tasks"][0]["scriptVersion"], 1)
+            code, body = call("/api/cloud/scripts/update", {
+                "scriptId": created["scriptId"],
+                "source": "log('lib2')"})
+            self.assertEqual(json.loads(body)["version"], 2)
+            code, body = call("/api/cloud/scripts/delete", {
+                "scriptId": created["scriptId"]})
+            self.assertTrue(json.loads(body)["ok"])
             # Dispatch to an offline device: pending queue.
             code, body = call("/api/cloud/task", {
                 "name": "离线任务", "source": "log(1)",
