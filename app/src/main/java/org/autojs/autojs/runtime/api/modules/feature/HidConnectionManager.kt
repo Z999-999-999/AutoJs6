@@ -72,14 +72,14 @@ object HidConnectionManager {
     fun hardwareId(context: Context): String {
         val prefs = context.getSharedPreferences("hid_connection", Context.MODE_PRIVATE)
         prefs.getString("hardwareId2", "")?.takeIf { it.isNotBlank() }?.let { return it }
-        val aid = runCatching {
-            Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
-        }.getOrNull().orEmpty()
-        val widevine = if (aid.isBlank()) runCatching {
+        val widevine = runCatching {
             val drm = MediaDrm(java.util.UUID.fromString("edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"))
             try { drm.getPropertyByteArray(MediaDrm.PROPERTY_DEVICE_UNIQUE_ID) }
             finally { drm.release() }
-        }.getOrNull() else null
+        }.getOrNull()
+        val aid = runCatching {
+            Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
+        }.getOrNull().orEmpty()
         val seed = when {
             aid.isNotBlank() -> "android-id:$aid"
             widevine != null && widevine.isNotEmpty() ->
