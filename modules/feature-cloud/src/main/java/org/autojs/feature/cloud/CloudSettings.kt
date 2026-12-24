@@ -2,6 +2,7 @@ package org.autojs.feature.cloud
 
 import android.content.Context
 import android.os.Build
+import android.media.MediaDrm
 import android.provider.Settings
 import org.autojs.feature.api.CloudConnectionSettings
 import org.autojs.feature.api.CloudSettingsResolver
@@ -145,6 +146,39 @@ object CloudSettings {
         val digest = MessageDigest.getInstance("SHA-256")
             .digest(seed.toByteArray(Charsets.UTF_8))
         return "dev-" + digest.joinToString("") { "%02x".format(it) }.take(24)
+    }
+
+    /**
+     * Hardware-unique id, identical for every app on this phone:
+     * SHA-256 of the Widevine DRM deviceUniqueId (cross-app, no
+     * permission). Falls back to ANDROID_ID without package name
+     * (same for same-signing-key apps), then build fingerprint.
+     * Only the hash leaves the phone.
+     */
+    fun hardwareId(context: Context): String {
+        prefs(context).getString("hardwareId", "")?.takeIf { it.isNotBlank() }
+            ?.let { return it }
+        val widevine = runCatching {
+            val drm = MediaDrm(java.util.UUID.fromString("edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"))
+            try { drm.getPropertyByteArray(MediaDrm.PROPERTY_DEVICE_UNIQUE_ID) }
+            finally { drm.release() }
+        }.getOrNull()
+        val seed = when {
+            widevine != null && widevine.isNotEmpty() ->
+                "widevine:" + widevine.joinToString("") { "%02x".format(it) }
+            else -> {
+                val aid = runCatching {
+                    Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
+                }.getOrNull().orEmpty()
+                if (aid.isNotBlank()) "android-id:$aid"
+                else "build:${Build.FINGERPRINT}:${Build.MODEL}"
+            }
+        }
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(seed.toByteArray(Charsets.UTF_8))
+        val id = "hw-" + digest.joinToString("") { "%02x".format(it) }.take(24)
+        prefs(context).edit().putString("hardwareId", id).apply()
+        return id
     }
 
     /** Display name when the user/preset did not set one: model + id suffix. */
