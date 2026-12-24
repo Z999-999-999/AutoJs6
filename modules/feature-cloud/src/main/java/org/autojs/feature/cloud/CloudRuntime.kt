@@ -314,8 +314,11 @@ object CloudRuntime {
         val settings = CloudSettings.loadEffective(context)
         if (settings.foregroundService) {
             CloudService.start(context)
+            // Service may already be running with stale settings
+            // (renamed device / changed group): force re-register.
+            if (client.state != CloudClient.State.DISCONNECTED) client.restart()
         } else {
-            client.start()
+            client.restart()
         }
         notifyObservers()
     }
