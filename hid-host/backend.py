@@ -81,10 +81,21 @@ Open http://127.0.0.1:8770/ for the panel, or use the JSON API:
     GET  /api/cloud/status -> cloud control (云控一期): server info
                             (ws://...:8766 + token), registered cloud
                             devices, groups, task list + counts
-    POST /api/cloud/task   -> {name, source, params, requires,
-                            timeoutMs, expireAt|expireMinutes,
+    GET  /api/cloud/scripts -> script library list (no source)
+    GET  /api/cloud/scripts/<id> -> one script incl. source
+    POST /api/cloud/scripts -> {name, source, description?} upload
+                            a .js script into the library
+    POST /api/cloud/scripts/update -> {scriptId|id, name?, source?,
+                            description?} edit (source change bumps
+                            version)
+    POST /api/cloud/scripts/delete -> {scriptId|id}
+    POST /api/cloud/task   -> {name?, scriptId? | source, params,
+                            requires, timeoutMs,
+                            expireAt|expireMinutes,
                             deviceId|deviceIds|group|all, taskId?}
-                            inline script dispatch (idempotent taskId)
+                            dispatch from the script library by
+                            scriptId (preferred) or inline source
+                            (advanced); idempotent taskId
     POST /api/cloud/task/stop -> {taskId, deviceId?} remote stop
     GET  /api/cloud/logs?taskId=&deviceId=&afterSeq=&limit=
                         -> per-task log lines reported by the phone
@@ -1959,11 +1970,16 @@ class DeviceManager:
             raise BackendError("cloud task body 必须是 JSON 对象")
         script = payload.get("script")
         source = payload.get("source")
-        if source is None and isinstance(script, dict):
-            if script.get("mode") not in (None, "inline"):
+        script_id = payload.get("scriptId") or payload.get("script_id")
+        if isinstance(script, dict):
+            if script.get("mode") == "library":
+                script_id = script_id or script.get("scriptId") \
+                    or script.get("id")
+            elif script.get("mode") not in (None, "inline"):
                 raise BackendError(
-                    "一期只支持 inline 源码下发，bundle 为二期")
-            source = script.get("source")
+                    "只支持脚本库下发或 inline 源码，bundle 为二期")
+            if source is None:
+                source = script.get("source")
         expire_at = payload.get("expireAt")
         if expire_at is None and payload.get("expireMinutes"):
             expire_at = int((time.time()
@@ -1971,8 +1987,9 @@ class DeviceManager:
                             * 1000)
         try:
             return cloud.dispatch(
-                name=payload.get("name") or "云控任务",
+                name=payload.get("name"),
                 source=source,
+                script_id=script_id,
                 params=payload.get("params") or {},
                 requires=payload.get("requires") or [],
                 timeout_ms=payload.get("timeoutMs"),
@@ -2044,6 +2061,48 @@ class DeviceManager:
         cloud = self._require_cloud()
         try:
             return cloud.revoke_device(payload.get("deviceId"))
+        except CloudError as exc:
+            raise BackendError(str(exc))
+
+    def cloud_list_scripts(self) -> dict:
+        return {"scripts": self._require_cloud().list_scripts()}
+
+    def cloud_get_script(self, script_id) -> dict:
+        try:
+            return self._require_cloud().get_script(script_id)
+        except CloudError as exc:
+            raise BackendError(str(exc))
+
+    def cloud_create_script(self, payload: dict) -> dict:
+        cloud = self._require_cloud()
+        name = payload.get("name")
+        if not name and payload.get("filename"):
+            name = str(payload["filename"]).rsplit("/", 1)[-1]
+            if name.lower().endswith(".js"):
+                name = name[:-3]
+        try:
+            return cloud.create_script(
+                name=name, source=payload.get("source"),
+                description=payload.get("description") or "")
+        except CloudError as exc:
+            raise BackendError(str(exc))
+
+    def cloud_update_script(self, payload: dict) -> dict:
+        cloud = self._require_cloud()
+        try:
+            return cloud.update_script(
+                payload.get("scriptId") or payload.get("id"),
+                name=payload.get("name"),
+                source=payload.get("source"),
+                description=payload.get("description"))
+        except CloudError as exc:
+            raise BackendError(str(exc))
+
+    def cloud_delete_script(self, payload: dict) -> dict:
+        cloud = self._require_cloud()
+        try:
+            return cloud.delete_script(
+                payload.get("scriptId") or payload.get("id"))
         except CloudError as exc:
             raise BackendError(str(exc))
 
@@ -3032,7 +3091,21 @@ details{margin-top:10px}summary{cursor:pointer;font-size:13px;color:#475569}
   <div id="pairingCodes"></div>
   <div id="pairedDevices"></div>
   <div id="cloudDevices"><div class="empty">暂无云控设备注册。手机填中控地址+配对码后启动，即会出现在这里。</div></div>
-  <h3 style="font-size:14px;margin:14px 0 6px">下发任务（inline 源码）</h3>
+  <h3 style="font-size:14px;margin:14px 0 6px">脚本库</h3>
+  <div class="row">
+   <label>脚本文件(.js) <input id="scriptFile" type="file" accept=".js,text/javascript"></label>
+   <label>脚本名 <input id="scriptName" placeholder="默认用文件名" style="width:160px"></label>
+   <button class="primary" onclick="uploadScript()">上传到脚本库</button>
+   <span class="hint">写完脚本文件上传到服务器存脚本库，下发时选脚本即可，不用每次粘贴源码。</span>
+  </div>
+  <div id="cloudScripts"><div class="empty">脚本库为空，先上传一个 .js 脚本文件。</div></div>
+  <div id="scriptEditor" style="display:none">
+   <label id="scriptEditorTitle">编辑脚本</label>
+   <textarea id="scriptEditSource" rows="8" spellcheck="false"></textarea>
+   <div class="row"><button class="primary" onclick="saveScriptEdit()">保存（源码变更自动升版本）</button>
+    <button onclick="$('scriptEditor').style.display='none'">取消</button></div>
+  </div>
+  <h3 style="font-size:14px;margin:14px 0 6px">下发任务（从脚本库选择）</h3>
   <div class="row">
    <label>目标 <select id="cloudTargetType" onchange="cloudTargetTypeChanged()">
     <option value="device">单台设备</option><option value="group">按分组</option><option value="all">全部设备</option></select></label>
@@ -3048,10 +3121,17 @@ details{margin-top:10px}summary{cursor:pointer;font-size:13px;color:#475569}
    <label><input type="checkbox" class="cloudReq" value="hid"> HID</label>
    <label><input type="checkbox" class="cloudReq" value="cloud" checked> 云控</label>
   </div>
+  <div class="row">
+   <label>脚本来源 <select id="cloudScriptMode" onchange="cloudScriptModeChanged()">
+    <option value="library">脚本库（推荐）</option><option value="inline">inline 源码（高级）</option></select></label>
+   <label id="cloudScriptWrap">选择脚本 <select id="cloudScript" style="min-width:220px"></select></label>
+  </div>
+  <div id="cloudInlineWrap" style="display:none">
   <label>脚本源码（JS，params 在脚本内以 cloud.params 读取）</label>
   <textarea id="cloudSource" rows="7" spellcheck="false">log("cloud task start, params=" + JSON.stringify(cloud.params));
 // TODO: 在这里写流程（OCR / YOLO / HID 与本地脚本同一套 API）
 log("cloud task done");</textarea>
+  </div>
   <label>params（JSON 对象）</label>
   <textarea id="cloudParams" rows="2" spellcheck="false">{}</textarea>
   <div class="row"><button class="primary" onclick="dispatchCloudTask()">下发任务</button>
@@ -3141,13 +3221,38 @@ async function revokeCloudDevice(deviceId){if(confirm('吊销该设备 token？�
 function cloudTargetTypeChanged(){const t=$('cloudTargetType').value;
  $('cloudDeviceWrap').style.display=t==='device'?'':'none';
  $('cloudGroupWrap').style.display=t==='group'?'':'none'}
+let editingScriptId=null;
+function cloudScriptModeChanged(){const m=$('cloudScriptMode').value;
+ $('cloudScriptWrap').style.display=m==='library'?'':'none';
+ $('cloudInlineWrap').style.display=m==='inline'?'':'none'}
+async function uploadScript(){const f=$('scriptFile').files[0];
+ if(!f)return toast('先选择 .js 脚本文件');
+ const source=await f.text();
+ const name=$('scriptName').value.trim()||f.name.replace(/\.js$/i,'');
+ const d=await api('/api/cloud/scripts',{name,source,filename:f.name},'上传脚本');
+ if(d){toast('已上传脚本「'+d.name+'」v'+d.version);$('scriptFile').value='';$('scriptName').value=''}}
+async function editScript(id){try{const r=await fetch('/api/cloud/scripts/'+encodeURIComponent(id));
+ const d=await r.json();if(!r.ok||d.ok===false)throw new Error(d.error||('HTTP '+r.status));
+ editingScriptId=id;$('scriptEditorTitle').textContent='编辑脚本：'+d.name+'（当前 v'+d.version+'）';
+ $('scriptEditSource').value=d.source||'';$('scriptEditor').style.display='';
+ $('scriptEditor').scrollIntoView({behavior:'smooth'})}catch(e){toast('读取脚本失败：'+e.message)}}
+async function saveScriptEdit(){if(!editingScriptId)return;
+ const d=await api('/api/cloud/scripts/update',{scriptId:editingScriptId,source:$('scriptEditSource').value},'保存脚本');
+ if(d){toast('已保存「'+d.name+'」v'+d.version);$('scriptEditor').style.display='none';editingScriptId=null}}
+async function deleteScript(id,name){if(confirm('删除脚本「'+name+'」？已下发任务不受影响。'))api('/api/cloud/scripts/delete',{scriptId:id},'删除脚本')}
 async function dispatchCloudTask(){let params;
  try{params=JSON.parse($('cloudParams').value||'{}')}catch(e){return toast('params 不是合法 JSON：'+e.message)}
  if(!params||typeof params!=='object'||Array.isArray(params))return toast('params 必须是 JSON 对象');
- const body={name:$('cloudTaskName').value||'云控任务',source:$('cloudSource').value,params,
+ const body={name:$('cloudTaskName').value||'云控任务',params,
   requires:[...document.querySelectorAll('.cloudReq:checked')].map(c=>c.value),
   timeoutMs:Math.max(1,+$('cloudTimeoutMin').value||30)*60000,
   expireMinutes:Math.max(1,+$('cloudExpireMin').value||60)};
+ if($('cloudScriptMode').value==='library'){
+  if(!$('cloudScript').value)return toast('脚本库为空或未选择脚本，先上传脚本');
+  body.scriptId=$('cloudScript').value;
+  const sel=$('cloudScript').selectedOptions[0];
+  if(sel&&(!$('cloudTaskName').value||$('cloudTaskName').value==='云控任务'))body.name=sel.dataset.name||body.name;
+ }else body.source=$('cloudSource').value;
  const t=$('cloudTargetType').value;
  if(t==='device'){if(!$('cloudDevice').value)return toast('暂无云控设备可选');body.deviceId=$('cloudDevice').value}
  else if(t==='group'){if(!$('cloudGroup').value&&$('cloudGroup').value!=='')return toast('暂无分组可选');body.group=$('cloudGroup').value}
@@ -3174,6 +3279,13 @@ function renderCloud(){const c=status.cloud||{};const el=$('cloudInfo');if(!el)r
  const pds=c.pairedDevices||[];
  $('pairedDevices').innerHTML=pds.length?'<div class="tablewrap"><table style="min-width:640px"><tr><th>已配对设备</th><th>用户</th><th>token 到期</th><th>状态</th><th>操作</th></tr>'+
   pds.map(x=>'<tr><td class="mono">'+esc(x.deviceId)+'</td><td>'+esc(x.owner||'')+'</td><td>'+esc(x.expiresAt||'-')+'</td><td>'+(x.revoked?'<span class="pill err">已吊销</span>':'<span class="pill on">已配对</span>')+'</td><td>'+(x.revoked?'':'<button class="small danger" onclick="revokeCloudDevice(\''+esc(x.deviceId)+'\')">吊销</button>')+'</td></tr>').join('')+'</table></div>':'';
+ const scripts=c.scripts||[];
+ $('cloudScripts').innerHTML=scripts.length?'<div class="tablewrap"><table style="min-width:680px"><tr><th>脚本</th><th>版本</th><th>大小</th><th>更新时间</th><th>操作</th></tr>'+
+  scripts.map(x=>'<tr><td>'+esc(x.name)+'<br><span class="hint mono">'+esc(x.scriptId)+'</span></td><td>v'+x.version+'</td><td>'+x.size+' B</td><td>'+esc(x.updatedAt||'-')+'</td><td><div class="row" style="margin:0"><button class="small" onclick="editScript(\''+esc(x.scriptId)+'\')">编辑</button><button class="small danger" onclick="deleteScript(\''+esc(x.scriptId)+'\',\''+esc(x.name)+'\')">删除</button></div></td></tr>').join('')+'</table></div>'
+  :'<div class="empty">脚本库为空，先上传一个 .js 脚本文件。</div>';
+ const keepScript=$('cloudScript').value;
+ $('cloudScript').innerHTML=scripts.map(x=>'<option value="'+esc(x.scriptId)+'" data-name="'+esc(x.name)+'">'+esc(x.name+'（v'+x.version+' · '+x.size+' B）')+'</option>').join('');
+ if(scripts.some(x=>x.scriptId===keepScript))$('cloudScript').value=keepScript;
  const devs=c.devices||[];
  $('cloudDevices').innerHTML=devs.length?'<div class="tablewrap"><table style="min-width:760px"><tr><th>设备</th><th>分组</th><th>状态</th><th>能力</th><th>型号 / 版本</th><th>当前任务 / 队列</th><th>最后心跳</th></tr>'+
   devs.map(d=>'<tr><td>'+esc(d.deviceName||d.model||'云控手机')+'<br><span class="hint mono">'+esc(d.deviceId)+'</span></td><td>'+esc(d.group||'（未分组）')+'</td><td>'+(d.online?'<span class="pill on">在线</span>':'<span class="pill warn">离线</span>')+(d.imeDefault===false?'<br><span class="pill warn" title="双模式输入法未设为默认，脚本输入可能弹窗">IME 非默认</span>':'')+'</td><td>'+esc((d.capabilities||[]).join(' / ')||'-')+'</td><td>'+esc(d.model||'-')+'<br><span class="hint">Android '+esc(d.androidVersion||'-')+' · App '+esc(d.appVersion||'-')+(d.screen&&d.screen.width?' · '+d.screen.width+'×'+d.screen.height:'')+'</span></td><td>'+(d.currentTaskId?'<span class="mono">'+esc(d.currentTaskId)+'</span>':'-')+'<br><span class="hint">队列 '+d.queueLength+' · 待发 '+d.pendingTasks+'</span></td><td>'+esc(d.lastSeenAt||'-')+(d.lastSeenAgoSeconds!=null?'<br><span class="hint">'+Math.floor(d.lastSeenAgoSeconds)+'s 前</span>':'')+'</td></tr>').join('')+'</table></div>'
@@ -3387,6 +3499,21 @@ def make_backend_server(host: str, port: int, manager: DeviceManager):
                 result = dict(manager.cloud_status())
                 result.setdefault("ok", True)
                 self._json(200, result)
+            elif self.path == "/api/cloud/scripts":
+                result = dict(manager.cloud_list_scripts())
+                result.setdefault("ok", True)
+                self._json(200, result)
+            elif self.path.startswith("/api/cloud/scripts/"):
+                from urllib.parse import unquote
+                try:
+                    result = dict(manager.cloud_get_script(
+                        unquote(self.path.rsplit("/", 1)[-1])))
+                except BackendError as exc:
+                    self._json(409, {"ok": False,
+                                     "error": str(exc)})
+                    return
+                result.setdefault("ok", True)
+                self._json(200, result)
             elif self.path == "/api/cloud/logs" or self.path.startswith(
                     "/api/cloud/logs?"):
                 from urllib.parse import parse_qs, urlsplit
@@ -3463,6 +3590,12 @@ def make_backend_server(host: str, port: int, manager: DeviceManager):
                         token=payload.get("token"),
                         regenerate=bool(payload.get("regenerate")),
                         no_token=bool(payload.get("noToken")))
+                elif self.path == "/api/cloud/scripts":
+                    result = manager.cloud_create_script(payload)
+                elif self.path == "/api/cloud/scripts/update":
+                    result = manager.cloud_update_script(payload)
+                elif self.path == "/api/cloud/scripts/delete":
+                    result = manager.cloud_delete_script(payload)
                 elif self.path == "/api/cloud/task":
                     result = manager.cloud_dispatch(payload)
                 elif self.path == "/api/cloud/task/stop":
