@@ -582,13 +582,27 @@ class CommandExecutor:
         self.device.send_touch([TouchContact(0, ax, ay, tip=False)])
         return {"xAbs": ax, "yAbs": ay}
 
+    # Some kernels drop a down report whose position equals the last
+    # reported position (unchanged-axis suppression) or that arrives
+    # without a preceding in-range position, so the UI never sees a
+    # click even though the report was ACKed.  Prime with a hover
+    # (in-range, tip-up) report, hold at least MIN_CLICK_MS, then send
+    # tip-up plus a full empty report so no contact can stay stuck.
+    MIN_CLICK_MS = 60
+    PRIME_MS = 30
+
     def _click(self, cmd: Command, generation: int) -> dict:
         ax, ay = self._abs(cmd, cmd.x, cmd.y)
+        self.device.send_touch(
+            [TouchContact(0, ax, ay, tip=False, in_range=True)])
+        self._sleep_ms(self.PRIME_MS, generation)
         self.device.send_touch([TouchContact(0, ax, ay, tip=True)])
         try:
-            self._sleep_ms(cmd.duration_ms, generation)
+            self._sleep_ms(max(cmd.duration_ms, self.MIN_CLICK_MS),
+                           generation)
         finally:
             self.device.send_touch([TouchContact(0, ax, ay, tip=False)])
+            self.device.send_touch([])
         return {"xAbs": ax, "yAbs": ay}
 
     def _swipe(self, cmd: Command, generation: int) -> dict:
@@ -610,6 +624,7 @@ class CommandExecutor:
             if last_abs is not None:
                 self.device.send_touch(
                     [TouchContact(0, last_abs[0], last_abs[1], tip=False)])
+                self.device.send_touch([])
         return {"points": len(points)}
 
     def _multi_touch(self, cmd: Command, generation: int) -> dict:
@@ -651,6 +666,7 @@ class CommandExecutor:
                 self.device.send_touch(
                     [TouchContact(c.contact_id, c.x_abs, c.y_abs, tip=False)
                      for c in last])
+                self.device.send_touch([])
         return {"contacts": len(cmd.contacts), "steps": steps}
 
     def _key(self, cmd: Command, generation: int) -> dict:
