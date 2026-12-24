@@ -805,7 +805,10 @@ class CloudManager:
             task.log_seq += 1
             task.logs.append({
                 "seq": task.log_seq,
-                "ts": line.get("ts"),
+                # 执行时间：优先手机上报 ts，缺失用服务端接收时间兜底，
+                # 面板每行日志都能显示时分秒。
+                "ts": line.get("ts") or now_ms(now),
+                "receivedAt": _fmt_ts(now),
                 "level": str(line.get("level") or "info"),
                 "text": str(line.get("text") or "")})
         task.updated_at = now
