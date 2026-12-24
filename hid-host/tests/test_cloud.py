@@ -582,8 +582,11 @@ class TestPairing(CloudTestBase):
                          ["dev-1-pkg"])
         self.assertEqual(paired[0]["deviceName"], "KZ-01")
         self.assertEqual(paired[0]["group"], "kz")
-        dev = [d for d in status["devices"]
-               if d["deviceId"] == "dev-1-pkg"][0]
+        # Devices are grouped by hardwareId (one physical phone);
+        # the migrated connection lives under connections[].
+        dev = [c for d in status["devices"]
+               for c in d.get("connections", [d])
+               if c["deviceId"] == "dev-1-pkg"][0]
         self.assertEqual(dev["owner"], "biao")
         self.assertEqual(dev["deviceName"], "KZ-01")
         self.assertEqual(dev["group"], "kz")
