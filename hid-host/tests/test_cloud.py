@@ -552,6 +552,38 @@ class TestPairing(CloudTestBase):
         self.assertEqual(client.last("error")["payload"]["code"],
                          "PAIRING_INVALID")
 
+    def test_token_rebinds_on_device_id_migration_and_views(self):
+        created = self.manager.create_pairing_code(
+            owner="biao", ttl_hours=24, max_uses=1)
+        client = FakeClient(self.manager, auth_tokens=())
+        reg = client.register(pairingCode=created["code"])
+        token = reg["payload"]["deviceToken"]
+        # Paired list carries name/group/owner/online for the panel.
+        paired = self.manager.status()["pairedDevices"]
+        self.assertEqual(len(paired), 1)
+        self.assertEqual(paired[0]["deviceName"], "荣耀-01")
+        self.assertEqual(paired[0]["group"], "douyin-a")
+        self.assertEqual(paired[0]["owner"], "biao")
+        self.assertTrue(paired[0]["online"])
+        # Same token under a new deviceId (package-scoped id):
+        # pairing rebinds, rename/regroup syncs, no re-pair needed.
+        moved = FakeClient(self.manager, auth_tokens=())
+        reg2 = moved.register(device_id="dev-1-pkg", group="kz",
+                              deviceName="KZ-01", deviceToken=token)
+        self.assertEqual(reg2["payload"]["authMode"], "device-token")
+        self.assertEqual(reg2["payload"]["owner"], "biao")
+        status = self.manager.status()
+        paired = status["pairedDevices"]
+        self.assertEqual([x["deviceId"] for x in paired],
+                         ["dev-1-pkg"])
+        self.assertEqual(paired[0]["deviceName"], "KZ-01")
+        self.assertEqual(paired[0]["group"], "kz")
+        dev = [d for d in status["devices"]
+               if d["deviceId"] == "dev-1-pkg"][0]
+        self.assertEqual(dev["owner"], "biao")
+        self.assertEqual(dev["deviceName"], "KZ-01")
+        self.assertEqual(dev["group"], "kz")
+
     def test_legacy_shared_token_migrates(self):
         client = FakeClient(self.manager)  # auth_tokens=("secret",)
         registered = client.register()
