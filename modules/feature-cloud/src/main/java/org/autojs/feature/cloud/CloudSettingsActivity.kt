@@ -388,6 +388,8 @@ class CloudSettingsActivity : Activity() {
         headerSubView.text = buildString {
             append("编号 ").append(CloudSettings.deviceId(this@CloudSettingsActivity))
             if (settingsNow.group.isNotBlank()) append("  ·  分组 ").append(settingsNow.group)
+            val owner = CloudSettings.pairedOwner(this@CloudSettingsActivity)
+            if (owner.isNotBlank()) append("  ·  用户 ").append(owner)
         }
         connBadge.text = if (connected) "● 已连接" else "● 未连接"
         connBadge.setTextColor(if (connected) COLOR_GREEN else COLOR_SECONDARY)
