@@ -107,6 +107,8 @@ object CloudProtocol {
         val screenHeight: Int,
         /** True when the built-in IME is the system default input method. */
         val imeDefault: Boolean,
+        val hardwareId: String = "",
+        val appPackage: String = "",
         val pairingCode: String = "",
         val deviceToken: String = "",
     )
@@ -121,6 +123,8 @@ object CloudProtocol {
         "androidVersion" to info.androidVersion,
         "screen" to linkedMapOf("width" to info.screenWidth, "height" to info.screenHeight),
         "imeDefault" to info.imeDefault,
+        "hardwareId" to info.hardwareId,
+        "appPackage" to info.appPackage,
         "pairingCode" to info.pairingCode,
         "deviceToken" to info.deviceToken,
     )
