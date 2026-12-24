@@ -980,6 +980,9 @@ class DeviceManager:
             row["channels"] = per
             row["cloud"] = self._cloud_for_row_locked(row, session)
             hello = session.hello_identity if session else {}
+            row["hardwareId"] = (
+                row.get("hardwareId") or hello.get("hardwareId")
+                or (row["cloud"] or {}).get("hardwareId") or "")
             row["helloIdentity"] = dict(hello)
             row["displayName"] = self._device_label(
                 self._ident_of(row), hello, row)
@@ -1015,6 +1018,7 @@ class DeviceManager:
                 "product": (ident.get("deviceName")
                             or ident.get("model") or "WS 手机"),
                 "serial": ident.get("serial"),
+                "hardwareId": ident.get("hardwareId"),
                 "deviceId": ident.get("deviceId"),
                 "peer": entry.get("peer"),
                 "bus": None, "address": None,
@@ -1033,6 +1037,7 @@ class DeviceManager:
                     "product": (view.get("deviceName")
                                 or view.get("model") or "云控手机"),
                     "serial": view.get("serial"),
+                    "hardwareId": view.get("hardwareId"),
                     "deviceId": view.get("deviceId"),
                     "peer": view.get("peer"),
                     "bus": None, "address": None,
@@ -1676,7 +1681,7 @@ class DeviceManager:
             ctype = raw.get("cmd") or raw.get("type")
             if ctype in ("hello", "screen"):
                 for field in ("deviceName", "name", "model",
-                              "manufacturer", "serial", "deviceId"):
+                              "manufacturer", "serial", "deviceId", "hardwareId"):
                     if raw.get(field):
                         session.hello_identity[field] = str(raw[field])
                 if not session.bulk_connected:
@@ -2136,6 +2141,9 @@ class DeviceManager:
             raise BackendError(str(exc))
 
     def _cloud_matches_row_locked(self, view, row) -> bool:
+        if view.get("hardwareId") and row.get("hardwareId") \
+                and str(view["hardwareId"]) == str(row["hardwareId"]):
+            return True
         if view.get("deviceId") and row.get("deviceId") \
                 and str(view["deviceId"]) == str(row["deviceId"]):
             return True
@@ -2161,6 +2169,7 @@ class DeviceManager:
         hello = session.hello_identity if session else {}
         if hello:
             candidates.append({"deviceId": hello.get("deviceId"),
+                               "hardwareId": hello.get("hardwareId"),
                                "serial": hello.get("serial")})
         for view in self.cloud.status()["devices"]:
             if any(self._cloud_matches_row_locked(view, cand)
@@ -2175,7 +2184,8 @@ class DeviceManager:
                             ("deviceName", "device_name"),
                             ("model", "model"),
                             ("manufacturer", "manufacturer"),
-                            ("serial", "serial")):
+                            ("serial", "serial"),
+                            ("hardwareId", "hardware_id")):
             value = getattr(cmd, attr, None)
             if value:
                 ident[field] = value
@@ -2229,6 +2239,10 @@ class DeviceManager:
             if ident.get("deviceId") and str(ident["deviceId"]) == str(
                     hello.get("deviceId") or ""):
                 return session
+            if ident.get("hardwareId") and str(
+                    ident["hardwareId"]) == str(
+                    hello.get("hardwareId") or ""):
+                return session
         if not ident and len(self._sessions) == 1:
             # Legacy client without identity: only unambiguous when a
             # single phone session exists (old serve behaviour).
@@ -2237,12 +2251,20 @@ class DeviceManager:
 
     def _ws_matches_any_row_locked(self, entry, rows) -> bool:
         ident = entry.get("identity") or {}
+        if ident.get("hardwareId") and self.cloud is not None:
+            for view in self.cloud.status()["devices"]:
+                if str(view.get("hardwareId") or "") == \
+                        str(ident["hardwareId"]):
+                    return True
         session = self._session_for_ws_entry_locked(entry)
         for row in rows:
             if row.get("kind") == "other":
                 continue
             if ident.get("serial") and row.get("serial") and \
                     str(ident["serial"]) == str(row["serial"]):
+                return True
+            if ident.get("hardwareId") and row.get("hardwareId") and \
+                    str(ident["hardwareId"]) == str(row["hardwareId"]):
                 return True
             if session is not None and \
                     self._session_for_row_locked(row) is session:
@@ -2256,6 +2278,13 @@ class DeviceManager:
             ident = entry.get("identity") or {}
             if ident.get("serial") and row.get("serial") and \
                     str(ident["serial"]) == str(row["serial"]):
+                return entry
+            if ident.get("hardwareId") and (
+                    str(ident["hardwareId"]) ==
+                    str(row.get("hardwareId") or "")
+                    or (session is not None and str(ident["hardwareId"])
+                        == str((session.hello_identity or {}).get(
+                            "hardwareId") or ""))):
                 return entry
             if session is not None and \
                     self._session_for_ws_entry_locked(entry) is session:
@@ -3397,9 +3426,7 @@ function renderCloud(){const c=status.cloud||{};const el=$('cloudInfo');if(!el)r
  $('cloudScript').innerHTML=scripts.map(x=>'<option value="'+esc(x.scriptId)+'" data-name="'+esc(x.name)+'">'+esc(x.name+'（v'+x.version+' · '+x.size+' B）')+'</option>').join('');
  if(scripts.some(x=>x.scriptId===keepScript))$('cloudScript').value=keepScript;
  const devs=c.devices||[];
- $('cloudDevices').innerHTML=devs.length?'<div class="tablewrap"><table style="min-width:760px"><tr><th>设备</th><th>用户</th><th>分组</th><th>状态</th><th>能力</th><th>型号 / 版本</th><th>当前任务 / 队列</th><th>最后心跳</th></tr>'+
-  devs.map(d=>'<tr><td>'+esc(d.deviceName||d.model||'云控手机')+'<br><span class="hint mono">唯一编号 '+esc(d.hardwareId||d.deviceId)+'</span>'+(d.connections||[]).map(cn=>'<br><span class="hint">'+esc(cn.appPackage||cn.deviceId)+' '+(cn.online?'在线':'离线')+'</span>').join('')+'</td><td>'+esc(d.owner||'（未配对）')+'</td><td>'+esc(d.group||'（未分组）')+'</td><td>'+(d.online?'<span class="pill on">在线</span>':'<span class="pill warn">离线</span>')+(d.imeDefault===false?'<br><span class="pill warn" title="双模式输入法未设为默认，脚本输入可能弹窗">IME 非默认</span>':'')+'</td><td>'+esc((d.capabilities||[]).join(' / ')||'-')+'</td><td>'+esc(d.model||'-')+'<br><span class="hint">Android '+esc(d.androidVersion||'-')+' · App '+esc(d.appVersion||'-')+(d.screen&&d.screen.width?' · '+d.screen.width+'×'+d.screen.height:'')+'</span></td><td>'+(d.currentTaskId?'<span class="mono">'+esc(d.currentTaskId)+'</span>':'-')+'<br><span class="hint">队列 '+d.queueLength+' · 待发 '+d.pendingTasks+'</span></td><td>'+esc(d.lastSeenAt||'-')+(d.lastSeenAgoSeconds!=null?'<br><span class="hint">'+Math.floor(d.lastSeenAgoSeconds)+'s 前</span>':'')+'</td></tr>').join('')+'</table></div>'
-  :'<div class="empty">暂无云控设备注册。手机打包勾选「云控」并填上面的地址/token 后启动，即会出现在这里。</div>';
+ $('cloudDevices').innerHTML='<div class="hint">云控设备已合并到上方「设备」列表同一行（按设备唯一编号），此处不再重复列行；下发时在下方选择设备/连接。</div>';
  const keepDev=$('cloudDevice').value,keepGroup=$('cloudGroup').value;
  $('cloudDevice').innerHTML=devs.flatMap(d=>{const name=d.deviceName||d.model||d.hardwareId;const opts=['<option value="'+esc(d.hardwareId||d.deviceId)+'">'+esc(name+'（默认在线连接 · '+(d.onlineConnections||0)+'/'+(d.connectionCount||1)+' 在线）')+'</option>'];(d.connections||[]).forEach(cn=>opts.push('<option value="'+esc(cn.deviceId)+'">'+esc(name+' · '+(cn.appPackage||cn.deviceId)+'（'+(cn.online?'在线':'离线')+'）')+'</option>'));return opts}).join('');
  if(devs.some(d=>d.deviceId===keepDev))$('cloudDevice').value=keepDev;
@@ -3491,14 +3518,14 @@ function renderDevices(){
  const el=$('devices');
  if(!devices.length){el.innerHTML='<div class="empty">暂无手机设备。插好 USB 线后点「扫描 USB 设备」；hub/控制器等其他 USB 设备在下方折叠区。</div>';return}
  const allSel=devices.every(v=>selected.has(v.id));
- el.innerHTML='<div class="tablewrap"><table><tr><th><input type="checkbox" '+(allSel?'checked':'')+' onchange="toggleAll(this.checked)" title="全选"></th><th>VID:PID</th><th>类型</th><th>产品</th><th>序列号</th><th>adb</th><th>HID</th><th>通道</th><th>操作</th></tr>'+
-  devices.map(v=>{const a=v.action||{label:'-',enabled:false,reason:''};
+ el.innerHTML='<div class="tablewrap"><table><tr><th><input type="checkbox" '+(allSel?'checked':'')+' onchange="toggleAll(this.checked)" title="全选"></th><th>设备（唯一编号）</th><th>云控</th><th>WS 远程</th><th>USB 配件 / App 通道</th><th>蓝牙</th><th>操作</th></tr>'+
+  devices.map(v=>{const a=v.action||{label:'-',enabled:false,reason:''};const c=v.channels||{};
    return '<tr class="'+(selected.has(v.id)?'selected':'')+'"><td><input type="checkbox" '+(selected.has(v.id)?'checked':'')+' onchange="toggleSel(\''+esc(v.id)+'\',this.checked)"></td>'+
-   '<td class="mono">'+esc(v.vid)+':'+esc(v.pid)+'</td><td>'+kindPill(v)+'</td>'+
-   '<td>'+esc(v.displayName||devName(v))+(v.disconnected&&v.lastDisconnect?'<br><span class="pill err" title="'+esc(v.lastDisconnect.detail||'')+'">已断开 '+esc(v.lastDisconnect.time)+' · '+esc(v.lastDisconnect.reasonLabel)+'</span>':v.lastDisconnect?'<br><span class="hint">上次断开 '+esc(v.lastDisconnect.time)+' · '+esc(v.lastDisconnect.reasonLabel)+'</span>':'')+'</td><td class="mono">'+esc(v.serial||'-')+'</td>'+
-   '<td>'+(v.adbInterface?'<span class="pill on">accessory+adb</span>':'<span class="pill off">-</span>')+'</td>'+
-   '<td>'+(v.hidRegistered?'<span class="pill on">已注册</span>':'<span class="pill off">未注册</span>')+(v.activationSource?'<br><span class="hint">'+(v.activationSource==='auto'?'自动激活':'手动激活')+'</span>':'')+'</td>'+
-   '<td>'+chanCell(v)+'</td>'+
+   '<td>'+esc(v.displayName||devName(v))+' '+kindPill(v)+'<br><span class="hint mono">唯一编号 '+esc(v.hardwareId||v.serial||v.deviceId||'-')+'</span>'+(v.vid?'<br><span class="hint mono">USB '+esc(v.vid)+':'+esc(v.pid)+(v.serial?' · 序列号 '+esc(v.serial):'')+(v.adbInterface?' · accessory+adb':'')+'</span>':'')+(v.disconnected&&v.lastDisconnect?'<br><span class="pill err">已断开 '+esc(v.lastDisconnect.time)+' · '+esc(v.lastDisconnect.reasonLabel)+'</span>':'')+'</td>'+
+   '<td><div class="chan">'+cloudPill(v)+((v.cloud&&v.cloud.connections)||[]).map(cn=>'<span class="hint">'+esc(cn.appPackage||cn.deviceId)+' '+(cn.online?'在线':'离线')+'</span>').join('<br>')+'</div></td>'+
+   '<td><div class="chan">'+chanPill('WS',c.network)+'</div></td>'+
+   '<td><div class="chan">'+usbPills(c.usb)+(v.activationSource?'<span class="hint">'+(v.activationSource==='auto'?'自动激活':'手动激活')+'</span>':'')+'</div></td>'+
+   '<td><div class="chan">'+chanPill('BLE',c.ble)+'</div></td>'+
    '<td>'+rowButtons(v)+'</td></tr>'}).join('')+'</table></div>'}
 function rowButtons(v){if(v.kind==='cloud')return '<span class="pill blue">云控已注册</span><div class="hint">在下方「云控」区下发/停止任务；HID 注入需该手机 USB 插入并激活</div>';
  if(v.kind==='ws')return '<span class="pill blue">WS 已连入</span><div class="hint">HID 注入需该手机 USB 插入并激活；手动操作选中此行将路由到其 HID 会话</div>';
