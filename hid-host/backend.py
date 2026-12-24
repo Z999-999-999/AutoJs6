@@ -2078,6 +2078,14 @@ class DeviceManager:
         except CloudError as exc:
             raise BackendError(str(exc))
 
+    def cloud_save_wordbank(self, payload):
+        try: return self._require_cloud().save_wordbank(payload.get("text"), payload.get("name"))
+        except CloudError as exc: raise BackendError(str(exc))
+    def cloud_sync_wordbank(self, payload):
+        try: return self._require_cloud().sync_wordbank(
+            device_id=payload.get("deviceId"), group=payload.get("group"),
+            all_devices=bool(payload.get("all")))
+        except CloudError as exc: raise BackendError(str(exc))
     def cloud_list_scripts(self) -> dict:
         return {"scripts": self._require_cloud().list_scripts()}
 
@@ -3119,6 +3127,13 @@ details{margin-top:10px}summary{cursor:pointer;font-size:13px;color:#475569}
    <div class="row"><button class="primary" onclick="saveScriptEdit()">保存（源码变更自动升版本）</button>
     <button onclick="$('scriptEditor').style.display='none'">取消</button></div>
   </div>
+  <h3 style="font-size:14px;margin:14px 0 6px">评论词库（远程 / 本地）</h3>
+  <p class="hint" id="wordbankInfo">远程词库加载中…</p>
+  <label>粘贴评论词（每行一条）</label>
+  <textarea id="wordbankText" rows="5" placeholder="拍得真好&#10;学到了"></textarea>
+  <div class="row"><button class="primary" onclick="saveWordbank()">保存为远程词库</button>
+   <button onclick="syncWordbank()">同步到设备本地</button>
+   <span class="hint">同步目标用下方下发目标（单台/分组/全部）；下发弹窗里 commentSource 选 local 用设备本地词库、remote 用远程词库随任务下发。</span></div>
   <h3 style="font-size:14px;margin:14px 0 6px">下发任务（从脚本库选择）</h3>
   <div class="row">
    <label>目标 <select id="cloudTargetType" onchange="cloudTargetTypeChanged()">
@@ -3148,7 +3163,7 @@ log("cloud task done");</textarea>
   </div>
   <label>params（JSON 对象）</label>
   <textarea id="cloudParams" rows="2" spellcheck="false">{}</textarea>
-  <div class="row"><button class="primary" onclick="dispatchCloudTask()">下发任务</button>
+  <div class="row"><button class="primary" onclick="openDispatchModal()">下发任务（弹窗设参数）</button>
    <span class="hint">离线设备任务进待发队列，上线自动补发；过期自动作废。默认串行执行（设备侧排队）。</span></div>
   <h3 style="font-size:14px;margin:14px 0 6px">任务列表</h3>
   <div id="cloudTasks"><div class="empty">暂无云控任务</div></div>
@@ -3201,6 +3216,16 @@ log("cloud task done");</textarea>
   <div id="logs"></div>
  </section>
 </main>
+<div id="dispatchModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:50;align-items:center;justify-content:center">
+ <div style="background:#fff;border-radius:12px;padding:18px;width:min(560px,92vw);max-height:88vh;overflow:auto">
+  <h3 id="dispatchTitle" style="margin:0 0 10px">下发参数</h3>
+  <div id="dispatchForm"></div>
+  <label>params JSON（高级，可直接改）</label>
+  <textarea id="dispatchJson" rows="4" spellcheck="false"></textarea>
+  <div class="row"><button class="primary" onclick="confirmDispatch()">确认下发</button>
+   <button onclick="closeDispatchModal()">取消</button>
+   <span class="hint">参数保留：下次打开自动带上次配置</span></div>
+ </div></div>
 <div id="toast"></div>
 <script>
 const $=id=>document.getElementById(id);
@@ -3254,8 +3279,47 @@ async function saveScriptEdit(){if(!editingScriptId)return;
  const d=await api('/api/cloud/scripts/update',{scriptId:editingScriptId,source:$('scriptEditSource').value},'保存脚本');
  if(d){toast('已保存「'+d.name+'」v'+d.version);$('scriptEditor').style.display='none';editingScriptId=null}}
 async function deleteScript(id,name){if(confirm('删除脚本「'+name+'」？已下发任务不受影响。'))api('/api/cloud/scripts/delete',{scriptId:id},'删除脚本')}
-async function dispatchCloudTask(){let params;
- try{params=JSON.parse($('cloudParams').value||'{}')}catch(e){return toast('params 不是合法 JSON：'+e.message)}
+let dispatchFields=[];
+function currentScript(){const c=status.cloud||{};return (c.scripts||[]).find(x=>x.scriptId===$('cloudScript').value)}
+function openDispatchModal(){
+ const sc=$('cloudScriptMode').value==='library'?currentScript():null;
+ const tpl=(sc&&sc.paramTemplate)||{};const last=(sc&&sc.lastParams)||{};
+ let base={};try{base=JSON.parse($('cloudParams').value||'{}')}catch(e){}
+ const merged=Object.assign({},tpl,last,base);
+ $('dispatchTitle').textContent='下发参数'+(sc?' · '+sc.name+' v'+sc.version:'');
+ dispatchFields=Object.keys(merged);
+ $('dispatchForm').innerHTML=dispatchFields.length?dispatchFields.map(k=>{
+  const v=merged[k];
+  if(k==='commentSource')return '<label>'+esc(k)+'（评论词来源） <select id="dp_'+esc(k)+'"><option value="local"'+(v==='local'?' selected':'')+'>local 设备本地词库</option><option value="remote"'+(v==='remote'?' selected':'')+'>remote 远程词库</option></select></label>';
+  if(typeof v==='boolean')return '<label><input type="checkbox" id="dp_'+esc(k)+'"'+(v?' checked':'')+'> '+esc(k)+'</label>';
+  if(Array.isArray(v))return '<label>'+esc(k)+'（每行一条）<textarea id="dp_'+esc(k)+'" rows="3">'+esc(v.join('\n'))+'</textarea></label>';
+  if(typeof v==='number')return '<label>'+esc(k)+' <input id="dp_'+esc(k)+'" type="number" step="any" value="'+v+'"></label>';
+  return '<label>'+esc(k)+' <input id="dp_'+esc(k)+'" value="'+esc(v)+'"></label>'}).join('')
+  :'<p class="hint">该脚本无参数模板，在下方 JSON 里填参数。</p>';
+ $('dispatchJson').value=JSON.stringify(merged,null,1);
+ $('dispatchModal').style.display='flex';}
+function closeDispatchModal(){$('dispatchModal').style.display='none'}
+function collectDispatchParams(){
+ let params={};try{params=JSON.parse($('dispatchJson').value||'{}')}catch(e){throw new Error('params JSON 不合法：'+e.message)}
+ for(const k of dispatchFields){const el=$('dp_'+k);if(!el)continue;
+  if(el.type==='checkbox')params[k]=el.checked;
+  else if(el.tagName==='TEXTAREA')params[k]=el.value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+  else if(el.type==='number')params[k]=+el.value;
+  else params[k]=el.value;}
+ return params}
+async function confirmDispatch(){let params;
+ try{params=collectDispatchParams()}catch(e){return toast(e.message)}
+ $('cloudParams').value=JSON.stringify(params);
+ closeDispatchModal();await dispatchCloudTask(params)}
+async function saveWordbank(){const d=await api('/api/cloud/wordbank',{text:$('wordbankText').value},'保存远程词库');
+ if(d)toast('远程词库已保存 v'+d.version+'，共 '+d.count+' 条')}
+async function syncWordbank(){const t=$('cloudTargetType').value;const body={};
+ if(t==='device'){if(!$('cloudDevice').value)return toast('暂无云控设备可选');body.deviceId=$('cloudDevice').value}
+ else if(t==='group')body.group=$('cloudGroup').value;else body.all=true;
+ const d=await api('/api/cloud/wordbank/sync',body,'同步词库到设备');
+ if(d)toast('已同步词库 v'+d.version+'（'+d.count+' 条）到 '+(d.targets||[]).filter(x=>x.online).length+' 台在线设备')}
+async function dispatchCloudTask(paramsOverride){let params=paramsOverride;
+ if(!params){try{params=JSON.parse($('cloudParams').value||'{}')}catch(e){return toast('params 不是合法 JSON：'+e.message)}}
  if(!params||typeof params!=='object'||Array.isArray(params))return toast('params 必须是 JSON 对象');
  const body={name:$('cloudTaskName').value||'云控任务',params,
   requires:[...document.querySelectorAll('.cloudReq:checked')].map(c=>c.value),
@@ -3294,6 +3358,9 @@ function renderCloud(){const c=status.cloud||{};const el=$('cloudInfo');if(!el)r
  const pds=c.pairedDevices||[];
  $('pairedDevices').innerHTML=pds.length?'<div class="tablewrap"><table style="min-width:640px"><tr><th>已配对设备</th><th>用户</th><th>分组</th><th>在线</th><th>token 到期</th><th>状态</th><th>操作</th></tr>'+
   pds.map(x=>'<tr><td>'+esc(x.deviceName||'（未命名）')+'<br><span class="hint mono">'+esc(x.deviceId)+'</span></td><td>'+esc(x.owner||'')+'</td><td>'+esc(x.group||'（未分组）')+'</td><td>'+(x.online?'<span class="pill on">在线</span>':'<span class="pill warn">离线</span>')+'</td><td>'+esc(x.expiresAt||'-')+'</td><td>'+(x.revoked?'<span class="pill err">已吊销</span>':'<span class="pill on">已配对</span>')+'</td><td>'+(x.revoked?'':'<button class="small danger" onclick="revokeCloudDevice(\''+esc(x.deviceId)+'\')">吊销</button>')+'</td></tr>').join('')+'</table></div>':'';
+ const wb=c.wordbank||{};
+ if($('wordbankInfo'))$('wordbankInfo').textContent='远程词库：'+(wb.name||'默认')+' v'+(wb.version||0)+' · '+(wb.count||0)+' 条'+(wb.updatedAt?' · 更新 '+wb.updatedAt:'')+(wb.syncedDevices&&Object.keys(wb.syncedDevices).length?' · 已同步设备 '+Object.keys(wb.syncedDevices).length+' 台':'');
+ if(wb.text&&document.activeElement!==$('wordbankText')&&!$('wordbankText').value)$('wordbankText').value=wb.text;
  const scripts=c.scripts||[];
  $('cloudScripts').innerHTML=scripts.length?'<div class="tablewrap"><table style="min-width:680px"><tr><th>脚本</th><th>版本</th><th>大小</th><th>更新时间</th><th>操作</th></tr>'+
   scripts.map(x=>'<tr><td>'+esc(x.name)+'<br><span class="hint mono">'+esc(x.scriptId)+'</span></td><td>v'+x.version+'</td><td>'+x.size+' B</td><td>'+esc(x.updatedAt||'-')+'</td><td><div class="row" style="margin:0"><button class="small" onclick="editScript(\''+esc(x.scriptId)+'\')">编辑</button><button class="small danger" onclick="deleteScript(\''+esc(x.scriptId)+'\',\''+esc(x.name)+'\')">删除</button></div></td></tr>').join('')+'</table></div>'
@@ -3611,6 +3678,10 @@ def make_backend_server(host: str, port: int, manager: DeviceManager):
                     result = manager.cloud_update_script(payload)
                 elif self.path == "/api/cloud/scripts/delete":
                     result = manager.cloud_delete_script(payload)
+                elif self.path == "/api/cloud/wordbank":
+                    result = manager.cloud_save_wordbank(payload)
+                elif self.path == "/api/cloud/wordbank/sync":
+                    result = manager.cloud_sync_wordbank(payload)
                 elif self.path == "/api/cloud/task":
                     result = manager.cloud_dispatch(payload)
                 elif self.path == "/api/cloud/task/stop":
