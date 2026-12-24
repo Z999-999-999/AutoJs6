@@ -140,11 +140,13 @@ class CloudSettingsActivity : Activity() {
             minimumHeight = 0
             setOnClickListener { anchor ->
                 PopupMenu(this@CloudSettingsActivity, anchor).apply {
+                    menu.add("申请截图权限")
                     menu.add("设置")
                     menu.add("连接设置")
                     menu.add("日志")
                     setOnMenuItemClickListener { item ->
                         when (item.title) {
+                            "申请截图权限" -> requestScreenCapturePermission()
                             "设置" -> openInrtPage("org.autojs.autojs.inrt.SettingsActivity")
                             "连接设置" -> showSettingsDrawer()
                             "日志" -> openInrtPage("org.autojs.autojs.inrt.LogActivity")
@@ -389,6 +391,13 @@ class CloudSettingsActivity : Activity() {
         })
 
         settingsRoot.addView(Button(this).apply {
+            text = "申请截图权限（下发截图脚本前预授权）"
+            background = rounded(COLOR_INPUT_BG, dp(10))
+            setTextColor(COLOR_PRIMARY)
+            setOnClickListener { requestScreenCapturePermission() }
+        })
+
+        settingsRoot.addView(Button(this).apply {
             text = "忽略电池优化（长驻推荐）"
             background = rounded(COLOR_INPUT_BG, dp(10))
             setTextColor(COLOR_PRIMARY)
@@ -430,6 +439,26 @@ class CloudSettingsActivity : Activity() {
         }
     }
 
+
+    private fun requestScreenCapturePermission() {
+        settingsDialog?.dismiss()
+        ScreenCapturePreauth.request(this) { granted, error ->
+            runOnUiThread {
+                Toast.makeText(
+                    this,
+                    when {
+                        granted -> "截图权限已授权，下发截图脚本可直接截图"
+                        error != null -> "截图权限申请失败：$error"
+                        else -> "截图权限未授权"
+                    },
+                    Toast.LENGTH_LONG,
+                ).show()
+                refreshStatus()
+            }
+        }
+        refreshStatus()
+    }
+
     private fun refreshStatus() {
         val task = CloudRuntime.currentTask()
         val since = CloudRuntime.connectedSinceMs
@@ -462,6 +491,7 @@ class CloudSettingsActivity : Activity() {
             CloudRuntime.queuedCount() > 0 ->
                 lines += "排队等待：" + CloudRuntime.queuedCount() + " 个任务"
         }
+        lines += "截图权限：" + ScreenCapturePreauth.statusText()
         CloudRuntime.lastError?.let { lines += "最近错误：$it" }
         statusView.text = lines.joinToString("\n")
         renderTaskList()
