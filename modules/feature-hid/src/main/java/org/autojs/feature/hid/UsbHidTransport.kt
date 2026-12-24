@@ -58,6 +58,7 @@ data class UsbHidOptions(
     val offsetX: Int = 0,
     val offsetY: Int = 0,
     val deviceId: String = "",
+    val hardwareId: String = "",
     /** Per-command ACK wait; long gestures extend it by their duration. */
     val ackTimeoutMs: Long = 5_000,
 )
@@ -166,7 +167,7 @@ class UsbHidTransport(
         // proves the peer speaks this protocol and gives the host the
         // screen size it needs for pixel -> Digitizer conversion.
         val helloOk = sendCommand({ id ->
-            HidJson.hello(id, screenInfo, options.deviceId, offsetX, offsetY)
+            HidJson.hello(id, screenInfo, options.deviceId, offsetX, offsetY, options.hardwareId)
         })
         if (!helloOk) {
             val helloError = lastError
