@@ -35,6 +35,9 @@ class HidEventModule(private val runtime: ScriptRuntime) {
         if ((map["deviceId"] as? String).isNullOrBlank()) {
             map["deviceId"] = HidConnectionManager.deviceIdentity(context)
         }
+        if ((map["hardwareId"] as? String).isNullOrBlank()) {
+            map["hardwareId"] = HidConnectionManager.hardwareId(context)
+        }
         // Persisted setOffset micro-adjustment applies unless the script
         // explicitly passes offsetX/offsetY in init config.
         if ("offsetX" !in map && "offsetY" !in map) {
