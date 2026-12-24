@@ -182,7 +182,34 @@ class UsbHidTransport(
             return false
         }
         lastError = null
+        startHeartbeat()
         return true
+    }
+
+    /**
+     * Periodic ping so the host can tell a live App channel from a
+     * stale bulkConnected flag (phone process killed / cable pulled
+     * without a bulk error). The host ACKs ping like any command and
+     * refreshes its last-seen timestamp; status rendering treats a
+     * channel with no frame for ~60s as disconnected, matching the
+     * phone UI instead of showing connected forever.
+     */
+    private fun startHeartbeat() {
+        Thread({
+            while (isConnected && !closedByUser.get()) {
+                try {
+                    Thread.sleep(15_000)
+                } catch (e: InterruptedException) {
+                    break
+                }
+                if (!isConnected || closedByUser.get()) break
+                if (!sendCommand({ id -> HidJson.ping(id) }, ackTimeoutMs = 3_000)) {
+                    onChannelLost("HID_USB_HEARTBEAT_TIMEOUT",
+                        "host did not ACK USB ping: $lastError")
+                    break
+                }
+            }
+        }, "autojs-hid-usb-heartbeat").apply { isDaemon = true }.start()
     }
 
     override fun close(): Boolean {

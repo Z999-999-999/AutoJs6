@@ -106,6 +106,8 @@ data class HidInitConfig(
  */
 interface HidTransportHandle {
     val isConnected: Boolean
+    /** Transport-internal reconnect in progress; slot must be kept. */
+    val isReconnecting: Boolean get() = false
     val lastError: String?
     fun connect(config: HidInitConfig): Boolean
     fun close(): Boolean
@@ -466,6 +468,7 @@ class HidBridge(private val config: FeatureBridgeConfig) {
     fun status(): Map<String, Any?> = linkedMapOf(
         "connected" to isConnected(),
         "connecting" to SharedSession.connecting,
+        "reconnecting" to (transport?.isReconnecting == true),
         "transport" to transportName,
         "owner" to SharedSession.owner,
         "peer" to SharedSession.peer,
@@ -481,7 +484,11 @@ class HidBridge(private val config: FeatureBridgeConfig) {
         synchronized(SharedSession.connectLock) {
             SharedSession.connecting = true
             try {
-                val ok = connectWith(parseInitConfig(configMap))
+                // Settings page is an explicit user choice: switching
+                // transport/endpoint replaces the live session instead
+                // of being refused (or silently ignored) because the
+                // accessory auto-connect grabbed USB first.
+                val ok = connectWith(parseInitConfig(configMap), replaceExisting = true)
                 if (ok) SharedSession.owner = "app"
                 return ok
             } finally {
@@ -500,7 +507,7 @@ class HidBridge(private val config: FeatureBridgeConfig) {
         }
     }
 
-    internal fun connectWith(parsed: HidInitConfig): Boolean {
+    internal fun connectWith(parsed: HidInitConfig, replaceExisting: Boolean = false): Boolean {
         if (config.hidTransportFactory == null) {
             bridgeError = "FEATURE_PROVIDER_MISSING: HID is registered as included " +
                 "but no transport factory was wired in FeatureBridgeConfig"
@@ -516,25 +523,46 @@ class HidBridge(private val config: FeatureBridgeConfig) {
             return false
         }
         val current = transport
-        if (current != null && current.isConnected) {
-            if (transportName == parsed.transport) {
-                val last = SharedSession.lastInitConfig
-                // Identical (or unspecified) config: already connected.
-                // Different endpoint/token/device: refuse instead of
-                // silently ignoring the new config.
-                val sameEndpoint = last == null ||
-                    (parsed.centerUrl.isBlank() || parsed.centerUrl == last.centerUrl) &&
-                    (parsed.token.isBlank() || parsed.token == last.token) &&
-                    (parsed.deviceName.isBlank() || parsed.deviceName == last.deviceName)
-                if (sameEndpoint) return true
-                bridgeError = "HID_ALREADY_CONNECTED: already connected via " +
-                    "${parsed.transport} with a different endpoint/token/device; " +
-                    "call hidEvent.close() before init with new config"
+        if (current != null && (current.isConnected || current.isReconnecting)) {
+            val last = SharedSession.lastInitConfig
+            val sameEndpoint = transportName == parsed.transport && (last == null ||
+                (parsed.centerUrl.isBlank() || parsed.centerUrl == last.centerUrl) &&
+                (parsed.token.isBlank() || parsed.token == last.token) &&
+                (parsed.deviceName.isBlank() || parsed.deviceName == last.deviceName))
+            if (sameEndpoint) {
+                if (current.isConnected) return true
+                // Same session is already reconnecting internally.
+                // Creating a second transport here orphans the first;
+                // both reconnect with the same deviceId and kick each
+                // other forever (UI stuck on 重连中).
+                bridgeError = "HID_RECONNECTING: ${parsed.transport} session is reconnecting"
                 return false
             }
-            bridgeError = "HID_TRANSPORT_CONFLICT: already connected via $transportName; " +
-                "call hidEvent.close() before switching to ${parsed.transport}"
-            return false
+            if (!replaceExisting) {
+                bridgeError = if (transportName == parsed.transport) {
+                    "HID_ALREADY_CONNECTED: already connected via " +
+                        "${parsed.transport} with a different endpoint/token/device; " +
+                        "call hidEvent.close() before init with new config"
+                } else {
+                    "HID_TRANSPORT_CONFLICT: already connected via $transportName; " +
+                        "call hidEvent.close() before switching to ${parsed.transport}"
+                }
+                return false
+            }
+            // Explicit switch from the settings page: close the old
+            // session (stops its internal reconnect too) and fall
+            // through to create the requested one.
+            runCatching { current.stopAll() }
+            runCatching { current.close() }
+            transport = null
+            transportName = null
+            SharedSession.connectedAtMs = 0
+        } else if (current != null) {
+            // Dead slot (dropped, not reconnecting): close it so a
+            // leaked socket/fd cannot resurrect as a second session.
+            runCatching { current.close() }
+            transport = null
+            transportName = null
         }
         val created = config.hidTransportFactory!!.create(parsed.transport)
         if (created == null) {
@@ -620,6 +648,12 @@ class HidBridge(private val config: FeatureBridgeConfig) {
     fun isConnected(): Boolean {
         val current = transport ?: return false
         if (current.isConnected) return true
+        // Transport dropped but is reconnecting internally: keep the
+        // slot. Clearing it here (the watchdog polls this every 2s)
+        // orphaned the transport, which then reconnected alongside
+        // the watchdog's replacement and the two same-deviceId
+        // sessions kicked each other in a loop.
+        if (current.isReconnecting) return false
         // Transport dropped underneath us (cable pulled, WS timeout,
         // BLE disconnect): record when/why for the settings page and
         // clear the slot so reconnect can create a fresh transport.
@@ -651,6 +685,7 @@ class HidBridge(private val config: FeatureBridgeConfig) {
         transport = null
         transportName = null
         SharedSession.owner = null
+        SharedSession.connectedAtMs = 0
         SharedSession.lastInitConfig = null
         bridgeError = if (stopped && closed) {
             null

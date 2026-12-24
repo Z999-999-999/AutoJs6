@@ -311,6 +311,8 @@ private class HidTransportHandleAdapter(
 
     override val isConnected: Boolean get() = transport?.isConnected == true
 
+    override val isReconnecting: Boolean get() = transport?.isReconnecting == true
+
     override val lastError: String? get() = transport?.lastError
 
     override fun connect(config: HidInitConfig): Boolean {

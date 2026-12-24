@@ -599,14 +599,14 @@ class DeviceManager:
                 1 for s in sessions if s.hid_registered),
             appListeningCount=sum(
                 1 for s in sessions if s.app_listening),
-            bulkConnected=any(s.bulk_connected for s in sessions),
+            bulkConnected=any(self._bulk_live(s) for s in sessions),
             bulkConnectedCount=sum(
-                1 for s in sessions if s.bulk_connected),
-            bulkWaiting=any(s.app_listening and not s.bulk_connected
+                1 for s in sessions if self._bulk_live(s)),
+            bulkWaiting=any(s.app_listening and not self._bulk_live(s)
                             for s in sessions),
             bulkWaitingCount=sum(
                 1 for s in sessions
-                if s.app_listening and not s.bulk_connected),
+                if s.app_listening and not self._bulk_live(s)),
             lastHelloAt=(
                 time.strftime(
                     "%Y-%m-%dT%H:%M:%S%z",
@@ -750,7 +750,7 @@ class DeviceManager:
             item["appChannelListening"] = bool(
                 session is not None and session.app_listening)
             item["appChannelConnected"] = bool(
-                session is not None and session.bulk_connected)
+                session is not None and self._bulk_live(session))
             if item["kind"] == "cloud":
                 action = {"type": "none", "label": "云控设备",
                           "enabled": False,
@@ -942,9 +942,9 @@ class DeviceManager:
             usb["appListening"] = bool(
                 session is not None and session.app_listening)
             if session is not None:
-                usb["bulkConnected"] = bool(session.bulk_connected)
+                usb["bulkConnected"] = bool(self._bulk_live(session))
                 usb["bulkWaiting"] = bool(session.app_listening
-                                          and not session.bulk_connected)
+                                          and not self._bulk_live(session))
                 usb["bulkConnectedSince"] = (
                     time.strftime(
                         "%Y-%m-%dT%H:%M:%S%z",
@@ -960,7 +960,7 @@ class DeviceManager:
                     if session.last_hello_at else None)
                 usb["appRequested"] = bool(
                     session.app_requested_at
-                    and not session.bulk_connected)
+                    and not self._bulk_live(session))
                 usb["appRequestedAt"] = (
                     time.strftime(
                         "%Y-%m-%dT%H:%M:%S%z",
@@ -1158,10 +1158,10 @@ class DeviceManager:
                 if s.app_listening),
             "bulkConnectedCount": sum(
                 1 for s in self._sessions.values()
-                if s.bulk_connected),
+                if self._bulk_live(s)),
             "bulkWaitingCount": sum(
                 1 for s in self._sessions.values()
-                if s.app_listening and not s.bulk_connected),
+                if s.app_listening and not self._bulk_live(s)),
             "wsConnectedCount": sum(
                 1 for e in self._ws_devices.values()
                 if e["channel"]["connected"]),
@@ -1687,6 +1687,20 @@ class DeviceManager:
                           {"device": dict(session.ident),
                            "calibration": calib})
 
+    @staticmethod
+    def _bulk_live(session) -> bool:
+        """App bulk channel actually alive, not just helloed once.
+
+        The phone pings every 15s over bulk; no frame for 60s means
+        the App process died or the cable went away without a bulk
+        error, and the panel must agree with the phone UI (已断开)
+        instead of showing bulkConnected forever.
+        """
+        if not session.bulk_connected:
+            return False
+        last = session.usb_channel_state.get("last_seen_at")
+        return not last or (time.time() - last) < 60
+
     # -- built-in WS remote channel -------------------------------------
     def _ws_actual_port(self):
         if self.ws_server is not None:
@@ -1771,7 +1785,7 @@ class DeviceManager:
             self.ws_server = server
             self.ws_thread = thread
             self.ws_error = None
-            self._log("ws-started", self._ws_info_locked())
+            self._log("ws-started", {k: v for k, v in self._ws_info_locked().items() if k != "token"})
         thread.start()
         with self._lock:
             return self._ws_info_locked()
@@ -1909,7 +1923,7 @@ class DeviceManager:
             self.cloud_server = server
             self.cloud_thread = thread
             self.cloud_error = None
-            self._log("cloud-started", self._cloud_info_locked())
+            self._log("cloud-started", {k: v for k, v in self._cloud_info_locked().items() if k != "token"})
         thread.start()
         with self._lock:
             return self._cloud_info_locked()

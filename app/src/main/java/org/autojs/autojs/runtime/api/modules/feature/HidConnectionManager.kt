@@ -56,7 +56,13 @@ object HidConnectionManager {
             Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
         }.getOrNull().orEmpty()
         val suffix = androidId.takeLast(6)
-        return if (suffix.isEmpty()) Build.MODEL else "${Build.MODEL}-$suffix"
+        // Package-scoped like the cloud deviceId: host app and a
+        // packaged cloud client on the same phone must not present
+        // the same hello identity, or the host treats them as one
+        // session and they kick each other.
+        val appTag = context.packageName.substringAfterLast('.')
+        return if (suffix.isEmpty()) "${Build.MODEL}-$appTag"
+        else "${Build.MODEL}-$suffix-$appTag"
     }
 
     fun setDeviceLabel(context: Context, label: String) {
@@ -82,7 +88,13 @@ object HidConnectionManager {
     }
 
     private fun doConnect(context: Context, settings: HidConnectionSettings): Boolean {
-        if (bridge.isConnected()) return true
+        // Already on the requested transport: nothing to do. A live
+        // session on a *different* transport must not short-circuit
+        // an explicit switch (USB auto-connect used to swallow a
+        // manual WS connect click this way).
+        val st = bridge.status()
+        if (st["connected"] == true && st["transport"] == settings.transport) return true
+        if (st["reconnecting"] == true && st["transport"] == settings.transport) return false
         if (!connectInFlight.compareAndSet(false, true)) {
             // Another attempt (auto-connect / manual / watchdog) is
             // already opening the channel; do not race openAccessory.
@@ -122,6 +134,13 @@ object HidConnectionManager {
     fun onAccessoryAttached(context: Context) {
         if (!isIncluded || !autoConnectEnabled(context)) return
         if (isConnected()) return
+        // Never hijack an explicit user choice: manual disconnect, or
+        // WS/BLE selected in settings, wins over accessory auto-connect.
+        // Re-enumeration used to overwrite desiredSettings with USB and
+        // resurrect connections the user had just switched away from.
+        if (manualDisconnect) return
+        val desired = desiredSettings
+        if (desired != null && desired.transport != "usb") return
         appContext = context.applicationContext
         hostRequestState = "主控请求连接中（等待确认）"
         val settings = HidConnectionSettingsStore.loadEffective(context)
@@ -155,6 +174,11 @@ object HidConnectionManager {
                 val context = appContext ?: continue
                 val settings = desiredSettings ?: continue
                 if (manualDisconnect) continue
+                if (bridge.status()["reconnecting"] == true) {
+                    // Transport-internal reconnect owns recovery; a
+                    // watchdog-created second session would orphan it.
+                    continue
+                }
                 val connected = bridge.isConnected()
                 if (connected) {
                     if (!wasConnected) {
@@ -218,6 +242,8 @@ object HidConnectionManager {
         return when {
             hostRequestState != null && s["connected"] != true -> hostRequestState!!
             s["connecting"] == true -> "连接中…"
+            s["reconnecting"] == true ->
+                "${transportLabel(s["transport"] as? String)} 重连中…"
             s["connected"] == true -> {
                 val connectedAt = (s["connectedAtMs"] as? Number)?.toLong() ?: 0
                 val duration = if (connectedAt > 0) {

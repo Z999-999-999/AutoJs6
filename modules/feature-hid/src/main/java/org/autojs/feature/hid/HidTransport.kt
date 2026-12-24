@@ -67,6 +67,11 @@ data class HidTouchPoint(
 interface HidTransport {
     val type: HidTransportType
     val isConnected: Boolean
+    /** True while the transport itself is re-establishing a dropped link.
+     *  Callers must not create a second transport in this state: the
+     *  orphaned one would reconnect too and the two sessions (same
+     *  deviceId) would kick each other in a reconnect loop. */
+    val isReconnecting: Boolean get() = false
     val lastError: String?
 
     fun connect(config: HidConfig): Boolean

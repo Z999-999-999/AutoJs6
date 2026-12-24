@@ -76,6 +76,8 @@ class NetworkHidTransport(
     override var lastError: String? = null
         private set
 
+    override val isReconnecting: Boolean get() = reconnecting.get()
+
     /** Machine-readable prefix of [lastError], e.g. HID_ACK_TIMEOUT. */
     val lastErrorCode: String? get() = lastError?.substringBefore(':', "")?.ifEmpty { null }
 
@@ -411,6 +413,7 @@ class NetworkHidTransport(
     }
 
     private fun startReader(inp: InputStream) {
+        val inpSocket = socket
         Thread({
             var fragments: ByteArrayOutputStream? = null
             try {
@@ -435,9 +438,16 @@ class NetworkHidTransport(
                         OP_CLOSE -> break
                     }
                 }
-                onConnectionLost("HID_CONNECTION_LOST", "host closed the WebSocket")
+                // Only the current socket's reader may declare the link
+                // lost; a stale reader from before a reconnect must not
+                // tear down the fresh connection.
+                if (socket === inpSocket) {
+                    onConnectionLost("HID_CONNECTION_LOST", "host closed the WebSocket")
+                }
             } catch (e: Exception) {
-                onConnectionLost("HID_CONNECTION_LOST", e.message ?: "read failed")
+                if (socket === inpSocket) {
+                    onConnectionLost("HID_CONNECTION_LOST", e.message ?: "read failed")
+                }
             }
         }, "hid-ws-reader").apply { isDaemon = true }.start()
     }
