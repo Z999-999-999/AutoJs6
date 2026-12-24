@@ -216,7 +216,7 @@ class TestDispatchFlow(CloudTestBase):
         self.assertEqual(dev["currentTaskId"], task_id)
         self.client.send("log.batch", {"taskId": task_id, "lines": [
             {"ts": 1, "level": "info", "text": "line one"},
-            {"ts": 2, "level": "warn", "text": "line two"}]})
+            {"level": "warn", "text": "line two"}]})
         self.client.send("task.status", {
             "taskId": task_id, "status": "succeeded",
             "result": {"count": 3}})
@@ -230,6 +230,10 @@ class TestDispatchFlow(CloudTestBase):
         self.assertEqual([l["text"] for l in logs["lines"]],
                          ["line one", "line two"])
         self.assertEqual(logs["nextSeq"], 2)
+        # 执行时间：上报 ts 保留，缺失时服务端接收时间兜底
+        self.assertEqual(logs["lines"][0]["ts"], 1)
+        self.assertTrue(logs["lines"][1]["ts"])
+        self.assertTrue(logs["lines"][1]["receivedAt"])
         tail = self.manager.task_logs(task_id, device_id="dev-1",
                                       after_seq=1)
         self.assertEqual([l["text"] for l in tail["lines"]],
