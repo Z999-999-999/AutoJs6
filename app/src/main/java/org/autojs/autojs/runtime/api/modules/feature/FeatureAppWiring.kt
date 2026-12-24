@@ -242,6 +242,7 @@ private object AppHidTransportFactory : HidTransportFactory {
                     offsetX = config.offsetX,
                     offsetY = config.offsetY,
                     deviceId = config.deviceId,
+                    hardwareId = config.hardwareId,
                     autoReconnect = config.autoReconnect,
                 ),
             )
@@ -264,6 +265,7 @@ private object AppHidTransportFactory : HidTransportFactory {
                     offsetX = config.offsetX,
                     offsetY = config.offsetY,
                     deviceId = config.deviceId,
+                    hardwareId = config.hardwareId,
                 ),
             )
         }
@@ -288,6 +290,7 @@ private object AppHidTransportFactory : HidTransportFactory {
                     offsetX = config.offsetX,
                     offsetY = config.offsetY,
                     deviceId = config.deviceId,
+                    hardwareId = config.hardwareId,
                     autoReconnect = config.autoReconnect,
                 ),
             )
