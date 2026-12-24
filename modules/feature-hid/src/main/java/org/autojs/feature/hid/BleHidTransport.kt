@@ -66,6 +66,7 @@ data class BleHidOptions(
     val offsetX: Int = 0,
     val offsetY: Int = 0,
     val deviceId: String = "",
+    val hardwareId: String = "",
     /** Per-command ACK wait; long gestures extend it by their duration. */
     val ackTimeoutMs: Long = 5_000,
     val autoReconnect: Boolean = false,
@@ -168,7 +169,7 @@ class BleHidTransport(
         // peer speaks this protocol (not just any NUS device) and gives
         // it the screen size needed for pixel -> Digitizer conversion.
         val helloOk = sendCommand({ id ->
-            HidJson.hello(id, screenInfo, options.deviceId, offsetX, offsetY)
+            HidJson.hello(id, screenInfo, options.deviceId, offsetX, offsetY, options.hardwareId)
         })
         if (!helloOk) {
             val helloError = lastError
