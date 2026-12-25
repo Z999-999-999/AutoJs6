@@ -53,6 +53,7 @@ class TrimeApplication private constructor(context: Context) {
                 val prefs = PreferenceManager.getDefaultSharedPreferences(ctx)
                 val appPrefs = AppPrefs.initDefault(prefs)
                 appPrefs.internal.pid.apply { lastPid = getValue(); setValue(Process.myPid()) }
+                runCatching { appPrefs.profile.dataStorageMode.setValue(com.osfans.trime.core.data.DataStorageMode.APP_STORAGE) }
                 ClipboardHelper.init(ctx)
                 CollectionHelper.init(ctx)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
