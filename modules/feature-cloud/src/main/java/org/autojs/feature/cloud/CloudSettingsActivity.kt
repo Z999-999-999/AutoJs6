@@ -58,7 +58,7 @@ class CloudSettingsActivity : Activity() {
     private lateinit var headerSubView: TextView
     private lateinit var connBadge: TextView
     private lateinit var taskCountView: TextView
-    private lateinit var settingsDrawerView: ScrollView
+    private lateinit var settingsDrawerView: LinearLayout
     private var settingsDialog: Dialog? = null
     private var lastListSignature: String = ""
     private val statusChips = mutableMapOf<String, TextView>()
@@ -353,30 +353,6 @@ class CloudSettingsActivity : Activity() {
         }
         settingsRoot.addView(foregroundCheck)
 
-        connectButton = Button(this).apply {
-            text = "保存并连接"
-            textSize = 16f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
-            background = rounded(COLOR_ACCENT, dp(12))
-            setPadding(0, dp(14), 0, dp(14))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(20) }
-            setOnClickListener { saveAndConnect() }
-        }
-        settingsRoot.addView(connectButton)
-        settingsRoot.addView(Button(this).apply {
-            text = "断开连接"
-            background = rounded(COLOR_INPUT_BG, dp(10))
-            setTextColor(COLOR_PRIMARY)
-            setOnClickListener {
-                CloudRuntime.disconnect(this@CloudSettingsActivity)
-                refreshStatus()
-            }
-        })
-
         settingsRoot.addView(sectionTitle("权限"))
         settingsRoot.addView(Button(this).apply {
             text = "申请截图权限（下发截图脚本前预授权）"
@@ -473,9 +449,51 @@ class CloudSettingsActivity : Activity() {
             flush()
         }
 
-        settingsDrawerView = ScrollView(this).apply {
-            isFillViewport = true
-            addView(settingsRoot)
+        // 常驻底部操作栏: 保存并连接/断开不进折叠分组、不随滚动,
+        // 键盘弹起时抽屉 resize 后仍贴底可见, 填完配对码直接点.
+        connectButton = Button(this).apply {
+            text = "保存并连接"
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            background = rounded(COLOR_ACCENT, dp(12))
+            setPadding(0, dp(14), 0, dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
+            )
+            setOnClickListener { saveAndConnect() }
+        }
+        val drawerFooter = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.WHITE)
+            setPadding(pad, dp(10), pad, dp(14))
+            addView(connectButton)
+            addView(Button(this@CloudSettingsActivity).apply {
+                text = "断开"
+                background = rounded(COLOR_INPUT_BG, dp(12))
+                setTextColor(COLOR_PRIMARY)
+                setPadding(dp(18), dp(14), dp(18), dp(14))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { leftMargin = dp(10) }
+                setOnClickListener {
+                    CloudRuntime.disconnect(this@CloudSettingsActivity)
+                    refreshStatus()
+                }
+            })
+        }
+        settingsDrawerView = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(ScrollView(this@CloudSettingsActivity).apply {
+                isFillViewport = true
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f,
+                )
+                addView(settingsRoot)
+            })
+            addView(drawerFooter)
         }
         window.setSoftInputMode(
             WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
