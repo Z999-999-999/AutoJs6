@@ -48,7 +48,7 @@ class AutoJsImeService : TrimeInputMethodService(), ImeInputTarget {
         if (scriptMode) requestHideSelf(0)
     }
 
-    override fun commitText(text: String): Boolean =
+    override fun commitTextDirect(text: String): Boolean =
         currentInputConnection?.commitText(text, 1) == true
 
     override fun pressEnter(): Boolean {

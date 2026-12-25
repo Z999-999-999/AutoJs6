@@ -11,7 +11,7 @@ import java.lang.ref.WeakReference
  * returns false when there is no focused input field.
  */
 interface ImeInputTarget {
-    fun commitText(text: String): Boolean
+    fun commitTextDirect(text: String): Boolean
     fun pressEnter(): Boolean
     fun pressDelete(): Boolean
     fun pressKey(keyCode: Int): Boolean
@@ -131,7 +131,7 @@ object ImeController {
     // ---- script operations -------------------------------------------------
 
     fun inputText(context: Context, text: String): Boolean =
-        withTarget(context) { it.commitText(text) }
+        withTarget(context) { it.commitTextDirect(text) }
 
     fun pressEnter(context: Context): Boolean =
         withTarget(context) { it.pressEnter() }
