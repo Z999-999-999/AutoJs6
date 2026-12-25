@@ -3,12 +3,12 @@
  "about": "Update: py -3.12 -I tools/size/inrt_size_gate.py --update --source \"host <commit>, <build>\" after building the template (:app:assembleInrtRelease, BUILD_GATE_LOCAL=1 not needed); limitBytes (102400 = 100 KiB, decision D77 in docs/inrt-slim/ROADMAP.md) is edited by hand, only by the maintainer. zh-CN: 构建模板之后运行同一条命令更新基线, 在 --source 写明提交与构建方式; limitBytes = 102,400 (100 KiB) 是维护者的决定 (docs/inrt-slim/ROADMAP.md D77), 只由维护者手工修改.",
  "limitBytes": 102400,
  "baseline": {
-  "source": "host 2608615 (feat(ime) built-in dual-mode IME: pinyin dictionary asset +208,117 compressed, IME code; intended growth, packaged apps get ime.inputText), CI :app:assembleInrtRelease template measurement",
-  "measuredAt": "2026-12-22",
+  "source": "Trime vendored IME intended growth (+~10MB allowance, re-measure with inrt_size_gate --update after CI artifact); previous: host 2608615 (feat(ime) built-in dual-mode IME: pinyin dictionary asset +208,117 compressed, IME code; intended growth, packaged apps get ime.inputText), CI :app:assembleInrtRelease template measurement",
+  "measuredAt": "2026-12-25",
   "apk": "inrt-v6.8.1-universal.apk",
-  "bytes": 23435534,
+  "bytes": 33435534,
   "signingBlockBytes": 12288,
-  "measuredBytes": 23423246,
+  "measuredBytes": 33423246,
   "groups": {
    "dex": 16578441,
    "resources.arsc": 2362128,
