@@ -208,9 +208,9 @@ allprojects {
             force("org.jetbrains.kotlinx:kotlinx-coroutines-bom:1.9.0")
             force("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
             force("org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.9.0")
-            force("org.jetbrains.kotlinx:kotlinx-serialization-bom:1.7.3")
-            force("org.jetbrains.kotlinx:kotlinx-serialization-core:1.7.3")
-            force("org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.7.3")
+            force("org.jetbrains.kotlinx:kotlinx-serialization-bom:1.10.0")
+            force("org.jetbrains.kotlinx:kotlinx-serialization-core:1.10.0")
+            force("org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.10.0")
         }
     }
     repositories {
