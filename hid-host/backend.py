@@ -123,6 +123,8 @@ from __future__ import annotations
 import collections
 import json
 import queue
+import re
+import subprocess
 import secrets
 import socket
 import threading
@@ -263,6 +265,8 @@ class DeviceManager:
         # persisted so a panel restart still merges the USB row with
         # the cloud row before the App bulk channel reconnects.
         self._hello_by_serial = {}
+        self._adb_ip_cache = {}
+        self._adb_ip_cache_at = 0.0
         self._auto_failures = {}
         self._lock = threading.RLock()
         self._sessions = {}            # key -> _Session
@@ -954,10 +958,12 @@ class DeviceManager:
                     time.strftime(
                         "%Y-%m-%dT%H:%M:%S%z",
                         time.localtime(session.bulk_connected_at))
-                    if session.bulk_connected_at else None)
+                    if session.bulk_connected_at
+                    and usb["bulkConnected"] else None)
                 usb["bulkDurationSeconds"] = (
                     round(time.time() - session.bulk_connected_at, 1)
-                    if session.bulk_connected_at else None)
+                    if session.bulk_connected_at
+                    and usb["bulkConnected"] else None)
                 usb["lastHelloAt"] = (
                     time.strftime(
                         "%Y-%m-%dT%H:%M:%S%z",
@@ -997,6 +1003,104 @@ class DeviceManager:
             row["disconnected"] = bool(
                 row.get("ghost") or (disc and session is None))
 
+    def _adb_ip_by_serial_locked(self):
+        """serial -> wlan IP via adb (accessory+adb phones only).
+
+        The cloud registry knows the phone by peer IP + hardwareId,
+        the USB scan knows it by serial; neither side carries the
+        other's key until the App bulk hello lands (which needs a
+        permission tap).  adb bridges the two: same physical phone,
+        serial from USB, IP from wlan0, peer IP from cloud.
+        Cached; failures return the last known map.
+        """
+        now = time.time()
+        if now - self._adb_ip_cache_at < 30:
+            return self._adb_ip_cache
+        self._adb_ip_cache_at = now
+        try:
+            out = subprocess.run(
+                ["adb", "devices"], capture_output=True, text=True,
+                timeout=5).stdout
+            serials = [ln.split()[0] for ln in out.splitlines()[1:]
+                       if len(ln.split()) >= 2
+                       and ln.split()[1] == "device"]
+            mapping = {}
+            for serial in serials:
+                try:
+                    ip_out = subprocess.run(
+                        ["adb", "-s", serial, "shell", "ip", "-f",
+                         "inet", "addr", "show", "wlan0"],
+                        capture_output=True, text=True,
+                        timeout=5).stdout
+                except Exception:
+                    continue
+                m = re.search(r"inet (\d+\.\d+\.\d+\.\d+)/", ip_out)
+                if m:
+                    mapping[serial] = m.group(1)
+            if mapping:
+                self._adb_ip_cache = mapping
+        except Exception:
+            pass
+        return self._adb_ip_cache
+
+    def _learn_cloud_identity_locked(self, rows):
+        """Merge cloud rows into USB rows lacking hello identity.
+
+        Match order: adb serial<->peer-IP (exact), then unique
+        model (exactly one USB row and one online cloud device
+        share the model).  Learned identity persists in
+        helloBySerial so restarts keep one row per phone.
+        """
+        if self.cloud is None:
+            return
+        views = [v for v in self.cloud.status()["devices"]
+                 if v.get("online")]
+        if not views:
+            return
+        usb_rows = [r for r in rows if r.get("serial")
+                    and not r.get("cloudOnly") and not r.get("wsOnly")]
+        if not usb_rows:
+            return
+        unmatched = [v for v in views
+                     if not self._cloud_matches_any_row_locked(v, rows)]
+        if not unmatched:
+            return
+        ip_by_serial = self._adb_ip_by_serial_locked()
+        changed = False
+        for view in unmatched:
+            peer_ip = str(view.get("peer") or "").rsplit(":", 1)[0]
+            target = None
+            if peer_ip:
+                for row in usb_rows:
+                    if ip_by_serial.get(str(row.get("serial"))) == peer_ip:
+                        target = row
+                        break
+            if target is None and view.get("model"):
+                same = [r for r in usb_rows
+                        if str(r.get("product") or "") == str(view["model"])]
+                same_views = [v for v in views
+                              if str(v.get("model") or "") == str(view["model"])]
+                if len(same) == 1 and len(same_views) == 1:
+                    target = same[0]
+            if target is None:
+                continue
+            if view.get("hardwareId"):
+                target["hardwareId"] = view["hardwareId"]
+            if view.get("deviceId"):
+                target["deviceId"] = view["deviceId"]
+            serial = str(target.get("serial") or "")
+            if serial:
+                ident = dict(self._hello_by_serial.get(serial) or {})
+                ident.update({k: view[k] for k in
+                              ("hardwareId", "deviceId", "model")
+                              if view.get(k)})
+                ident["serial"] = serial
+                if self._hello_by_serial.get(serial) != ident:
+                    self._hello_by_serial[serial] = ident
+                    changed = True
+        if changed:
+            self._save_auto_state_locked()
+
     def _split_devices_locked(self):
         present = list(self._devices)
         present_keys = {self._key_of(self._ident_of(d))
@@ -1024,6 +1128,7 @@ class DeviceManager:
                 row["hardwareId"] = hello["hardwareId"]
             if hello.get("deviceId") and not row.get("deviceId"):
                 row["deviceId"] = hello["deviceId"]
+        self._learn_cloud_identity_locked(rows)
         # WS-only phones (no matching USB row) get their own row;
         # a WS identity matching a USB row merges into that row.
         for key, entry in list(self._ws_devices.items()):
@@ -1742,6 +1847,27 @@ class DeviceManager:
             return False
         last = session.usb_channel_state.get("last_seen_at")
         return not last or (time.time() - last) < 60
+
+    def _expire_stale_bulk_locked(self, session) -> bool:
+        """Clear a helloed-once bulk flag whose heartbeat expired.
+
+        Script end stops the phone ping thread without always
+        producing a bulk EOF on the host, so bulk_connected can
+        stay True forever.  Status already used _bulk_live (panel
+        showed 等待手机) while request_app_channel trusted the raw
+        flag and answered alreadyConnected -- the toast said
+        success and nothing was re-armed.  Expire it here so every
+        surface agrees and a fresh request really re-arms.
+        """
+        if session.bulk_connected and not self._bulk_live(session):
+            session.bulk_connected = False
+            session.bulk_connected_at = None
+            session.app_disconnected_at = time.time()
+            self._log("app-channel-stale-expired",
+                      {"device": dict(session.ident),
+                       "reason": "bulk heartbeat expired"})
+            return True
+        return False
 
     # -- built-in WS remote channel -------------------------------------
     def _ws_actual_port(self):
@@ -2860,7 +2986,7 @@ class DeviceManager:
                 return {"state": self._state,
                         "hidRegistered": session.hid_registered,
                         "appListening": bool(on),
-                        "bulkConnected": session.bulk_connected,
+                        "bulkConnected": self._bulk_live(session),
                         "sessionCount": len(self._sessions)}
             if not on:
                 return {"state": self._state, "appListening": False,
@@ -2885,11 +3011,18 @@ class DeviceManager:
         """
         with self._lock:
             _m, session = self._session_or_none_locked(device)
-            if session is not None and session.bulk_connected:
+            if session is not None:
+                self._expire_stale_bulk_locked(session)
+            if session is not None and self._bulk_live(session):
                 return {"state": self._state, "alreadyConnected": True,
                         "appListening": True, "bulkConnected": True,
                         "device": dict(session.ident)}
             if session is not None:
+                if session.app_listening:
+                    # Already listening but no live bulk: reopen the
+                    # bulk endpoints so the phone accessory channel
+                    # is re-presented instead of a no-op arm.
+                    self._stop_app_channel_locked(session)
                 self._enable_switches_locked(session, False, True)
                 session.app_requested_at = time.time()
                 self._log("app-channel-requested",
