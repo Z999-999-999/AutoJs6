@@ -48,7 +48,7 @@ class TrimeApplication private constructor(context: Context) {
                         }
                     })
                 }
-                runCatching { splitties.init.injectAsAppCtx(app.applicationContext) }
+                runCatching { Class.forName("splitties.init.AppCtxKt").getMethod("injectAsAppCtx", Context::class.java).invoke(null, app.applicationContext) }
                 val ctx = app.directBootAwareContext
                 val prefs = PreferenceManager.getDefaultSharedPreferences(ctx)
                 val appPrefs = AppPrefs.initDefault(prefs)
