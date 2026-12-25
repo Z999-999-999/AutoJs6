@@ -1017,7 +1017,28 @@ class CloudManager:
         return self._schedule_view(rec)
     def _schedule_view(self, rec):
         v=dict(rec); v["nextRunText"]=_fmt_ts(rec["nextRunAt"]) if rec.get("nextRunAt") else None
-        v["lastRunText"]=_fmt_ts(rec["lastRunAt"]) if rec.get("lastRunAt") else None; return v
+        v["lastRunText"]=_fmt_ts(rec["lastRunAt"]) if rec.get("lastRunAt") else None
+        v["createdText"]=_fmt_ts(rec["createdAt"]) if rec.get("createdAt") else None
+        v["startText"]=_fmt_ts(rec["at"]) if rec.get("type")=="once" and rec.get("at") else (v["nextRunText"] or v["createdText"])
+        v["updatedText"]=_fmt_ts(rec["updatedAt"]) if rec.get("updatedAt") else None; return v
+    def update_schedule(self, body):
+        body=body or {}; sid=str(body.get("id") or "")
+        with self._lock:
+            rec=self._schedules.get(sid)
+            if not rec: raise CloudError("定时任务不存在")
+            for k in ("name","scriptId","deviceId"):
+                if body.get(k): rec[k]=str(body[k])
+            if isinstance(body.get("params"),dict): rec["params"]=body["params"]
+            if body.get("type"): rec["type"]=str(body["type"])
+            if rec["type"] not in ("once","interval","daily"): raise CloudError("定时类型须为 once/interval/daily")
+            if body.get("at"): rec["at"]=float(body["at"])
+            if body.get("intervalMin"): rec["intervalMin"]=float(body["intervalMin"])
+            if body.get("time"): rec["time"]=str(body["time"])
+            if "enabled" in body: rec["enabled"]=bool(body["enabled"])
+            now=self._now()
+            if rec["type"]=="once" and rec["enabled"] and (not rec.get("at") or rec["at"]<=now): raise CloudError("一次性定时时间须在未来")
+            rec["nextRunAt"]=self._next_run(rec, now if rec["type"]!="once" else now-1) if rec["enabled"] else None
+            rec["updatedAt"]=now; self._state_changed_locked(); return self._schedule_view(rec)
     def list_schedules(self):
         with self._lock: return [self._schedule_view(r) for r in self._schedules.values()]
     def delete_schedule(self, sid):
