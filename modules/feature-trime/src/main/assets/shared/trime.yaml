@@ -924,6 +924,8 @@ preset_keys:
   Keyboard_mini: {label: 迷你, send: Eisu_toggle, select: mini}
   Keyboard_letter: {label: 字母, send: Eisu_toggle, select: default}
   Keyboard_default: {label: 返回, send: Eisu_toggle, select: .default}
+  Keyboard_26: {label: 26键, send: FUNCTION, command: select_schema, option: pinyin_simp}
+  Keyboard_t9: {label: 九键, send: FUNCTION, command: select_schema, option: t9}
   Keyboard_switch: {label: 鍵盤, send: Eisu_toggle, select: .next}
   liquid_keyboard_switch: { label: 更多, send: FUNCTION, command: liquid_keyboard, option: "更多" }
   liquid_keyboard_exit: {label: 返回, send: FUNCTION, command: liquid_keyboard, option: "-1"}  #退出liquidkeyboard
@@ -1130,7 +1132,7 @@ preset_keyboards:
     - {click: '2', label: ABC, long_click: '2'}
     - {click: '3', label: DEF, long_click: '3'}
     - {click: BackSpace}
-    - {click: '.', label: '。'}
+    - {click: '.', label: '。', long_click: clipboard_window}
     - {click: '4', label: GHI, long_click: '4'}
     - {click: '5', label: JKL, long_click: '5'}
     - {click: '6', label: MNO, long_click: '6'}
@@ -1141,7 +1143,7 @@ preset_keyboards:
     - {click: '9', label: WXYZ, long_click: '9'}
     - {click: Return, composing: Return1}
     - {click: Mode_switch, label: 中英}
-    - {click: Keyboard_default, label: '26键'}
+    - {click: Keyboard_26, label: '26键'}
     - {click: space, width: 40}
     - {click: '0', label: '0'}
   qwerty_:

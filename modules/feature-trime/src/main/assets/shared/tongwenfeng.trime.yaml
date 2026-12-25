@@ -1086,7 +1086,7 @@ preset_keyboards:
     - {click: '2', label: ABC, long_click: '2'}
     - {click: '3', label: DEF, long_click: '3'}
     - {click: BackSpace}
-    - {click: '.', label: '。'}
+    - {click: '.', label: '。', long_click: clipboard_window}
     - {click: '4', label: GHI, long_click: '4'}
     - {click: '5', label: JKL, long_click: '5'}
     - {click: '6', label: MNO, long_click: '6'}
@@ -1097,7 +1097,7 @@ preset_keyboards:
     - {click: '9', label: WXYZ, long_click: '9'}
     - {click: Return, composing: Return1}
     - {click: Mode_switch, label: 中英}
-    - {click: Keyboard_default, label: '26键'}
+    - {click: Keyboard_26, label: '26键'}
     - {click: space, width: 40}
     - {click: '0', label: '0'}
   default:
@@ -1140,7 +1140,7 @@ preset_keyboards:
       - {click: m, long_click: '?', swipe_down: "|", key_back_color: bh3, key_text_color: th3}
       - {click: BackSpace2, width: 15, key_back_color: bbs, key_text_color: tbs}
 
-      - {click: Keyboard_number, long_click: Menu, width: 12.5, key_back_color: bgn, key_text_color: tgn}
+      - {click: Keyboard_number, long_click: Keyboard_t9, width: 12.5, key_back_color: bgn, key_text_color: tgn}
       - {click: Keyboard_bqrw, label_symbol: "简洁", long_click: "{hide_key_symbol}{hide_key_hint}", swipe_down: Color_switch, swipe_up: Color_switch, width: 12.5, key_text_size: "18", key_back_color: bgn, key_text_color: tgn}
       - {click: ',', label: '，', long_click: '<>{Left}', key_back_color: bh4, key_text_color: th4}
       - {click: space, long_click: Mode_switch, swipe_left: "Left", swipe_right: "Right", swipe_up: Schema_switchcn, width: 30, key_back_color: bkg, key_text_color: tkg}
@@ -4052,6 +4052,8 @@ preset_keys:
   #切换键盘
   Keyboard_letter: { label: 字母, functional: true, send: Eisu_toggle, select: default }
   Keyboard_default: { label: 返回, functional: false, send: Eisu_toggle, select: .default }
+  Keyboard_26: {label: 26键, send: FUNCTION, command: select_schema, option: pinyin_simp}
+  Keyboard_t9: {label: 九键, send: FUNCTION, command: select_schema, option: t9}
   Keyboard_switch: { label: 键盘, functional: true, send: Eisu_toggle, select: .next }
   Keyboard_number: { label: 123, functional: false, send: Eisu_toggle, select: number }
   Keyboard_editor: { label: 编辑, functional: false, send: Eisu_toggle, select: editor }

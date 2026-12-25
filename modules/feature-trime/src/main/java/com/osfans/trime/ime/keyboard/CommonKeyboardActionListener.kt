@@ -182,6 +182,7 @@ class CommonKeyboardActionListener(override val di: DI) : DIAware {
                     "liquid_keyboard" -> handleLiquidKeyboard(arg)
                     "menu_keyboard" -> windowManager.attachWindow(SwitchOptionWindow(di))
                     "clipboard_window" -> handleClipboardWindow(arg)
+                    "select_schema" -> handleSelectSchema(arg)
                     "set_color_scheme" -> handleColorScheme(arg)
                     "set_theme" -> handleTheme(arg)
                     "broadcast" -> service.sendBroadcast(Intent(arg))
@@ -217,6 +218,11 @@ class CommonKeyboardActionListener(override val di: DI) : DIAware {
                 } else {
                     windowManager.attachWindow(KeyboardWindow)
                 }
+            }
+
+            private fun handleSelectSchema(arg: String) {
+                if (arg.isEmpty()) return
+                rime.launchOnReady { api -> api.selectSchema(arg) }
             }
 
             private fun handleClipboardWindow(arg: String) {

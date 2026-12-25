@@ -1,8 +1,8 @@
 package org.autojs.feature.ime
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.view.KeyEvent
 import com.osfans.trime.TrimeApplication
 import com.osfans.trime.ime.core.TrimeInputMethodService
@@ -13,18 +13,7 @@ import com.osfans.trime.ime.core.TrimeInputMethodService
  * scripts inject via [ImeController]. Single APK, no external IME.
  */
 class AutoJsImeService : TrimeInputMethodService(), ImeInputTarget {
-    private lateinit var clipboardStore: ClipboardStore
-    private var clipboardManager: ClipboardManager? = null
-    private val clipChangedListener = ClipboardManager.OnPrimaryClipChangedListener {
-        val text = runCatching {
-            clipboardManager?.primaryClip?.takeIf { it.itemCount > 0 }
-                ?.getItemAt(0)?.coerceToText(this)?.toString()
-        }.getOrNull() ?: return@OnPrimaryClipChangedListener
-        if (::clipboardStore.isInitialized) {
-            clipboardStore.history.add(text, System.currentTimeMillis())
-            clipboardStore.save()
-        }
-    }
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun attachBaseContext(base: Context) {
         TrimeApplication.init(base)
@@ -36,21 +25,20 @@ class AutoJsImeService : TrimeInputMethodService(), ImeInputTarget {
         super.onCreate()
         setScriptMode(ImeController.scriptMode)
         ImeController.registerTarget(this)
-        clipboardStore = ClipboardStore(this)
-        clipboardManager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        clipboardManager?.addPrimaryClipChangedListener(clipChangedListener)
-        clipChangedListener.onPrimaryClipChanged()
     }
 
     override fun onDestroy() {
-        clipboardManager?.removePrimaryClipChangedListener(clipChangedListener)
         ImeController.registerTarget(null)
         super.onDestroy()
     }
 
     override fun onScriptModeChanged(scriptMode: Boolean) {
-        setScriptMode(scriptMode)
-        if (scriptMode) requestHideSelf(0)
+        // Scripts call ime.setScriptMode from the script thread; all
+        // View/window operations must run on the main thread.
+        mainHandler.post {
+            setScriptMode(scriptMode)
+            if (scriptMode) requestHideSelf(0)
+        }
     }
 
     override fun commitTextDirect(text: String): Boolean =
@@ -83,8 +71,4 @@ class AutoJsImeService : TrimeInputMethodService(), ImeInputTarget {
         return down && up
     }
 
-    @Suppress("unused")
-    private fun copyToClipboard(text: String) {
-        clipboardManager?.setPrimaryClip(ClipData.newPlainText("ime", text))
-    }
 }

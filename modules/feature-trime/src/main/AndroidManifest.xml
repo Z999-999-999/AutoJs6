@@ -26,7 +26,7 @@
             <meta-data android:name="androidx.work.WorkManagerInitializer"
                 android:value="androidx.startup" tools:node="remove" />
         </provider>
-        <activity android:name="com.osfans.trime.ui.main.MainActivity" android:exported="false"
+        <activity android:name="com.osfans.trime.ui.main.MainActivity" android:exported="false" android:theme="@style/Theme.TrimeAppTheme"
             android:launchMode="singleTask" android:windowSoftInputMode="adjustResize" />
         <activity android:name="com.osfans.trime.ui.setup.SetupActivity" android:exported="false" />
         <activity android:name="com.osfans.trime.ui.main.LogActivity" android:directBootAware="true"

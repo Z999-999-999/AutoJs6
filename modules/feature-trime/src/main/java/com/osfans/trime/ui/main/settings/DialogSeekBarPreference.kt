@@ -88,7 +88,13 @@ class DialogSeekBarPreference : DialogPreference {
     override fun onGetDefaultValue(a: TypedArray, index: Int): Any = a.getInteger(index, default)
 
     override fun onSetInitialValue(defaultValue: Any?) {
-        value = getPersistedInt(defaultValue as? Int ?: default)
+        val fallback = defaultValue as? Int ?: default
+        value = runCatching { getPersistedInt(fallback) }.getOrElse {
+            // Host app shares the default SharedPreferences; a same-named
+            // value of another type must not crash the settings page.
+            runCatching { preferenceManager?.sharedPreferences?.edit()?.remove(key)?.apply() }
+            fallback
+        }
     }
 
     override fun onClick() {

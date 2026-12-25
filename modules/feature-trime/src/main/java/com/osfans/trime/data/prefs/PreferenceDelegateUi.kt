@@ -174,7 +174,6 @@ abstract class PreferenceDelegateUi<T : Preference>(
             key = this@SeekBarInt.key
             isIconSpaceReserved = false
             isSingleLineTitle = false
-            summaryProvider = DialogSeekBarPreference.SimpleSummaryProvider
             this@SeekBarInt.defaultLabel?.let { systemDefaultText = context.getString(it) }
             setDefaultValue(this@SeekBarInt.defaultValue)
             setTitle(this@SeekBarInt.title)
@@ -183,6 +182,7 @@ abstract class PreferenceDelegateUi<T : Preference>(
             unit = this@SeekBarInt.unit
             step = this@SeekBarInt.step
             useMinAsDefault = this@SeekBarInt.useMinAsDefault
+            summaryProvider = DialogSeekBarPreference.SimpleSummaryProvider
         }
     }
 }
