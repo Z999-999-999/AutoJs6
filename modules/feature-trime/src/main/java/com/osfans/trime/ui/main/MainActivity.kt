@@ -35,7 +35,7 @@ import com.osfans.trime.core.data.UserDataManager
 import com.osfans.trime.daemon.launchOnReady
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.soundeffect.SoundEffectManager
-import com.osfans.trime.databinding.ActivityMainBinding
+import com.osfans.trime.databinding.TrimeActivityMainBinding
 import com.osfans.trime.ui.setup.SetupActivity
 import com.osfans.trime.util.item
 import com.osfans.trime.util.parcelable
@@ -66,7 +66,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         enableEdgeToEdge()
-        val binding = ActivityMainBinding.inflate(layoutInflater)
+        val binding = TrimeActivityMainBinding.inflate(layoutInflater)
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, windowInsets ->
             val systemBars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
             val ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
