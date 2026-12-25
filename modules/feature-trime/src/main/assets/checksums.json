@@ -1,5 +1,5 @@
 {
-    "sha256": "9df65d12bbe1aed217d1fa65b5746442fade9b93b13550ac564223ef1dc77e58",
+    "sha256": "72b460bcb3db5e21f03360ba692cfedead91d301e7b2240244a9a213a3c8e6ae",
     "files": {
         "shared": "",
         "shared/default.yaml": "dd55653a991f9418eb425ee2112666f82e3e753c5ce3ed5702dd243041a45382",
@@ -50,7 +50,7 @@
         "shared/symbols.yaml": "f2d366c82120d46a4790ed37ca93b687f3c9001c555986a549ddeefb81038c55",
         "shared/t9.schema.yaml": "c9ff8bdad8b32566b97deb39c44c280f69c25a455855fe6cfd77e2f4e9931b17",
         "shared/tongwenfeng.trime.yaml": "ff67dd65e4e3a8a5a17910dcdc7a54a53a474ff5d219f415cb436da53ab182a9",
-        "shared/trime.yaml": "3c9141dd1f55c966a53b576b55bfa7750c10bbabf544e0cffd4ae529a183fa2e",
+        "shared/trime.yaml": "82a114451d656471ff7c5bcafe6108429332f6eb742fff642e8890d3ebab5fbb",
         "shared/default.custom.yaml": "a8fc5aba824d4397e9bb4baf06ed7401ac8de5e3d24b1e7f1ab28512a2b7176c"
     }
 }

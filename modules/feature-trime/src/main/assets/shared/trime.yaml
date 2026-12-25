@@ -1114,10 +1114,10 @@ preset_keyboards:
     - {click: 'm', long_click: "MoeDict"}
     - {click: BackSpace, width: 15}
     - {click: Mode_switch, long_click: Menu, width: 15}
-    - {click: Keyboard_symbols, long_click: Keyboard_number}
+    - {click: Keyboard_symbols, long_click: Keyboard_t9}
     - {click: ',', long_click: '<'}
     - {click: space, width: 30}
-    - {click: '.', long_click: '>'}
+    - {click: '.', label: '。', long_click: clipboard_window}
     - {click: '/', long_click: '?'}
     - {click: Return, composing: Return1, long_click: CommitComment, width: 15}
   t9:
@@ -1238,10 +1238,10 @@ preset_keyboards:
     - {click: 'm', long_click: "'"}
     - {click: BackSpace, swipe_left: Escape, width: 15}
     - {click: Mode_switch, long_click: Menu, width: 15}
-    - {click: Keyboard_symbols, long_click: Keyboard_number}
+    - {click: Keyboard_symbols, long_click: Keyboard_t9}
     - {click: ',', long_click: '<'}
     - {click: space, width: 30}
-    - {click: '.', long_click: '>'}
+    - {click: '.', label: '。', long_click: clipboard_window}
     - {click: '/', long_click: '?'}
     - {click: Return, composing: Return1, long_click: CommitComment, width: 15}
   us_intl:
