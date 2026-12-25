@@ -3931,6 +3931,8 @@ def make_backend_server(host: str, port: int, manager: DeviceManager):
                     result = {"schedule": manager.cloud.create_schedule(payload)}
                 elif self.path == "/api/cloud/schedules/delete":
                     result = manager.cloud.delete_schedule(payload.get("id"))
+                elif self.path == "/api/cloud/schedules/update":
+                    result = {"schedule": manager.cloud.update_schedule(payload)}
                 elif self.path == "/api/cloud/schedules/toggle":
                     result = {"schedule": manager.cloud.toggle_schedule(payload.get("id"), payload.get("enabled"))}
                 elif self.path == "/api/cloud/task":
