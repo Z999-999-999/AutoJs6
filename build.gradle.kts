@@ -158,6 +158,12 @@ project(":plugin-api:python-runtime-api").tasks.configureEach {
 }
 
 allprojects {
+    configurations.all {
+        resolutionStrategy {
+            force("androidx.annotation:annotation:1.9.1")
+            force("androidx.annotation:annotation-jvm:1.9.1")
+        }
+    }
     repositories {
         // The dependencies that were published only on JitPack are kept in the repository in Maven layout, with the same
         // coordinates, versions and metadata, and are resolved only from there, so the project builds without JitPack.
