@@ -12,6 +12,8 @@ android {
     compileSdk = versions.sdkVersionCompile
     defaultConfig {
         minSdk = versions.sdkVersionMin
+        buildConfigField("String", "APPLICATION_ID", "\"com.osfans.trime\"")
+        buildConfigField("int", "VERSION_CODE", "20261101")
         buildConfigField("String", "BUILDER", "\"AutoJs6\"")
         buildConfigField("long", "BUILD_TIMESTAMP", "0L")
         buildConfigField("String", "BUILD_COMMIT_HASH", "\"vendored\"")
