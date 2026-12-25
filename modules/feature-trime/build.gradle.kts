@@ -77,3 +77,10 @@ dependencies {
         artifact { type = "aar" }
     }
 }
+
+configurations.all {
+    resolutionStrategy {
+        force("androidx.annotation:annotation:1.9.1")
+        force("androidx.annotation:annotation-jvm:1.9.1")
+    }
+}
