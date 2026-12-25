@@ -268,6 +268,8 @@ class CloudManager:
         self._wordbank = {"name":"默认评论词库","lines":[],"version":0,"updatedAt":None}
         self._last_params = {}          # script_id -> last dispatch params
         self._wordbank_synced = {}      # device_id -> {count,version,at}
+        self._schedules = {}
+        threading.Thread(target=self._schedule_loop, daemon=True).start()
 
     # -- auth ---------------------------------------------------------
     def check_token(self, provided) -> bool:
@@ -304,7 +306,7 @@ class CloudManager:
                 "deviceTokens": list(self._device_tokens.values()),
                 "scripts": list(self._scripts.values()),
                 "wordbank": self._wordbank,
-                "lastParams": self._last_params}
+                "lastParams": self._last_params, "schedules": list(self._schedules.values())}
 
     def export_state(self):
         with self._lock:
@@ -328,6 +330,9 @@ class CloudManager:
                 self._wordbank = state["wordbank"]
             if isinstance(state.get("lastParams"), dict):
                 self._last_params = state["lastParams"]
+            for rec in state.get("schedules") or []:
+                if isinstance(rec, dict) and rec.get("id"):
+                    self._schedules[rec["id"]] = rec
 
     def create_pairing_code(self, owner="default",
                             ttl_hours=DEFAULT_PAIRING_TTL_HOURS,
@@ -979,6 +984,74 @@ class CloudManager:
         self._deliver(actions)
         return {"version": self._wordbank.get("version"), "count": len(self._wordbank["lines"]), "targets": targets}
 
+
+    # -- schedules ------------------------------------------------------
+    def _next_run(self, rec, after):
+        import datetime
+        t=rec.get("type")
+        if t=="once":
+            return rec.get("at") if rec.get("at") and rec["at"]>after else None
+        if t=="interval":
+            return after + max(1,float(rec.get("intervalMin") or 60))*60
+        if t=="daily":
+            hh,mm=[int(x) for x in str(rec.get("time") or "09:00").split(":")[:2]]
+            d=datetime.datetime.fromtimestamp(after).replace(hour=hh,minute=mm,second=0,microsecond=0)
+            if d.timestamp()<=after: d+=datetime.timedelta(days=1)
+            return d.timestamp()
+        return None
+    def create_schedule(self, body):
+        body=body or {}; now=self._now()
+        rec={"id":uuid.uuid4().hex[:12],"name":str(body.get("name") or "定时任务"),
+             "scriptId":str(body.get("scriptId") or ""),"deviceId":str(body.get("deviceId") or ""),
+             "params":body.get("params") or {},"type":str(body.get("type") or "once"),
+             "at":float(body["at"]) if body.get("at") else None,
+             "intervalMin":float(body.get("intervalMin") or 60),
+             "time":str(body.get("time") or "09:00"),"enabled":True,
+             "createdAt":now,"lastRunAt":None,"lastTaskId":None}
+        if not rec["scriptId"] or not rec["deviceId"]: raise CloudError("定时任务需选择脚本和设备")
+        if rec["type"] not in ("once","interval","daily"): raise CloudError("定时类型须为 once/interval/daily")
+        rec["nextRunAt"]=self._next_run(rec, now if rec["type"]!="once" else now-1)
+        if rec["type"]=="once" and (not rec["at"] or rec["at"]<=now): raise CloudError("一次性定时时间须在未来")
+        with self._lock:
+            self._schedules[rec["id"]]=rec; self._state_changed_locked()
+        return self._schedule_view(rec)
+    def _schedule_view(self, rec):
+        v=dict(rec); v["nextRunText"]=_fmt_ts(rec["nextRunAt"]) if rec.get("nextRunAt") else None
+        v["lastRunText"]=_fmt_ts(rec["lastRunAt"]) if rec.get("lastRunAt") else None; return v
+    def list_schedules(self):
+        with self._lock: return [self._schedule_view(r) for r in self._schedules.values()]
+    def delete_schedule(self, sid):
+        with self._lock:
+            ok=self._schedules.pop(str(sid),None) is not None; self._state_changed_locked()
+        return {"deleted":ok}
+    def toggle_schedule(self, sid, enabled):
+        with self._lock:
+            rec=self._schedules.get(str(sid))
+            if not rec: raise CloudError("定时任务不存在")
+            rec["enabled"]=bool(enabled)
+            if rec["enabled"]: rec["nextRunAt"]=self._next_run(rec,self._now())
+            self._state_changed_locked(); return self._schedule_view(rec)
+    def _schedule_loop(self):
+        while True:
+            time.sleep(5)
+            try:
+                now=self._now(); due=[]
+                with self._lock:
+                    for rec in self._schedules.values():
+                        if rec.get("enabled") and rec.get("nextRunAt") and rec["nextRunAt"]<=now:
+                            due.append(dict(rec))
+                            rec["lastRunAt"]=now
+                            rec["nextRunAt"]=self._next_run(rec,now) if rec["type"]!="once" else None
+                            if rec["type"]=="once": rec["enabled"]=False
+                    if due: self._state_changed_locked()
+                for rec in due:
+                    try:
+                        r=self.dispatch(name=rec["name"],script_id=rec["scriptId"],device_id=rec["deviceId"],params=rec.get("params") or {},schedule={"scheduleId":rec["id"],"type":rec["type"]})
+                        with self._lock:
+                            if rec["id"] in self._schedules:
+                                self._schedules[rec["id"]]["lastTaskId"]=r.get("taskId"); self._state_changed_locked()
+                    except Exception: pass
+            except Exception: pass
     def list_scripts(self):
         with self._lock:
             return [self._script_view(r) for r in sorted(
@@ -1352,7 +1425,7 @@ class CloudManager:
             "dispatchedAt": _fmt_ts(task.dispatched_at),
             "ackAccepted": task.ack_accepted,
             "ackReason": task.ack_reason,
-            "stopRequested": task.stop_requested,
+            "stopRequested": bool(task.stop_requested and task.status in ("pending","queued","running")),
             "logCount": task.log_seq,
             "schedule": dict(task.schedule),
             "scriptId": task.script_id,
@@ -1436,6 +1509,7 @@ class CloudManager:
                 },
                 "heartbeatTimeoutSeconds": self.heartbeat_timeout,
                 "wordbank": self.wordbank_view(),
+                "schedules": [self._schedule_view(r) for r in self._schedules.values()],
                 "scripts": [self._script_view(r) for r in sorted(
                     self._scripts.values(),
                     key=lambda r: -r.get("updatedAt", 0))],
