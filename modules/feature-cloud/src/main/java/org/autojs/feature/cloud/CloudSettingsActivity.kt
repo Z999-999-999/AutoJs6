@@ -545,7 +545,7 @@ class CloudSettingsActivity : Activity() {
                     }
                 }
             }
-            setOnLongClickListener {
+            chip.setOnLongClickListener {
                 val label = when (key) {
                     "cloud" -> "云控连接"; "hid" -> "HID 连接（USB/WS/蓝牙）"
                     "ime" -> "输入法（需设为默认）"; "capture" -> "截图权限"
