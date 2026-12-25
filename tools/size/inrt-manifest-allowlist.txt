@@ -80,3 +80,11 @@ provider rikka.shizuku.ShizukuProvider
 
 [review: library components that look host-only (found by P0.3, not in research-04; P1.4: kept until roadmap P6.6)]
 activity com.journeyapps.barcodescanner.CaptureActivity  # zxing-android-embedded, the scanner of ui.qrcode. zh-CN: 宿主 ui.qrcode 的扫码页
+
+[keep: Trime vendored IME (always packaged)]
+activity com.osfans.trime.ui.main.MainActivity
+activity com.osfans.trime.ui.setup.SetupActivity
+activity com.osfans.trime.ui.main.LogActivity
+activity com.osfans.trime.ui.main.settings.theme.ThemeDiagnosticsActivity
+activity com.osfans.trime.ui.main.ClipEditActivity
+provider com.osfans.trime.provider.RimeDataProvider actions=android.content.action.DOCUMENTS_PROVIDER
