@@ -22,5 +22,6 @@ dependencies {
     // No third-party dependencies: the keyboard is programmatic views and
     // the pinyin dictionary is a generated asset (see PinyinEngine).
     implementation(project(":modules:feature-trime"))
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.4")
     testImplementation(libs.junit)
 }
