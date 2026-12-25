@@ -84,3 +84,11 @@ configurations.all {
         force("androidx.annotation:annotation-jvm:1.9.1")
     }
 }
+
+configurations.all {
+    exclude(group = "androidx.compose.ui")
+    exclude(group = "androidx.compose.foundation")
+    exclude(group = "androidx.compose.runtime")
+    exclude(group = "androidx.compose.material3")
+    exclude(group = "androidx.compose.animation")
+}
