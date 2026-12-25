@@ -145,8 +145,8 @@ class CloudSettingsActivity : Activity() {
         root.addView(headerBar)
         root.addView(buildStatusChipsBar())
         root.addView(TextView(this).apply {
-            text = "红点 = 未开启/未设置正确，双击对应项跳转设置；绿点 = 已开启"
-            textSize = 12f
+            text = "● 绿 = 已开启，● 红 = 未开启；双击图标跳转设置，长按看说明（☁云控 🖱HID ⌨输入法 📷截图 🔋电池）"
+            textSize = 20f
             setTextColor(COLOR_SECONDARY)
             setPadding(dp(4), dp(6), 0, dp(10))
         })
@@ -171,7 +171,7 @@ class CloudSettingsActivity : Activity() {
             )
         }
         connBadge = TextView(this).apply {
-            textSize = 12f
+            textSize = 20f
             typeface = Typeface.DEFAULT_BOLD
             setPadding(dp(10), dp(4), dp(10), dp(4))
         }
@@ -478,14 +478,17 @@ class CloudSettingsActivity : Activity() {
             setPadding(dp(8), dp(10), dp(8), dp(10))
             elevation = dp(2).toFloat()
         }
+        // Icon-only chips (no Chinese labels: uneven lengths crowd the
+        // bar). Meaning: ☁ cloud, 🖱 HID, ⌨ IME, 📷 capture, 🔋 battery.
+        // Long-press explains, double-tap jumps to the setting.
         val items = listOf(
-            "cloud" to "云控", "hid" to "HID", "ime" to "输入法",
-            "capture" to "截图", "battery" to "电池",
+            "cloud" to "☁", "hid" to "🖱", "ime" to "⌨",
+            "capture" to "📷", "battery" to "🔋",
         )
         for ((key, name) in items) {
             val chip = TextView(this).apply {
                 text = "● $name"
-                textSize = 12f
+                textSize = 20f
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
                 setSingleLine(true)
@@ -503,11 +506,24 @@ class CloudSettingsActivity : Activity() {
                         chipLastTapMs[key] = now
                         Toast.makeText(
                             this@CloudSettingsActivity,
-                            "双击跳转到「$name」设置",
+                            "双击跳转设置 · 长按看说明",
                             Toast.LENGTH_SHORT,
                         ).show()
                     }
                 }
+            }
+            setOnLongClickListener {
+                val label = when (key) {
+                    "cloud" -> "云控连接"; "hid" -> "HID 连接（USB/WS/蓝牙）"
+                    "ime" -> "输入法（需设为默认）"; "capture" -> "截图权限"
+                    else -> "电池白名单（忽略电池优化）"
+                }
+                Toast.makeText(
+                    this@CloudSettingsActivity,
+                    "$label：绿点已开启，红点未开启，双击跳转设置",
+                    Toast.LENGTH_LONG,
+                ).show()
+                true
             }
             statusChips[key] = chip
             bar.addView(chip)
@@ -532,8 +548,8 @@ class CloudSettingsActivity : Activity() {
     private fun setChip(key: String, ok: Boolean, warn: Boolean = false, suffix: String = "") {
         val chip = statusChips[key] ?: return
         val name = when (key) {
-            "cloud" -> "云控"; "hid" -> "HID"; "ime" -> "输入法"
-            "capture" -> "截图"; else -> "电池"
+            "cloud" -> "☁"; "hid" -> "🖱"; "ime" -> "⌨"
+            "capture" -> "📷"; else -> "🔋"
         }
         chip.text = "● " + name + suffix
         when {
@@ -721,7 +737,7 @@ class CloudSettingsActivity : Activity() {
             })
             titleRow.addView(TextView(this).apply {
                 text = badgeText
-                textSize = 12f
+                textSize = 20f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(badgeColor)
                 background = rounded(badgeBg, dp(999))
