@@ -50,7 +50,12 @@ object ScreenCapturePreauth {
                 "spec",
                 Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
                 Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType,
-            ).invoke(null, 0, -1, -1, false)
+            // Portrait (2), not auto (0): dispatched scripts conventionally call
+            // requestScreenCapture(false), which maps to an explicit portrait
+            // request, and an explicit orientation cannot join an auto session
+            // (ScreenCaptureCompatibility), so an auto pre-auth lease would
+            // still pop the consent dialog mid-task.
+            ).invoke(null, 2, -1, -1, false)
             val callbackClass = Class.forName(
                 "org.autojs.autojs.core.image.capture.ScreenCaptureLeaseTable\$Callback",
             )
