@@ -2783,17 +2783,17 @@ class DeviceManager:
             if isinstance(device, dict):
                 key = device.get("key") or ""
                 if key in self._sessions:
-                    return self._sessions[key]
+                    return None, self._sessions[key]
                 entry = self._ws_entry_for_target_locked(device)
                 if entry is not None:
                     session = self._session_for_ws_entry_locked(entry)
                     if session is None:
                         raise BackendError(
-                            "%s 的目标设备经 WS 连入但尚未激活 HID；"
+                            "目标设备经 WS 连入但尚未激活 HID；"
                             "先 USB 插入该手机并在后台点"
                             "「注册 HID」（插入自动激活），"
-                            "或改走 USB App 通道" % action_label)
-                    return session
+                            "或改走 USB App 通道")
+                    return None, session
             _v, _p, matched = self._resolve_target_locked(device)
             return matched, self._session_for_row_locked(matched)
         if len(self._sessions) == 1:
