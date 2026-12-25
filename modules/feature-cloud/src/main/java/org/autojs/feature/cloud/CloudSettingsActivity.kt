@@ -480,14 +480,15 @@ class CloudSettingsActivity : Activity() {
         }
         val items = listOf(
             "cloud" to "云控", "hid" to "HID", "ime" to "输入法",
-            "capture" to "截图", "battery" to "电池白名单",
+            "capture" to "截图", "battery" to "电池",
         )
         for ((key, name) in items) {
             val chip = TextView(this).apply {
                 text = "● $name"
-                textSize = 13f
+                textSize = 12f
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
+                setSingleLine(true)
                 setPadding(dp(4), dp(8), dp(4), dp(8))
                 layoutParams = LinearLayout.LayoutParams(
                     0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
@@ -532,7 +533,7 @@ class CloudSettingsActivity : Activity() {
         val chip = statusChips[key] ?: return
         val name = when (key) {
             "cloud" -> "云控"; "hid" -> "HID"; "ime" -> "输入法"
-            "capture" -> "截图"; else -> "电池白名单"
+            "capture" -> "截图"; else -> "电池"
         }
         chip.text = "● " + name + suffix
         when {
