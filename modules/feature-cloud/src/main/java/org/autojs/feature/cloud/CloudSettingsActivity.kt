@@ -121,11 +121,11 @@ class CloudSettingsActivity : Activity() {
         val headerBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), 0, 0, dp(10))
+            setPadding(dp(4), 0, 0, dp(6))
         }
         headerBar.addView(TextView(this).apply {
             text = "云控"
-            textSize = 20f
+            textSize = 17f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(COLOR_PRIMARY)
             layoutParams = LinearLayout.LayoutParams(
@@ -134,11 +134,11 @@ class CloudSettingsActivity : Activity() {
         })
         headerBar.addView(Button(this).apply {
             text = "⚙ 设置"
-            textSize = 15f
+            textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
             background = rounded(COLOR_ACCENT, dp(999))
-            setPadding(dp(18), dp(6), dp(18), dp(6))
+            setPadding(dp(14), dp(4), dp(14), dp(4))
             minHeight = 0
             minimumHeight = 0
             setOnClickListener { showSettingsDrawer() }
@@ -146,17 +146,17 @@ class CloudSettingsActivity : Activity() {
         root.addView(headerBar)
         root.addView(buildStatusChipsBar())
         root.addView(TextView(this).apply {
-            text = "● 绿 = 已开启，● 红 = 未开启；双击图标跳转设置，长按看说明（☁云控 🖱HID ⌨输入法 📷截图 🔋电池）"
-            textSize = 20f
+            text = "绿=已开启 红=未开启 · 双击图标跳转 · 长按说明"
+            textSize = 11f
             setTextColor(COLOR_SECONDARY)
-            setPadding(dp(4), dp(6), 0, dp(10))
+            setPadding(dp(4), dp(3), 0, dp(6))
         })
 
         // ---- status card ----
         val statusCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(Color.WHITE, dp(16))
-            setPadding(dp(16), dp(12), dp(16), dp(12))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
             elevation = dp(2).toFloat()
         }
         val headerRow = LinearLayout(this).apply {
@@ -164,7 +164,7 @@ class CloudSettingsActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         headerView = TextView(this).apply {
-            textSize = 18f
+            textSize = 15f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(COLOR_PRIMARY)
             layoutParams = LinearLayout.LayoutParams(
@@ -172,7 +172,7 @@ class CloudSettingsActivity : Activity() {
             )
         }
         connBadge = TextView(this).apply {
-            textSize = 20f
+            textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
             setPadding(dp(10), dp(4), dp(10), dp(4))
         }
@@ -180,16 +180,18 @@ class CloudSettingsActivity : Activity() {
         headerRow.addView(connBadge)
         statusCard.addView(headerRow)
         headerSubView = TextView(this).apply {
-            textSize = 13f
+            textSize = 11f
+            setSingleLine(true)
+            ellipsize = android.text.TextUtils.TruncateAt.END
             setTextColor(COLOR_SECONDARY)
             setPadding(0, dp(4), 0, 0)
         }
         statusCard.addView(headerSubView)
         statusView = TextView(this).apply {
-            textSize = 14f
+            textSize = 12f
             setTextColor(COLOR_PRIMARY)
-            setLineSpacing(0f, 1.35f)
-            setPadding(0, dp(10), 0, 0)
+            setLineSpacing(0f, 1.2f)
+            setPadding(0, dp(4), 0, 0)
         }
         statusCard.addView(statusView)
         root.addView(statusCard)
@@ -198,11 +200,11 @@ class CloudSettingsActivity : Activity() {
         val taskHeaderRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(16), 0, dp(10))
+            setPadding(dp(4), dp(10), 0, dp(6))
         }
         taskHeaderRow.addView(TextView(this).apply {
             text = "任务"
-            textSize = 17f
+            textSize = 15f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(COLOR_PRIMARY)
         })
@@ -508,7 +510,7 @@ class CloudSettingsActivity : Activity() {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             background = rounded(Color.WHITE, dp(16))
-            setPadding(dp(8), dp(10), dp(8), dp(10))
+            setPadding(dp(6), dp(6), dp(6), dp(6))
             elevation = dp(2).toFloat()
         }
         // Icon-only chips (no Chinese labels: uneven lengths crowd the
@@ -521,11 +523,11 @@ class CloudSettingsActivity : Activity() {
         for ((key, name) in items) {
             val chip = TextView(this).apply {
                 text = "● $name"
-                textSize = 20f
+                textSize = 16f
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
                 setSingleLine(true)
-                setPadding(dp(4), dp(8), dp(4), dp(8))
+                setPadding(dp(2), dp(4), dp(2), dp(4))
                 layoutParams = LinearLayout.LayoutParams(
                     0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
                 ).apply { marginEnd = dp(4) }
@@ -661,7 +663,7 @@ class CloudSettingsActivity : Activity() {
             CloudSettings.defaultDeviceName(this)
         }
         headerSubView.text = buildString {
-            append("设备唯一编号 ").append(CloudSettings.hardwareId(this@CloudSettingsActivity))
+            append("编号 …").append(CloudSettings.hardwareId(this@CloudSettingsActivity).takeLast(8))
             if (settingsNow.group.isNotBlank()) append("  ·  分组 ").append(settingsNow.group)
             val owner = CloudSettings.pairedOwner(this@CloudSettingsActivity)
             if (owner.isNotBlank()) append("  ·  用户 ").append(owner)
@@ -684,14 +686,6 @@ class CloudSettingsActivity : Activity() {
             CloudRuntime.queuedCount() > 0 ->
                 lines += "排队等待：" + CloudRuntime.queuedCount() + " 个任务"
         }
-        lines += "截图权限：" + ScreenCapturePreauth.statusText()
-        lines += try {
-            val f = java.io.File("/sdcard/脚本/comment-wordbank.txt")
-            if (f.exists()) {
-                val n = f.readLines().count { it.isNotBlank() }
-                "本地评论词库：" + n + " 条（commentSource=local）"
-            } else "本地评论词库：未同步（面板粘贴后点同步到设备）"
-        } catch (e: Exception) { "本地评论词库：读取失败" }
         CloudRuntime.lastError?.let { lines += "最近错误：$it" }
         statusView.text = lines.joinToString("\n")
         refreshStatusChips(connected)
