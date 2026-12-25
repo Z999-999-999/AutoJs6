@@ -15,6 +15,7 @@ import org.autojs.autojs.runtime.exception.ScriptInterruptedException
 import org.autojs.autojs.script.StringScriptSource
 import org.autojs.autojs6.BuildConfig
 import org.autojs.feature.api.Feature
+import org.autojs.feature.api.FeatureStatusProviders
 import org.autojs.feature.bridge.CloudTaskHandle
 import org.autojs.feature.cloud.CloudExecutionOutcome
 import org.autojs.feature.cloud.CloudProtocol
@@ -80,6 +81,12 @@ object CloudAppWiring {
                 },
             ),
         )
+        // Cloud page top status chips read HID state through this
+        // provider (feature-cloud cannot depend on the app layer).
+        FeatureStatusProviders.hidStatus = {
+            if (HidConnectionManager.isIncluded) HidConnectionManager.status()
+            else mapOf("connected" to false, "reconnecting" to false)
+        }
         if (isMainProcess(application) && isIncluded) {
             CloudRuntime.maybeAutoStart(application)
         }
