@@ -109,6 +109,7 @@ class CloudSettingsActivity : Activity() {
             setPadding(dp(4), dp(8), 0, dp(8))
         }
         fun sectionTitle(text: String) = TextView(this).apply {
+            tag = "section:$text"
             this.text = text
             textSize = 17f
             typeface = Typeface.DEFAULT_BOLD
@@ -437,6 +438,38 @@ class CloudSettingsActivity : Activity() {
             "说明：连接后中控可下发 JS 任务在本机串行执行；" +
                 "手动断开后自动/开机连接暂停，直到再次手动连接。",
         ))
+
+        // 一级菜单(类型)默认折叠: 点标题展开/收起二级内容;
+        // 连接与配对默认展开(最常用), 其余默认折叠不全部展开.
+        run {
+            var currentTitle: TextView? = null
+            var currentGroup = mutableListOf<View>()
+            fun flush() {
+                val title = currentTitle ?: return
+                val group = currentGroup.toList()
+                val expandedDefault = (title.tag as? String)?.contains("连接与配对") == true
+                var expanded = expandedDefault
+                fun render() {
+                    val base = (title.tag as String).removePrefix("section:")
+                    title.text = (if (expanded) "▾ " else "▸ ") + base
+                    group.forEach { it.visibility = if (expanded) View.VISIBLE else View.GONE }
+                }
+                title.setOnClickListener { expanded = !expanded; render() }
+                render()
+            }
+            for (i in 0 until settingsRoot.childCount) {
+                val child = settingsRoot.getChildAt(i)
+                val tag = child.tag as? String
+                if (tag != null && tag.startsWith("section:")) {
+                    flush()
+                    currentTitle = child as TextView
+                    currentGroup = mutableListOf()
+                } else if (currentTitle != null) {
+                    currentGroup.add(child)
+                }
+            }
+            flush()
+        }
 
         settingsDrawerView = ScrollView(this).apply {
             isFillViewport = true
