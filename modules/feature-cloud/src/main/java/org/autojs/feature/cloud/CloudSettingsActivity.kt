@@ -21,11 +21,11 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.PopupMenu
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import org.autojs.feature.api.CloudConnectionSettings
+import org.autojs.feature.api.FeatureStatusProviders
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -61,6 +61,8 @@ class CloudSettingsActivity : Activity() {
     private lateinit var settingsDrawerView: ScrollView
     private var settingsDialog: Dialog? = null
     private var lastListSignature: String = ""
+    private val statusChips = mutableMapOf<String, TextView>()
+    private val chipLastTapMs = mutableMapOf<String, Long>()
 
     private val handler = Handler(Looper.getMainLooper())
     private val refreshRunnable = object : Runnable {
@@ -130,31 +132,24 @@ class CloudSettingsActivity : Activity() {
             )
         })
         headerBar.addView(Button(this).apply {
-            text = "⋮"
-            textSize = 20f
+            text = "⚙ 设置"
+            textSize = 15f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(COLOR_PRIMARY)
-            background = rounded(Color.WHITE, dp(999))
-            setPadding(dp(14), dp(2), dp(14), dp(2))
+            setTextColor(Color.WHITE)
+            background = rounded(COLOR_ACCENT, dp(999))
+            setPadding(dp(18), dp(6), dp(18), dp(6))
             minHeight = 0
             minimumHeight = 0
-            setOnClickListener { anchor ->
-                PopupMenu(this@CloudSettingsActivity, anchor).apply {
-                    // 连接设置/截图权限只在下方抽屉一处, 菜单不重复放.
-                    menu.add("应用设置")
-                    menu.add("日志")
-                    setOnMenuItemClickListener { item ->
-                        when (item.title) {
-                            "应用设置" -> openInrtPage("org.autojs.autojs.inrt.SettingsActivity")
-                            "日志" -> openInrtPage("org.autojs.autojs.inrt.LogActivity")
-                        }
-                        true
-                    }
-                    show()
-                }
-            }
+            setOnClickListener { showSettingsDrawer() }
         })
         root.addView(headerBar)
+        root.addView(buildStatusChipsBar())
+        root.addView(TextView(this).apply {
+            text = "红点 = 未开启/未设置正确，双击对应项跳转设置；绿点 = 已开启"
+            textSize = 12f
+            setTextColor(COLOR_SECONDARY)
+            setPadding(dp(4), dp(6), 0, dp(10))
+        })
 
         // ---- status card ----
         val statusCard = LinearLayout(this).apply {
@@ -219,17 +214,6 @@ class CloudSettingsActivity : Activity() {
             )
         }
         taskHeaderRow.addView(taskCountView)
-        taskHeaderRow.addView(Button(this).apply {
-            text = "⚙ 连接设置"
-            textSize = 14f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(COLOR_ACCENT)
-            background = rounded(Color.WHITE, dp(999))
-            setPadding(dp(16), dp(6), dp(16), dp(6))
-            minHeight = 0
-            minimumHeight = 0
-            setOnClickListener { showSettingsDrawer() }
-        })
         root.addView(taskHeaderRow)
 
         // Task list scrolls in the remaining space; the status card
@@ -265,7 +249,7 @@ class CloudSettingsActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         drawerHeader.addView(TextView(this).apply {
-            text = "连接设置"
+            text = "设置"
             textSize = 18f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(COLOR_PRIMARY)
@@ -348,8 +332,8 @@ class CloudSettingsActivity : Activity() {
         settingsRoot.addView(groupInput)
 
         settingsRoot.addView(sectionTitle("自动连接与保活"))
-        settingsRoot.addView(label("心跳间隔 ms（5000–120000，默认 15000）"))
-        heartbeatInput = input("15000").apply {
+        settingsRoot.addView(label("心跳间隔 ms（5000–120000，默认 5000）"))
+        heartbeatInput = input("5000").apply {
             setText(settings.heartbeatMs.toString())
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
         }
@@ -405,6 +389,50 @@ class CloudSettingsActivity : Activity() {
             setOnClickListener { requestIgnoreBatteryOptimizations() }
         })
 
+        settingsRoot.addView(sectionTitle("HID 连接"))
+        settingsRoot.addView(label("USB App 通道 / WS 远程 / 蓝牙 BLE 三种模式，同一时刻一条通道；脚本可双通道故障转移"))
+        settingsRoot.addView(Button(this).apply {
+            text = "HID 连接设置"
+            background = rounded(COLOR_INPUT_BG, dp(10))
+            setTextColor(COLOR_PRIMARY)
+            setOnClickListener {
+                settingsDialog?.dismiss()
+                openInrtPage("org.autojs.autojs.runtime.api.modules.feature.HidConnectionActivity")
+            }
+        })
+
+        settingsRoot.addView(sectionTitle("输入法"))
+        settingsRoot.addView(label("双模式输入法需开启并设为默认，脚本模式不弹键盘"))
+        settingsRoot.addView(Button(this).apply {
+            text = "输入法设置"
+            background = rounded(COLOR_INPUT_BG, dp(10))
+            setTextColor(COLOR_PRIMARY)
+            setOnClickListener {
+                settingsDialog?.dismiss()
+                openInrtPage("org.autojs.autojs.runtime.api.modules.feature.ImeSettingsActivity")
+            }
+        })
+
+        settingsRoot.addView(sectionTitle("其他"))
+        settingsRoot.addView(Button(this).apply {
+            text = "应用设置"
+            background = rounded(COLOR_INPUT_BG, dp(10))
+            setTextColor(COLOR_PRIMARY)
+            setOnClickListener {
+                settingsDialog?.dismiss()
+                openInrtPage("org.autojs.autojs.inrt.SettingsActivity")
+            }
+        })
+        settingsRoot.addView(Button(this).apply {
+            text = "日志"
+            background = rounded(COLOR_INPUT_BG, dp(10))
+            setTextColor(COLOR_PRIMARY)
+            setOnClickListener {
+                settingsDialog?.dismiss()
+                openInrtPage("org.autojs.autojs.inrt.LogActivity")
+            }
+        })
+
         settingsRoot.addView(label(
             "说明：连接后中控可下发 JS 任务在本机串行执行；" +
                 "手动断开后自动/开机连接暂停，直到再次手动连接。",
@@ -440,6 +468,120 @@ class CloudSettingsActivity : Activity() {
         }
     }
 
+
+
+    // ---- top status chips: must-on features, red/green, double-tap jumps ----
+    private fun buildStatusChipsBar(): LinearLayout {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = rounded(Color.WHITE, dp(16))
+            setPadding(dp(8), dp(10), dp(8), dp(10))
+            elevation = dp(2).toFloat()
+        }
+        val items = listOf(
+            "cloud" to "云控", "hid" to "HID", "ime" to "输入法",
+            "capture" to "截图", "battery" to "电池白名单",
+        )
+        for ((key, name) in items) {
+            val chip = TextView(this).apply {
+                text = "● $name"
+                textSize = 13f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(8), dp(4), dp(8))
+                layoutParams = LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
+                ).apply { marginEnd = dp(4) }
+                setOnClickListener {
+                    val now = System.currentTimeMillis()
+                    val last = chipLastTapMs[key] ?: 0L
+                    if (now - last < 450) {
+                        chipLastTapMs[key] = 0L
+                        jumpToSetting(key)
+                    } else {
+                        chipLastTapMs[key] = now
+                        Toast.makeText(
+                            this@CloudSettingsActivity,
+                            "双击跳转到「$name」设置",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+            }
+            statusChips[key] = chip
+            bar.addView(chip)
+        }
+        return bar
+    }
+
+    private fun jumpToSetting(key: String) {
+        when (key) {
+            "cloud" -> showSettingsDrawer()
+            "hid" -> openInrtPage(
+                "org.autojs.autojs.runtime.api.modules.feature.HidConnectionActivity",
+            )
+            "ime" -> openInrtPage(
+                "org.autojs.autojs.runtime.api.modules.feature.ImeSettingsActivity",
+            )
+            "capture" -> requestScreenCapturePermission()
+            "battery" -> requestIgnoreBatteryOptimizations()
+        }
+    }
+
+    private fun setChip(key: String, ok: Boolean, warn: Boolean = false, suffix: String = "") {
+        val chip = statusChips[key] ?: return
+        val name = when (key) {
+            "cloud" -> "云控"; "hid" -> "HID"; "ime" -> "输入法"
+            "capture" -> "截图"; else -> "电池白名单"
+        }
+        chip.text = "● " + name + suffix
+        when {
+            ok -> {
+                chip.setTextColor(COLOR_GREEN)
+                chip.background = rounded(COLOR_GREEN_BG, dp(999))
+            }
+            warn -> {
+                chip.setTextColor(COLOR_AMBER)
+                chip.background = rounded(COLOR_AMBER_BG, dp(999))
+            }
+            else -> {
+                chip.setTextColor(COLOR_RED)
+                chip.background = rounded(COLOR_RED_BG, dp(999))
+            }
+        }
+    }
+
+    private fun refreshStatusChips(cloudConnected: Boolean) {
+        setChip("cloud", cloudConnected)
+        // HID multi-mode: one live transport at a time; show which one,
+        // amber while reconnecting, red when none. Sub-dots in status text.
+        val hid = runCatching { FeatureStatusProviders.hidStatus?.invoke() }.getOrNull()
+        val hidConnected = hid?.get("connected") == true
+        val hidReconnecting = hid?.get("reconnecting") == true
+        val transport = hid?.get("transport") as? String
+        val transportName = when (transport) {
+            "usb" -> "USB"; "network" -> "WS"; "ble" -> "蓝牙"; else -> ""
+        }
+        setChip(
+            "hid", hidConnected, warn = hidReconnecting,
+            suffix = if (transportName.isNotEmpty() && (hidConnected || hidReconnecting)) {
+                "·$transportName"
+            } else "",
+        )
+        val imeDefault = runCatching {
+            val current = Settings.Secure.getString(
+                contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD,
+            ) ?: ""
+            current.startsWith(packageName + "/")
+        }.getOrDefault(false)
+        setChip("ime", imeDefault)
+        setChip("capture", ScreenCapturePreauth.isGranted())
+        val batteryOk = runCatching {
+            val pm = getSystemService(android.os.PowerManager::class.java)
+            pm?.isIgnoringBatteryOptimizations(packageName) == true
+        }.getOrDefault(false)
+        setChip("battery", batteryOk)
+    }
 
     private fun requestScreenCapturePermission() {
         settingsDialog?.dismiss()
@@ -502,6 +644,7 @@ class CloudSettingsActivity : Activity() {
         } catch (e: Exception) { "本地评论词库：读取失败" }
         CloudRuntime.lastError?.let { lines += "最近错误：$it" }
         statusView.text = lines.joinToString("\n")
+        refreshStatusChips(connected)
         renderTaskList()
     }
 
@@ -760,5 +903,7 @@ class CloudSettingsActivity : Activity() {
         private val COLOR_RED_BG = Color.parseColor("#FEE2E2")
         private val COLOR_BLUE_BG = Color.parseColor("#DBEAFE")
         private val COLOR_GRAY_BG = Color.parseColor("#E5E7EB")
+        private val COLOR_AMBER = Color.parseColor("#B45309")
+        private val COLOR_AMBER_BG = Color.parseColor("#FEF3C7")
     }
 }
