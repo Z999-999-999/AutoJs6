@@ -26,6 +26,11 @@ class AutoJsImeService : TrimeInputMethodService(), ImeInputTarget {
         }
     }
 
+    override fun attachBaseContext(base: Context) {
+        TrimeApplication.init(base)
+        super.attachBaseContext(base)
+    }
+
     override fun onCreate() {
         TrimeApplication.init(this)
         super.onCreate()
