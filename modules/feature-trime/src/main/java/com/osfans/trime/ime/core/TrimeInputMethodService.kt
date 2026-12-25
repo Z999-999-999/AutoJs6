@@ -371,10 +371,12 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     }
 
     private fun replaceInputViews(scope: ThemeScope) {
-        navBarManager.evaluate(window.window!!, inputDeviceManager.useVirtualKeyboard, scope.colors)
+        window.window?.let { navBarManager.evaluate(it, inputDeviceManager.useVirtualKeyboard, scope.colors) }
         replaceInputView(scope)
         replaceCandidateView(scope)
-        inputView?.updateEnterKeyLabel(currentInputEditorInfo)
+        // No editor focused yet (e.g. IME switched before any input field):
+        // currentInputEditorInfo is null and updateEnterKeyLabel rejects it.
+        currentInputEditorInfo?.let { inputView?.updateEnterKeyLabel(it) }
     }
 
     override fun onDestroy() {
@@ -393,7 +395,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     }
 
     private fun handleReturnKey() {
-        val info = currentInputEditorInfo
+        val info = currentInputEditorInfo ?: return
         val action = EditorEnterAction.resolve(info.inputType, info.imeOptions, info.actionId, info.actionLabel)
         if (action == null) {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
