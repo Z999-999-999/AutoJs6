@@ -3524,6 +3524,7 @@ function openDispatchModal(){
  dispatchFields=Object.keys(merged);
  $('dispatchForm').innerHTML=dispatchFields.length?dispatchFields.map(k=>{
   const v=merged[k];
+  if(k==='mode')return '<label>模式（mode） <select id="dp_mode"><option value="yanghao"'+(v!=='liuping'?' selected':'')+'>养号</option><option value="liuping"'+(v==='liuping'?' selected':'')+'>留评</option></select></label>';
   if(k==='commentSource')return '<label>'+esc(k)+'（评论词来源） <select id="dp_'+esc(k)+'"><option value="local"'+(v==='local'?' selected':'')+'>local 设备本地词库</option><option value="remote"'+(v==='remote'?' selected':'')+'>remote 远程词库</option></select></label>';
   if(typeof v==='boolean')return '<label><input type="checkbox" id="dp_'+esc(k)+'"'+(v?' checked':'')+'> '+esc(k)+'</label>';
   if(Array.isArray(v))return '<label>'+esc(k)+'（每行一条）<textarea id="dp_'+esc(k)+'" rows="3">'+esc(v.join('\n'))+'</textarea></label>';
@@ -3615,7 +3616,7 @@ function renderCloud(){const c=status.cloud||{};const el=$('cloudInfo');if(!el)r
  const devs=c.devices||[];
  $('cloudDevices').innerHTML='<div class="hint">云控设备已合并到上方「设备」列表同一行（按设备唯一编号），此处不再重复列行；下发时在下方选择设备/连接。</div>';
  const keepDev=$('cloudDevice').value,keepGroup=$('cloudGroup').value;
- $('cloudDevice').innerHTML=devs.flatMap(d=>{const name=d.deviceName||d.model||d.hardwareId;const opts=['<option value="'+esc(d.hardwareId||d.deviceId)+'">'+esc(name+'（默认在线连接 · '+(d.onlineConnections||0)+'/'+(d.connectionCount||1)+' 在线）')+'</option>'];(d.connections||[]).forEach(cn=>opts.push('<option value="'+esc(cn.deviceId)+'">'+esc(name+' · '+(cn.appPackage||cn.deviceId)+'（'+(cn.online?'在线':'离线')+'）')+'</option>'));return opts}).join('');
+ $('cloudDevice').innerHTML=devs.map(d=>{const name=d.deviceName||d.model||d.hardwareId;return '<option value="'+esc(d.hardwareId||d.deviceId)+'">'+esc(name+'（'+(d.onlineConnections||0)+'/'+(d.connectionCount||1)+' 连接在线）')+'</option>'}).join('');
  if(devs.some(d=>d.deviceId===keepDev))$('cloudDevice').value=keepDev;
  const groups=c.groups||[];
  $('cloudGroup').innerHTML=groups.map(g=>'<option value="'+esc(g.group)+'">'+esc((g.group||'（未分组）')+'（'+g.online+'/'+g.total+' 在线）')+'</option>').join('');
@@ -3823,6 +3824,8 @@ def make_backend_server(host: str, port: int, manager: DeviceManager):
                 result = dict(manager.cloud_status())
                 result.setdefault("ok", True)
                 self._json(200, result)
+            elif self.path == "/api/cloud/schedules":
+                self._json(200, {"ok": True, "schedules": manager.cloud.list_schedules()})
             elif self.path == "/api/cloud/scripts":
                 result = dict(manager.cloud_list_scripts())
                 result.setdefault("ok", True)
@@ -3924,6 +3927,12 @@ def make_backend_server(host: str, port: int, manager: DeviceManager):
                     result = manager.cloud_save_wordbank(payload)
                 elif self.path == "/api/cloud/wordbank/sync":
                     result = manager.cloud_sync_wordbank(payload)
+                elif self.path == "/api/cloud/schedules":
+                    result = {"schedule": manager.cloud.create_schedule(payload)}
+                elif self.path == "/api/cloud/schedules/delete":
+                    result = manager.cloud.delete_schedule(payload.get("id"))
+                elif self.path == "/api/cloud/schedules/toggle":
+                    result = {"schedule": manager.cloud.toggle_schedule(payload.get("id"), payload.get("enabled"))}
                 elif self.path == "/api/cloud/task":
                     result = manager.cloud_dispatch(payload)
                 elif self.path == "/api/cloud/task/stop":
