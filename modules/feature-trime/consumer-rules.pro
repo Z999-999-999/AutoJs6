@@ -1,0 +1,2 @@
+-keep class com.osfans.trime.core.** { *; }
+-keep class com.osfans.trime.ime.core.TrimeInputMethodService { *; }

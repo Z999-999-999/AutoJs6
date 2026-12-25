@@ -178,6 +178,7 @@ allprojects {
         }
         mavenCentral()
         google()
+        maven("https://jitpack.io")
         gradlePluginPortal()
         maven("https://maven.aliyun.com/repository/central")
         maven("https://maven.aliyun.com/repository/google")

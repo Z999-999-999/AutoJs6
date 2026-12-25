@@ -21,5 +21,6 @@ android {
 dependencies {
     // No third-party dependencies: the keyboard is programmatic views and
     // the pinyin dictionary is a generated asset (see PinyinEngine).
+    implementation(project(":modules:feature-trime"))
     testImplementation(libs.junit)
 }

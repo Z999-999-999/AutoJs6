@@ -80,6 +80,8 @@ private val modules = listOf(
     "feature-debug",
     "feature-docs",
     "feature-ime",
+    "feature-trime",
+    "feature-trime-codegen",
     "feature-cloud",
 )
 
