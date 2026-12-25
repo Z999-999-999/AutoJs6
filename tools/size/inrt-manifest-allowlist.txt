@@ -88,3 +88,4 @@ activity com.osfans.trime.ui.main.LogActivity
 activity com.osfans.trime.ui.main.settings.theme.ThemeDiagnosticsActivity
 activity com.osfans.trime.ui.main.ClipEditActivity
 provider com.osfans.trime.provider.RimeDataProvider actions=android.content.action.DOCUMENTS_PROVIDER
+provider com.osfans.trime.TrimeInitProvider
