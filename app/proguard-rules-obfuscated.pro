@@ -818,3 +818,8 @@
 # detectors reflectively; R8 stripped it and ScriptRuntime init died with
 # NoClassDefFoundError on device (2026-12-24 R8 matrix).
 -keep class eu.medsea.mimeutil.** { *; }
+
+# Trime vendored IME (GPL-3.0): JNI + reflection, keep names
+-keep class com.osfans.trime.** { *; }
+-dontwarn android.hardware.fingerprint.FingerprintManager
+-dontwarn com.osfans.trime.**
