@@ -94,3 +94,15 @@ object FeatureGate {
         }.toSet()
     }
 }
+
+/**
+ * App-layer status providers for feature pages that cannot depend on
+ * the app module (e.g. the cloud page showing HID connection state).
+ * The app layer registers providers at startup; pages read them
+ * null-safely (null = feature not packaged / not wired yet).
+ */
+object FeatureStatusProviders {
+    /** HID bridge status map: connected / reconnecting / transport / peer. */
+    @Volatile
+    var hidStatus: (() -> Map<String, Any?>)? = null
+}
