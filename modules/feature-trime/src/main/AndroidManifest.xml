@@ -36,5 +36,6 @@
             android:directBootAware="true" android:excludeFromRecents="true" android:label="@string/edit"
             android:launchMode="singleInstance" android:theme="@style/Theme.DialogTheme"
             android:windowSoftInputMode="stateAlwaysVisible|adjustPan" />
+            <provider android:name="com.osfans.trime.TrimeInitProvider" android:authorities="${applicationId}.trime-init" android:exported="false" android:initOrder="100" />
     </application>
 </manifest>
