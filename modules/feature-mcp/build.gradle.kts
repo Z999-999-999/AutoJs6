@@ -40,7 +40,16 @@ dependencies {
     api(project(":plugin-api:mcp-server-api"))
 
     implementation(libs.core.ktx)
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // Ktor 3.5.1 is built against coroutines 1.11.0 and calls
+    // BuildersKt.runBlockingK$default, which 1.9.0 does not have: with
+    // 1.9.0 the listener dies at bind time with NoSuchMethodError
+    // (真机 2026-12-26 实测). Ktor does not bring coroutines transitively
+    // at that version, so it is pinned here explicitly.
+    // zh-CN: Ktor 3.5.1 基于 coroutines 1.11.0 构建并调用
+    // BuildersKt.runBlockingK$default, 1.9.0 没有该方法: 用 1.9.0 时
+    // 监听在 bind 时 NoSuchMethodError 死亡 (真机 2026-12-26 实测).
+    // Ktor 不会以该版本传递引入 coroutines, 故在此显式钉版.
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     // MCP endpoint: official Kotlin SDK server on the Ktor CIO engine, the
     // exact versions of the plugin v1.4.0 catalog (the SDK pins Ktor 3.5.1;
     // the BOM keeps the engine on the same line).
