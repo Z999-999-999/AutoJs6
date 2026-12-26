@@ -69,36 +69,36 @@ sealed class NavigationRoute : Parcelable {
             val ctx = controller.context
 
             fragment<MainFragment, Main> {
-                label = ctx.getString(R.string.trime_app_name)
+                label = "输入法设置"
             }
 
             fragment<SchemaListFragment, SchemaList> {
-                label = ctx.getString(R.string.schemata)
+                label = "键盘布局（方案）"
             }
             fragment<UserDictionaryFragment, UserDict> {
-                label = ctx.getString(R.string.user_dictionary)
+                label = "词库与用户词"
             }
             fragment<ProfileSettingsFragment, Profile> {
-                label = ctx.getString(R.string.profile)
+                label = "配置与同步"
             }
 
             fragment<GeneralSettingsFragment, General> {
-                label = ctx.getString(R.string.general)
+                label = "输入设置"
             }
             fragment<KeyboardSettingsFragment, VirtualKeyboard> {
-                label = ctx.getString(R.string.virtual_keyboard)
+                label = "键盘设置"
             }
             fragment<CandidatesSettingsFragment, CandidatesWindow> {
-                label = ctx.getString(R.string.candidates_window)
+                label = "候选与联想"
             }
             fragment<ThemeSettingsFragment, Theme> {
-                label = ctx.getString(R.string.theme)
+                label = "外观与主题"
             }
             fragment<ClipboardSettingsFragment, Clipboard> {
                 label = ctx.getString(R.string.clipboard)
             }
             fragment<AdvancedSettingsFragment, Advanced> {
-                label = ctx.getString(R.string.advanced)
+                label = "高级设置"
             }
             fragment<DeveloperFragment, Developer> {
                 label = ctx.getString(R.string.developer)

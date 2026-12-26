@@ -7,6 +7,8 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.provider.Settings
+import android.view.Gravity
+import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
@@ -19,25 +21,33 @@ import androidx.appcompat.app.AppCompatActivity
 import org.autojs.feature.ime.ImeController
 
 /**
- * 输入法设置页 (设计稿 p6, 低饱和青绿 Material3): drawer + packaged-app
- * settings share this page. 状态卡(启用/默认/脚本模式) + 26/9键切换
- * 说明 + 剪贴板明显入口 + Trime 键盘设置中文入口. Keyboard itself is
- * Trime (toolbar 剪贴板/设置中文, b472c76/13caf5f) — not rebuilt here.
- * Logic preserved: enable + set default once, scripts toggle script
- * mode (ime.setScriptMode), script stop restores normal mode.
+ * 输入法设置页（搜狗式概念重排，借鉴布局不照搬资产/图标/皮肤；
+ * 低饱和青绿 Material3，与本体新设计一致）。
+ *
+ * 首页一屏：紧凑状态卡（已启用/默认/脚本模式，红绿点）+ 常用功能
+ * 宫格（键盘布局 26/9 键、主题皮肤、剪贴板、候选与联想、声音振动、
+ * 用户词库，深链直达 Trime 二级页）+ 分类列表（键盘/输入/外观/
+ * 剪贴板/声音与振动/词库/高级/关于）+ 脚本模式开关；底部常驻
+ * 测试输入框，点开即弹键盘试打。开关即时生效，无保存按钮。
+ * 逻辑不变：启用+设默认只需一次，脚本 ime.setScriptMode 控制脚本
+ * 模式，脚本停止自动恢复正常模式。
  */
 class ImeSettingsActivity : AppCompatActivity() {
 
-    private lateinit var statusView: TextView
-    private lateinit var enableRow: TextView
-    private lateinit var defaultRow: TextView
+    private lateinit var statusTitle: TextView
+    private lateinit var statusLine: TextView
+    private lateinit var enableButton: Button
+    private lateinit var defaultButton: Button
     private lateinit var scriptModeSwitch: Switch
+    private lateinit var testInput: EditText
 
     private val night: Boolean
         get() = (resources.configuration.uiMode and
             Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
     private fun c(light: String, dark: String): Int =
         Color.parseColor(if (night) dark else light)
+
     private val colBg get() = c("#F1F5F2", "#101714")
     private val colCard get() = c("#FFFFFF", "#18211D")
     private val colPrimary get() = c("#17211E", "#E6EFEB")
@@ -47,143 +57,246 @@ class ImeSettingsActivity : AppCompatActivity() {
     private val colAccent get() = c("#14746A", "#5FB8AA")
     private val colAccentDark get() = c("#0D5C54", "#5FB8AA")
     private val colSelected get() = c("#D7EBE5", "#1E3833")
-    private val colTintCard get() = c("#EEF6F2", "#1E3833")
     private val colGreen get() = c("#2E7D4F", "#7BC796")
     private val colRed get() = c("#B3403A", "#E08A84")
+    private val colDivider get() = c("#E1E9E4", "#26332D")
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
-    private fun rounded(color: Int, radiusPx: Int): GradientDrawable =
+
+    private fun rounded(color: Int, radiusDp: Int): GradientDrawable =
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             setColor(color)
-            cornerRadius = radiusPx.toFloat()
+            cornerRadius = dp(radiusDp).toFloat()
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        title = "输入法"
+        title = "输入法设置"
 
-        val pad = dp(16)
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
-            setBackgroundColor(colBg)
-        }
         fun card(tint: Boolean = false): LinearLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(if (tint) colTintCard else colCard, dp(18))
-            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = rounded(if (tint) colSelected else colCard, 18)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = dp(8) }
+            ).apply { bottomMargin = dp(10) }
         }
+
         fun section(text: String) = TextView(this).apply {
-            this.text = text; textSize = 15f
-            typeface = Typeface.DEFAULT_BOLD; setTextColor(colPrimary)
-            setPadding(dp(4), dp(8), 0, dp(8))
+            this.text = text
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(colPrimary)
+            setPadding(dp(4), dp(6), 0, dp(8))
         }
+
         fun body(text: String, size: Float = 13f) = TextView(this).apply {
-            this.text = text; textSize = size; setTextColor(colSecondary)
-            setLineSpacing(0f, 1.35f); setPadding(dp(4), dp(4), dp(4), dp(4))
+            this.text = text
+            textSize = size
+            setTextColor(colSecondary)
+            setLineSpacing(0f, 1.35f)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
         }
+
         fun primaryButton(text: String) = Button(this).apply {
-            this.text = text; textSize = 15f; typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE); background = rounded(colAccent, dp(999))
-            setPadding(0, dp(12), 0, dp(12)); minHeight = dp(48)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(8) }
-        }
-        fun ghostButton(text: String) = Button(this).apply {
-            this.text = text; textSize = 15f
-            setTextColor(colAccentDark); background = rounded(colSelected, dp(999))
-            setPadding(0, dp(12), 0, dp(12)); minHeight = dp(48)
+            this.text = text
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            background = rounded(colAccent, 999)
+            setPadding(0, dp(12), 0, dp(12))
+            minHeight = dp(48)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = dp(8) }
         }
 
-        root.addView(TextView(this).apply {
-            text = "输入法"; textSize = 20f
-            typeface = Typeface.DEFAULT_BOLD; setTextColor(colPrimary)
+        fun ghostButton(text: String) = Button(this).apply {
+            this.text = text
+            textSize = 15f
+            setTextColor(colAccentDark)
+            background = rounded(colSelected, 999)
+            setPadding(0, dp(12), 0, dp(12))
+            minHeight = dp(48)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) }
+        }
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(16))
+        }
+
+        content.addView(TextView(this).apply {
+            text = "输入法设置"
+            textSize = 20f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(colPrimary)
             setPadding(dp(4), 0, 0, dp(2))
         })
-        root.addView(body("${ImeController.displayName(this)} · 26 / 9 键拼音 + 脚本模式"))
+        content.addView(body("${ImeController.displayName(this)} · 26 / 9 键拼音 + 脚本模式"))
 
-        // ---- 状态卡 ----
+        // ---- 状态卡（紧凑，红绿点；未就绪才显示引导按钮） ----
         val statusCard = card()
-        statusView = TextView(this).apply {
-            textSize = 15f; typeface = Typeface.DEFAULT_BOLD
+        statusTitle = TextView(this).apply {
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
             setTextColor(colPrimary)
+            setPadding(dp(4), dp(4), 0, dp(2))
         }
-        statusCard.addView(statusView)
-        enableRow = body("")
-        defaultRow = body("")
-        statusCard.addView(enableRow)
-        statusCard.addView(defaultRow)
-        root.addView(statusCard)
-
-        // ---- 启用 / 设默认 ----
-        root.addView(section("启用输入法（只需一次）"))
-        val enableCard = card()
-        enableCard.addView(body(
-            "首次使用只需在系统设置里开启并设为默认输入法一次，" +
-                "之后跑脚本不用再切换，也不会忘记切回来。"))
-        enableCard.addView(primaryButton("① 去系统设置开启输入法").apply {
+        statusLine = TextView(this).apply {
+            textSize = 13f
+            setLineSpacing(0f, 1.4f)
+            setPadding(dp(4), dp(2), dp(4), dp(4))
+        }
+        statusCard.addView(statusTitle)
+        statusCard.addView(statusLine)
+        enableButton = primaryButton("① 去系统设置开启输入法").apply {
             setOnClickListener {
                 startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
             }
-        })
-        enableCard.addView(ghostButton("② 选择默认输入法").apply {
+        }
+        defaultButton = ghostButton("② 选择默认输入法").apply {
             setOnClickListener {
                 val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
                 imm.showInputMethodPicker()
             }
-        })
-        root.addView(enableCard)
+        }
+        statusCard.addView(enableButton)
+        statusCard.addView(defaultButton)
+        content.addView(statusCard)
 
-        // ---- 26/9 键 + 剪贴板 + Trime 设置 ----
-        root.addView(section("键盘与剪贴板"))
-        val kbCard = card()
-        kbCard.addView(body(
-            "26 键全拼 / 9 键拼音在键盘设置里切换（方案：全拼 / 九键），" +
-                "键盘工具栏有「剪贴板」「设置」「符号」「表情」中文入口；" +
-                "剪贴板历史/置顶各 50 条，点选上屏。"))
-        kbCard.addView(primaryButton("剪贴板 · 键盘工具栏入口").apply {
-            contentDescription = "打开键盘试用剪贴板入口"
-            setOnClickListener {
-                Toast.makeText(
-                    this@ImeSettingsActivity,
-                    "点下方输入框弹出键盘，再点工具栏「剪贴板」",
-                    Toast.LENGTH_LONG,
-                ).show()
+        // ---- 常用功能宫格（搜狗式，深链直达二级页） ----
+        content.addView(section("常用功能"))
+        val gridCard = card()
+        val gridItems = listOf(
+            "键盘布局" to "schema",
+            "主题皮肤" to "theme",
+            "剪贴板" to "clipboard",
+            "候选与联想" to "candidates",
+            "声音振动" to "keyboard",
+            "用户词库" to "userdict",
+        )
+        gridItems.chunked(3).forEach { rowItems ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
             }
-        })
-        kbCard.addView(EditText(this).apply {
-            hint = "点这里弹出键盘，工具栏点「剪贴板」/「设置」"
-            textSize = 15f; setTextColor(colPrimary); setHintTextColor(colHint)
-            background = rounded(colInput, dp(14))
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(8) }
-        })
-        kbCard.addView(ghostButton("键盘设置（26 / 9 键 · 主题 · 剪贴板）").apply {
-            contentDescription = "打开 Trime 键盘设置"
-            setOnClickListener { openTrimeSettings() }
-        })
-        root.addView(kbCard)
+            rowItems.forEach { (label, route) ->
+                val cell = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    minimumHeight = dp(64)
+                    setPadding(dp(4), dp(10), dp(4), dp(10))
+                    isClickable = true
+                    isFocusable = true
+                    contentDescription = label
+                    layoutParams = LinearLayout.LayoutParams(
+                        0,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        1f,
+                    )
+                    setOnClickListener { openTrimeSettings(route) }
+                }
+                cell.addView(TextView(this).apply {
+                    text = label.take(1)
+                    textSize = 18f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(colAccentDark)
+                    gravity = Gravity.CENTER
+                    background = rounded(colSelected, 999)
+                    val size = dp(40)
+                    layoutParams = LinearLayout.LayoutParams(size, size)
+                    setPadding(0, dp(7), 0, 0)
+                })
+                cell.addView(TextView(this).apply {
+                    text = label
+                    textSize = 13f
+                    setTextColor(colPrimary)
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(6), 0, 0)
+                })
+                row.addView(cell)
+            }
+            gridCard.addView(row)
+        }
+        content.addView(gridCard)
 
-        // ---- 脚本模式 ----
-        root.addView(section("脚本模式（不弹键盘）"))
+        // ---- 分类列表 ----
+        content.addView(section("设置分类"))
+        val listCard = card().apply { setPadding(dp(6), dp(4), dp(6), dp(4)) }
+        val categories = listOf(
+            Triple("键盘设置", "布局高度 · 按键 · 声音与振动", "keyboard"),
+            Triple("输入设置", "26 / 9 键方案 · 中英切换 · 联想建议", "general"),
+            Triple("外观与主题", "主题皮肤 · 深色模式 · 字体", "theme"),
+            Triple("剪贴板", "历史记录 · 置顶 · 粘贴后返回", "clipboard"),
+            Triple("词库与用户词", "用户词典 · 方案词库", "userdict"),
+            Triple("配置与同步", "数据目录 · 同步 · 导入导出", "profile"),
+            Triple("高级设置", "界面模式 · 开发者与日志", "advanced"),
+            Triple("关于", "版本与开源许可", "about"),
+        )
+        categories.forEachIndexed { index, (titleText, summary, route) ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(56)
+                setPadding(dp(10), dp(8), dp(6), dp(8))
+                isClickable = true
+                isFocusable = true
+                contentDescription = titleText
+                setOnClickListener { openTrimeSettings(route) }
+            }
+            val texts = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    1f,
+                )
+            }
+            texts.addView(TextView(this).apply {
+                text = titleText
+                textSize = 15f
+                setTextColor(colPrimary)
+            })
+            texts.addView(TextView(this).apply {
+                text = summary
+                textSize = 12.5f
+                setTextColor(colSecondary)
+                setPadding(0, dp(2), 0, 0)
+            })
+            row.addView(texts)
+            row.addView(TextView(this).apply {
+                text = "›"
+                textSize = 20f
+                setTextColor(colHint)
+                setPadding(dp(6), 0, dp(4), 0)
+            })
+            listCard.addView(row)
+            if (index < categories.lastIndex) {
+                listCard.addView(View(this).apply {
+                    setBackgroundColor(colDivider)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        dp(1),
+                    ).apply { leftMargin = dp(10); rightMargin = dp(10) }
+                })
+            }
+        }
+        content.addView(listCard)
+
+        // ---- 脚本模式（开关即时生效） ----
+        content.addView(section("脚本模式（不弹键盘）"))
         val scriptCard = card(tint = true)
         scriptModeSwitch = Switch(this).apply {
             text = "脚本模式"
-            textSize = 15f; setTextColor(colPrimary)
+            textSize = 15f
+            setTextColor(colPrimary)
+            minHeight = dp(48)
             setPadding(dp(4), dp(6), 0, dp(6))
             setOnCheckedChangeListener { _, checked ->
                 if (checked != ImeController.isScriptMode()) {
@@ -199,20 +312,66 @@ class ImeSettingsActivity : AppCompatActivity() {
                 "脚本里用 ime.setScriptMode(true) 开启、" +
                 "ime.inputText(\"哈哈哈\") 输入、ime.pressEnter() 发送；" +
                 "脚本停止或异常时自动恢复正常模式。"))
-        root.addView(scriptCard)
+        content.addView(scriptCard)
 
-        setContentView(ScrollView(this).apply {
-            setBackgroundColor(colBg); addView(root)
-        })
+        // ---- 底部常驻测试输入框 ----
+        val testBar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(colCard)
+            setPadding(dp(16), dp(10), dp(16), dp(12))
+        }
+        testInput = EditText(this).apply {
+            hint = "点这里试打键盘（工具栏有「剪贴板」）"
+            textSize = 15f
+            setTextColor(colPrimary)
+            setHintTextColor(colHint)
+            background = rounded(colInput, 14)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            minHeight = dp(48)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        testBar.addView(testInput)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(colBg)
+        }
+        root.addView(
+            ScrollView(this).apply {
+                isFillViewport = true
+                addView(content)
+            },
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f,
+            ),
+        )
+        root.addView(testBar)
+        setContentView(root)
     }
 
-    private fun openTrimeSettings() {
+    private fun openTrimeSettings(route: String? = null) {
         runCatching {
-            startActivity(Intent().setClassName(
-                packageName, "com.osfans.trime.ui.main.MainActivity"))
+            startActivity(
+                Intent().setClassName(
+                    packageName,
+                    "com.osfans.trime.ui.main.MainActivity",
+                ).apply {
+                    if (route != null) {
+                        putExtra("org.autojs.trime.EXTRA_ROUTE_NAME", route)
+                    }
+                },
+            )
         }.onFailure {
-            Toast.makeText(this, "无法打开键盘设置（此应用未包含输入法模块）",
-                Toast.LENGTH_LONG).show()
+            Toast.makeText(
+                this,
+                "无法打开键盘设置（此应用未包含输入法模块）",
+                Toast.LENGTH_LONG,
+            ).show()
         }
     }
 
@@ -222,22 +381,32 @@ class ImeSettingsActivity : AppCompatActivity() {
     }
 
     private fun refresh() {
-        if (!::statusView.isInitialized) return
-        statusView.text = "当前状态：${ImeController.statusText(this)}"
+        if (!::statusTitle.isInitialized) return
         val enabled = ImeController.isEnabledIme(this)
         val isDefault = ImeController.isDefaultIme(this)
-        enableRow.text = if (enabled) "● 已开启输入法" else "● 未开启：点下方 ① 去系统设置开启"
-        enableRow.setTextColor(if (enabled) colGreen else colRed)
-        defaultRow.text = when {
-            isDefault && ImeController.isScriptMode() ->
-                "● 已设为默认 · 脚本模式（不弹键盘，脚本直输）"
-            isDefault -> "● 已设为默认输入法 · 正常模式（拼音键盘）"
-            else -> "● 未设为默认：点下方 ② 选择默认输入法（脚本直输需要）"
+        val script = ImeController.isScriptMode()
+        statusTitle.text = when {
+            !enabled -> "输入法未开启"
+            !isDefault -> "输入法未设为默认"
+            script -> "脚本模式（不弹键盘）"
+            else -> "输入法已就绪"
         }
-        defaultRow.setTextColor(if (isDefault) colGreen else colRed)
+        statusLine.text = buildString {
+            append(if (enabled) "● 已开启" else "● 未开启")
+            append("　")
+            append(if (isDefault) "● 已设为默认" else "● 未设为默认")
+            append("　")
+            append(if (script) "● 脚本模式" else "● 正常模式（拼音键盘）")
+            if (!enabled || !isDefault) {
+                append("\n首次使用只需开启并设为默认一次，之后跑脚本不用再切换。")
+            }
+        }
+        statusLine.setTextColor(if (enabled && isDefault) colGreen else colRed)
+        enableButton.visibility = if (enabled) View.GONE else View.VISIBLE
+        defaultButton.visibility = if (isDefault) View.GONE else View.VISIBLE
         if (::scriptModeSwitch.isInitialized &&
-            scriptModeSwitch.isChecked != ImeController.isScriptMode()) {
-            scriptModeSwitch.isChecked = ImeController.isScriptMode()
+            scriptModeSwitch.isChecked != script) {
+            scriptModeSwitch.isChecked = script
         }
     }
 }

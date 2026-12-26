@@ -96,7 +96,10 @@ class MainActivity : AppCompatActivity() {
         )
         WindowCompat
             .getInsetsController(window, window.decorView)
-            .isAppearanceLightStatusBars = false
+            .isAppearanceLightStatusBars =
+            (resources.configuration.uiMode and
+                android.content.res.Configuration.UI_MODE_NIGHT_MASK) !=
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
 
         setContentView(binding.root)
         // always show toolbar back arrow icon
@@ -136,7 +139,7 @@ class MainActivity : AppCompatActivity() {
             dest.label?.let { viewModel.setToolbarTitle(it.toString()) }
             binding.mainToolbar.toolbar.subtitle =
                 if (dest.hasRoute<NavigationRoute.Main>()) {
-                    getString(R.string.trime_app_slogan)
+                    "常用功能与设置分类"
                 } else {
                     ""
                 }
@@ -153,6 +156,27 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun processIntent(intent: Intent?) {
+        // Host settings grid deep-links by route name (no parcelable needed).
+        intent?.getStringExtra(EXTRA_ROUTE_NAME)?.let { name ->
+            val route: NavigationRoute? = when (name) {
+                "schema" -> NavigationRoute.SchemaList
+                "userdict" -> NavigationRoute.UserDict
+                "profile" -> NavigationRoute.Profile
+                "general" -> NavigationRoute.General
+                "keyboard" -> NavigationRoute.VirtualKeyboard
+                "candidates" -> NavigationRoute.CandidatesWindow
+                "theme" -> NavigationRoute.Theme
+                "clipboard" -> NavigationRoute.Clipboard
+                "advanced" -> NavigationRoute.Advanced
+                "about" -> NavigationRoute.About
+                else -> null
+            }
+            if (route != null) {
+                navController.popBackStack(NavigationRoute.Main, false)
+                navController.navigate(route)
+                return
+            }
+        }
         val action = intent?.action ?: return
         when (action) {
             Intent.ACTION_MAIN -> if (SetupActivity.shouldShowUp()) {
@@ -253,5 +277,6 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_SETTINGS_ROUTE = "${BuildConfig.APPLICATION_ID}.EXTRA_SETTINGS_ROUTE"
+        const val EXTRA_ROUTE_NAME = "org.autojs.trime.EXTRA_ROUTE_NAME"
     }
 }

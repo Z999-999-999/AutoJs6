@@ -12,6 +12,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
         <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
         <item name="colorAccent">@color/colorAccent</item>
         <item name="android:colorAccent" >@color/colorAccent</item>
+        <item name="android:windowBackground">@color/windowBackgroundColor</item>
+        <item name="android:statusBarColor">@color/toolbarBackgroundColor</item>
     </style>
 
     <style name="Theme.DialogTheme" parent="@android:style/Theme.DeviceDefault.Dialog" />
