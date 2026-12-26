@@ -29,4 +29,6 @@
     <string name="text_antifingerprint_obfuscated_template">混淆类名 (R8 模板)</string>
     <string name="text_antifingerprint_hint">用 R8 混淆模板打包, activity/service 等类名不再是可读的 AutoJs6 名字. 包名、签名、版本号保持你手动设置的不变. 脚本里按类名引用 AutoJs6 类 (importClass) 在打包应用中将无法解析.</string>
     <string name="text_antifingerprint_plugin_unsupported">减少特征 (混淆模板) 开关已开启, 但已安装的 APK Builder 插件不支持它, 会静默用明文模板打包. 请更新插件或关闭开关.</string>
+    <string name="text_build_identity_hint">应用名、包名、版本号与签名密钥均按你手动填写的打包, 不会随机生成.</string>
+    <string name="text_docs_offline_banner">离线文档已内置 · 共 215 页 · 无需联网\n点顶部搜索查 API, 如 ocr、点击、截图</string>
 </resources>

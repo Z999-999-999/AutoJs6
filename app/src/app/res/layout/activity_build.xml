@@ -217,6 +217,15 @@
                         android:textAppearance="@style/TextAppearance.AppCompat.Body2"
                         android:textColor="?android:textColorSecondary" />
 
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="-16dp"
+                        android:layout_marginBottom="8dp"
+                        android:text="@string/text_build_identity_hint"
+                        android:textSize="12sp"
+                        android:textColor="@color/ui_accent_text" />
+
                     <org.autojs.autojs.theme.widget.ThemeColorTextInputLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -480,9 +489,11 @@
                     android:id="@+id/feature_selection"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="16dp"
+                    android:layout_marginBottom="16dp"
+                    android:background="@drawable/ui_card_bg"
                     android:orientation="vertical"
-                    android:paddingHorizontal="16dp"
-                    android:paddingBottom="16dp">
+                    android:padding="16dp">
 
                     <TextView
                         android:id="@+id/text_feature_selection"
@@ -490,8 +501,9 @@
                         android:layout_height="wrap_content"
                         android:layout_marginBottom="8dp"
                         android:text="@string/text_feature_selection_title"
-                        android:textAppearance="@style/TextAppearance.AppCompat.Body2"
-                        android:textColor="?android:textColorSecondary" />
+                        android:textColor="@color/ui_accent_text"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
 
                     <TextView
                         android:layout_width="wrap_content"
@@ -504,25 +516,29 @@
                     <org.autojs.autojs.theme.widget.ThemeColorCheckBox
                         android:id="@+id/checkbox_feature_ocr"
                         android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
+                        android:layout_height="48dp"
+                        android:textSize="15sp"
                         android:text="@string/text_feature_packaging_precheck_tick_ocr" />
 
                     <org.autojs.autojs.theme.widget.ThemeColorCheckBox
                         android:id="@+id/checkbox_feature_yolo"
                         android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
+                        android:layout_height="48dp"
+                        android:textSize="15sp"
                         android:text="@string/text_feature_packaging_precheck_tick_yolo" />
 
                     <org.autojs.autojs.theme.widget.ThemeColorCheckBox
                         android:id="@+id/checkbox_feature_hid"
                         android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
+                        android:layout_height="48dp"
+                        android:textSize="15sp"
                         android:text="@string/text_feature_packaging_precheck_tick_hid" />
 
                     <org.autojs.autojs.theme.widget.ThemeColorCheckBox
                         android:id="@+id/checkbox_feature_cloud"
                         android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
+                        android:layout_height="48dp"
+                        android:textSize="15sp"
                         android:text="@string/text_feature_packaging_precheck_tick_cloud" />
                 </LinearLayout>
 
@@ -533,17 +549,20 @@
                     android:id="@+id/antifingerprint"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="16dp"
+                    android:layout_marginBottom="16dp"
+                    android:background="@drawable/ui_card_bg"
                     android:orientation="vertical"
-                    android:paddingHorizontal="16dp"
-                    android:paddingBottom="16dp">
+                    android:padding="16dp">
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginBottom="8dp"
                         android:text="@string/text_antifingerprint_title"
-                        android:textAppearance="@style/TextAppearance.AppCompat.Body2"
-                        android:textColor="?android:textColorSecondary" />
+                        android:textColor="@color/ui_accent_text"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
 
                     <TextView
                         android:layout_width="wrap_content"
@@ -556,7 +575,8 @@
                     <org.autojs.autojs.theme.widget.ThemeColorCheckBox
                         android:id="@+id/checkbox_antifingerprint_obfuscated"
                         android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
+                        android:layout_height="48dp"
+                        android:textSize="15sp"
                         android:text="@string/text_antifingerprint_obfuscated_template" />
                 </LinearLayout>
 

@@ -29,4 +29,6 @@
     <string name="text_antifingerprint_obfuscated_template">Obfuscate class names (R8 template)</string>
     <string name="text_antifingerprint_hint">Packages from the R8-obfuscated template so activity/service and other class names are not readable AutoJs6 names. Package name, signing key and version stay exactly as you set them. Scripts referencing AutoJs6 classes by name (importClass) will not resolve in the packaged app.</string>
     <string name="text_antifingerprint_plugin_unsupported">The antifingerprint (obfuscated template) switch is on, but the installed APK Builder plugin does not support it and would silently package the plain template. Update the plugin or turn the switch off.</string>
+    <string name="text_build_identity_hint">App name, package name, version and signing key are exactly as you set them; they are never randomized.</string>
+    <string name="text_docs_offline_banner">Offline docs built in · 215 pages · no network needed\nSearch from the top bar, e.g. ocr, click, screenshot</string>
 </resources>

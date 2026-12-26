@@ -10,26 +10,26 @@ import java.util.Locale
  * so the policy is unit-testable.
  *
  * A log entry keeps its raw content and its timestamp separately; the time prefix
- * (`HH:mm:ss.SSS/D: `) is rendered by the view that displays the entry, so the same entry can be
+ * (`yyyy-MM-dd HH:mm:ss/D: `) is rendered by the view that displays the entry, so the same entry can be
  * shown with or without time information by different consoles.
  *
  * zh-CN: 控制台日志行的格式化工具. 不依赖 Android (仅使用 `android.util.Log` 的编译期常量), 便于单元测试.
- * 日志条目分别保存原始内容与时间戳, 时间前缀 (`HH:mm:ss.SSS/D: `) 由显示条目的视图渲染, 因此同一条目可在不同控制台中以带或不带时间信息的方式显示.
+ * 日志条目分别保存原始内容与时间戳, 时间前缀 (`yyyy-MM-dd HH:mm:ss/D: `) 由显示条目的视图渲染, 因此同一条目可在不同控制台中以带或不带时间信息的方式显示.
  *
  * Created by SuperMonster003 on Sep 8, 2026.
  */
 object ConsoleLogFormat {
 
-    const val DEFAULT_TIME_PATTERN = "HH:mm:ss.SSS"
+    const val DEFAULT_TIME_PATTERN = "yyyy-MM-dd HH:mm:ss"
 
     /** Time patterns offered by the console settings dialog. zh-CN: 控制台设置对话框提供的时间格式预设. */
     @JvmField
     val PRESET_TIME_PATTERNS = listOf(
+        "yyyy-MM-dd HH:mm:ss",
+        "yyyy-MM-dd HH:mm:ss.SSS",
         "HH:mm:ss.SSS",
         "HH:mm:ss",
         "mm:ss.SSS",
-        "yyyy-MM-dd HH:mm:ss.SSS",
-        "yyyy-MM-dd HH:mm:ss",
         "MM-dd HH:mm:ss",
     )
 
@@ -68,7 +68,7 @@ object ConsoleLogFormat {
         return formatter(normalizeTimePattern(pattern), locale).format(Date(timestamp))
     }
 
-    /** The `HH:mm:ss.SSS/D: ` style prefix of an entry. zh-CN: 条目的 `HH:mm:ss.SSS/D: ` 样式前缀. */
+    /** The `yyyy-MM-dd HH:mm:ss/D: ` style prefix of an entry. zh-CN: 条目的 `yyyy-MM-dd HH:mm:ss/D: ` 样式前缀. */
     @JvmStatic
     @JvmOverloads
     fun prefix(timestamp: Long, level: Int, pattern: String = DEFAULT_TIME_PATTERN, locale: Locale = Locale.getDefault()): String {
