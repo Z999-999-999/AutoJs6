@@ -174,7 +174,7 @@ class MainFragment : Fragment() {
                 append(if (enabled) "● 已开启" else "● 未开启（去系统设置开启）")
                 append("　")
                 append(if (isDefault) "● 已设为默认" else "● 未设为默认")
-                append("\n当前主题：${themeDisplayName()}　方案：26 / 9 键在「键盘布局」切换")
+                append("\n当前主题：${themeDisplayName()}　26 / 9 键见「键盘布局」")
             }
             statusLine.setTextColor(if (enabled && isDefault) colGreen else colRed)
         }

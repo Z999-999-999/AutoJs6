@@ -396,7 +396,7 @@ class ImeSettingsActivity : AppCompatActivity() {
             append("　")
             append(if (isDefault) "● 已设为默认" else "● 未设为默认")
             append("　")
-            append(if (script) "● 脚本模式" else "● 正常模式（拼音键盘）")
+            append(if (script) "● 脚本模式" else "● 正常模式")
             if (!enabled || !isDefault) {
                 append("\n首次使用只需开启并设为默认一次，之后跑脚本不用再切换。")
             }
