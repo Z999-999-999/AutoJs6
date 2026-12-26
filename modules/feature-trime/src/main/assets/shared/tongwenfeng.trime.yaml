@@ -1048,8 +1048,11 @@ tool_bar:
     action: liquid_keyboard_emoji
 
   clipboard_button: &clipboard_button
+    size: [72, 40]
     foreground:
-      style: "ic@clipboard"
+      style: "剪贴板"
+      font_size: 16
+      padding: 4
     action: clipboard_window
 
   edit_button: &edit_button

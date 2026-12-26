@@ -974,6 +974,55 @@ preset_keys:
   updateConfig: {label: 更新配置, send: FUNCTION, command: apply, option: "UPDATE_CONFIG"} #更新配置文件
   RepeatCommit: { label: 重复,  command: commit, option: "%1$s" } #重复输入刚上屏的内容
 
+tool_bar:
+  button_spacing: 5
+  back_style: "ic@arrow-left"
+  primary_button:
+    background:
+      type: circle
+      corner_radius: 10
+      normal: 0x00
+      highlight: hilited_candidate_button_color
+      vertical_inset: 4
+      horizontal_inset: 4
+    foreground:
+      style: "ic@dots_horizontal"
+      normal: candidate_text_color
+      padding: 10
+    action: menu_keyboard
+    long_press_action: Settings
+  hide_button: &hide_button
+    foreground:
+      style: "ic@keyboard_close"
+      normal: candidate_text_color
+    action: Hide
+  emoji_button: &emoji_button
+    foreground:
+      style: "ic@emoticon"
+    action: liquid_keyboard_emoji
+  clipboard_button: &clipboard_button
+    size: [72, 40]
+    foreground:
+      style: "剪贴板"
+      font_size: 16
+      padding: 4
+    action: clipboard_window
+  edit_button: &edit_button
+    foreground:
+      style: "ic@cursor_text"
+    action: Keyboard_editor
+  ascii_mode_button: &ascii_mode_button
+    foreground:
+      option_styles: ["中", "En"]
+      font_size: 18
+      padding: 10
+    action: Mode_switch
+  full_shape_button: &full_shape_button
+    foreground:
+      option_styles: ["ic@moon_full", "ic@moon_new"]
+    action: Zenkaku_Hankaku
+  buttons: [ *hide_button, *emoji_button, *clipboard_button, *edit_button, *ascii_mode_button, *full_shape_button ]
+
 preset_keyboards:
   default:
     name: 預設40鍵
