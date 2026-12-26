@@ -602,7 +602,7 @@ class NetworkHidTransport(
     private fun connectErrorText(e: Exception): String = when (e) {
         is HidException -> e.message ?: "连接失败"
         is javax.net.ssl.SSLException -> "TLS 握手失败：${e.message}"
-        is java.net.UnknownHostException -> "找不到主控主机（地址解析失败）：${config.centerUrl}"
+        is java.net.UnknownHostException -> "找不到主控主机（地址解析失败）：${config?.centerUrl}"
         is java.net.SocketTimeoutException -> "连接主控超时：请确认主控已启动且手机与主控在同一网络"
         is java.net.ConnectException -> "主控拒绝连接：请确认主控 WS 服务（8765）已启动、地址端口正确"
         else -> e.message ?: "连接失败（${e.javaClass.simpleName}）"
