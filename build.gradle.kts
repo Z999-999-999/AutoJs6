@@ -204,10 +204,18 @@ allprojects {
             force("androidx.window:window-core-android:1.5.0")
             force("org.jetbrains.kotlin:kotlin-stdlib:2.4.0")
             force("org.jetbrains.kotlin:kotlin-stdlib-common:2.4.0")
-            force("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
-            force("org.jetbrains.kotlinx:kotlinx-coroutines-bom:1.9.0")
-            force("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
-            force("org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.9.0")
+            // 1.11.0: Ktor 3.5.1 (built-in MCP Server, modules/feature-mcp) is built
+            // against coroutines 1.11.0 and calls BuildersKt.runBlockingK$default,
+            // absent from 1.9.0; forcing 1.9.0 killed the MCP listener at bind time
+            // with NoSuchMethodError on device (2026-12-26).
+            // zh-CN: 1.11.0: Ktor 3.5.1 (内置 MCP Server, modules/feature-mcp) 基于
+            // coroutines 1.11.0 构建并调用 BuildersKt.runBlockingK$default, 1.9.0
+            // 无此方法; 强制 1.9.0 使 MCP 监听 bind 时 NoSuchMethodError 死亡
+            // (真机 2026-12-26 实测).
+            force("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+            force("org.jetbrains.kotlinx:kotlinx-coroutines-bom:1.11.0")
+            force("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
+            force("org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.11.0")
             force("org.jetbrains.kotlinx:kotlinx-serialization-bom:1.10.0")
             force("org.jetbrains.kotlinx:kotlinx-serialization-core:1.10.0")
             force("org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.10.0")
