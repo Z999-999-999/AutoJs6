@@ -6,7 +6,7 @@ import org.junit.Test
 
 class DocsUtilsTest {
 
-    private val online = "https://supermonster003.github.io/AutoJs6-Documentation"
+    private val online = "https://z999-999-999.github.io/AutoJs6-Documentation"
 
     @Test
     fun `builds offline URLs from a normalized route`() {

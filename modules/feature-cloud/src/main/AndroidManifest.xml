@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cloud control （云控）: ticked feature pack. This library manifest
+     only merges into builds that package feature-cloud (host app, or
+     inrt template with -Pfeature.cloud=true); an unticked exact
+     template carries none of these components/permissions, and the
+     superset-template pruning plan removes the components by name.
+     The permissions are also declared by the base app manifest
+     (shared with other runtime features), so pruning removes the
+     cloud components, not the shared permissions. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <application>
+        <service
+            android:name="org.autojs.feature.cloud.CloudService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="cloud control long connection and remote task execution" />
+        </service>
+
+        <receiver
+            android:name="org.autojs.feature.cloud.CloudBootReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
+
+        <activity
+            android:name="org.autojs.feature.cloud.CloudSettingsActivity"
+            android:exported="false"
+            android:label="云控" />
+    </application>
+</manifest>

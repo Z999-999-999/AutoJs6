@@ -40,6 +40,8 @@ data class PluginGitHubRepository(val owner: String, val name: String) {
         private val HOSTING_REPOSITORIES = setOf(
             "supermonster003/auto.js-sdk-plugins-garage",
             "supermonster003/autojs6-official-plugins-index",
+            "z999-999-999/auto.js-sdk-plugins-garage",
+            "z999-999-999/autojs6-official-plugins-index",
         )
 
         fun of(owner: String?, name: String?): PluginGitHubRepository? {

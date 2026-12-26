@@ -1,0 +1,5 @@
+-keep class com.osfans.trime.core.** { *; }
+-keep class com.osfans.trime.ime.core.TrimeInputMethodService { *; }
+-dontwarn android.hardware.fingerprint.FingerprintManager
+-keep class com.osfans.trime.** { *; }
+-dontwarn com.osfans.trime.**

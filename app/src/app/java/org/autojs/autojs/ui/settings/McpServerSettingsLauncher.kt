@@ -12,6 +12,7 @@ import org.autojs.autojs.core.plugin.center.PluginEnableStore
 import org.autojs.autojs.core.plugin.center.PluginIndexSource
 import org.autojs.autojs.core.plugin.center.PluginSettingsActivity
 import org.autojs.autojs.core.plugin.center.PluginTrustManager
+import org.autojs.autojs.core.plugin.mcp.McpServerPluginInspector
 import org.autojs.autojs.util.IntentUtils.startSafely
 import org.autojs.autojs6.R
 import org.autojs.plugin.mcp.server.api.McpServerActions
@@ -21,6 +22,19 @@ import org.autojs.plugin.mcp.server.api.McpServerIds
 object McpServerSettingsLauncher {
     @Suppress("DEPRECATION")
     fun launch(context: Context) {
+        if (McpServerPluginInspector.usesBuiltIn(context)) {
+            // Built-in MCP Server: open its settings page in this package.
+            // zh-CN: 内置 MCP Server: 打开本包内的设置页.
+            val builtIn = Intent(McpServerActions.OPEN_SETTINGS)
+                .addCategory(Intent.CATEGORY_DEFAULT)
+                .setComponent(
+                    ComponentName(
+                        context.packageName,
+                        "io.github.supermonster003.autojs6.plugin.mcp.server.ui.McpServerSettingsActivity",
+                    ),
+                )
+            if (builtIn.startSafely(context, true)) return
+        }
         if (runCatching { context.packageManager.getPackageInfo(McpServerIds.DEFAULT_PACKAGE_NAME, 0) }.isFailure) {
             McpServerTool.openPluginCenter(context)
             return

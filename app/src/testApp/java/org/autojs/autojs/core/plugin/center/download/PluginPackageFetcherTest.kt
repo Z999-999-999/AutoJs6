@@ -367,4 +367,15 @@ class PluginPackageFetcherTest {
         store.partFile(request.key).writeBytes(bytes)
     }
 
+    @Test
+    fun gitHubReleaseUrlsGetMirrorFallbacks() {
+        val url = "https://github.com/Z999-999-999/AutoJs6-Plugin-MCP-Server/releases/download/v1.4.0/mcp.apk"
+        assertEquals(
+            listOf(url, "https://gh-proxy.com/$url", "https://ghproxy.net/$url"),
+            PluginPackageFetcher.mirrorUrls(url),
+        )
+        assertEquals(listOf(url), PluginPackageFetcher.Request(url).toCore().urls.take(1))
+        val other = "https://example.com/mcp.apk"
+        assertEquals(listOf(other), PluginPackageFetcher.mirrorUrls(other))
+    }
 }

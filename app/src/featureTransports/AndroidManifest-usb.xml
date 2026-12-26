@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Injected only for variants packaging the HID usb transport.
+     USB direct runs over the AOA accessory data channel: the host is
+     the USB host and switches the phone into accessory mode, the app
+     only opens the accessory stream via UsbManager (system
+     authorization dialog, no runtime permission to declare). The
+     phone is NOT a USB host in this topology, so
+     android.hardware.usb.host must not be declared here.
+     USB_ACCESSORY_ATTACHED + accessory_filter.xml lets the host
+     request the App channel: HidAccessoryReceiver auto-connects
+     (permission dialog first time, silent after default ticked). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <receiver
+            android:name="org.autojs.autojs.runtime.api.modules.feature.HidAccessoryReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED"
+                android:resource="@xml/accessory_filter" />
+        </receiver>
+    </application>
+</manifest>

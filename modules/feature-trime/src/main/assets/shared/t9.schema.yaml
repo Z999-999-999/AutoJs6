@@ -1,0 +1,24 @@
+# Trime prototype T9 schema derived from luna_pinyin (algebra from rime-ice t9, GPL-3.0)
+__include: pinyin_simp.schema.yaml:/
+schema:
+  schema_id: t9
+  name: 九键拼音
+  version: "0.1"
+translator:
+  dictionary: pinyin_simp
+  prism: t9
+speller:
+  alphabet: 'zyxwvutsrqponmlkjihgfedcba1234567890'
+  delimiter: " '"
+  algebra:
+    - derive/[abc]/2/
+    - derive/[def]/3/
+    - derive/[hgi]/4/
+    - derive/[jkl]/5/
+    - derive/[omn]/6/
+    - derive/[pqrs]/7/
+    - derive/[tuv]/8/
+    - derive/[wxyz]/9/
+key_binder:
+  bindings:
+    - {when: has_menu, accept: 1, send: apostrophe}

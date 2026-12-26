@@ -56,6 +56,17 @@ object AppLaunchDiagnosis {
 
         /** MIUI / HyperOS "Display pop-up windows while running in the background" is denied. zh-CN: MIUI / HyperOS 未允许 "后台弹出界面". */
         MIUI_BACKGROUND_POPUP,
+
+        /**
+         * HONOR / HUAWEI background start may pop the system
+         * "app auto-jump" reminder or be blocked outright, even with
+         * overlay + accessibility exemptions. We cannot auto-tap the
+         * system dialog; the log names the settings path instead.
+         * zh-CN: 荣耀/华为后台启动可能弹系统 "应用自动跳转" 提醒或被
+         * 拦截, 即使有悬浮窗+无障碍豁免也一样. 不能自动点系统弹窗,
+         * 日志写明设置路径.
+         */
+        HONOR_HUAWEI_BACKGROUND_POPUP,
     }
 
     data class Facts(
@@ -71,6 +82,8 @@ object AppLaunchDiagnosis {
         val accessibilityServiceBound: Boolean = false,
         val overlayPermissionDeclared: Boolean = true,
         val miuiBackgroundPopupDenied: Boolean = false,
+        val manufacturer: String = "",
+        val brand: String = "",
     )
 
     /**
@@ -125,8 +138,32 @@ object AppLaunchDiagnosis {
             if (miuiBackgroundPopupDenied) {
                 add(LaunchPermission.MIUI_BACKGROUND_POPUP)
             }
+            if (isHonorHuawei(manufacturer, brand)) {
+                add(LaunchPermission.HONOR_HUAWEI_BACKGROUND_POPUP)
+            }
         }
     }
+
+    /** HONOR / HUAWEI devices (manufacturer or brand, any case). */
+    @JvmStatic
+    fun isHonorHuawei(manufacturer: String, brand: String): Boolean =
+        listOf(manufacturer, brand).any {
+            it.contains("honor", ignoreCase = true) ||
+                it.contains("huawei", ignoreCase = true)
+        }
+
+    /** Throttle window for the HONOR/HUAWEI background-start warning. */
+    const val HONOR_WARN_THROTTLE_MS = 5 * 60 * 1000L
+
+    /**
+     * True when the HONOR/HUAWEI warning may be logged again: first
+     * time, or at least [HONOR_WARN_THROTTLE_MS] after the last one
+     * for the same target. Pure so the throttle is unit-testable.
+     * zh-CN: 荣耀/华为警告节流: 首次或距上次同目标警告满 5 分钟才再打.
+     */
+    @JvmStatic
+    fun shouldReportHonorWarn(lastWarnMs: Long, nowMs: Long): Boolean =
+        lastWarnMs <= 0L || nowMs - lastWarnMs >= HONOR_WARN_THROTTLE_MS
 
     /** The string naming [permission] and where to grant it. zh-CN: 写明缺少 [permission] 与授予位置的字符串. */
     @JvmStatic
@@ -134,6 +171,7 @@ object AppLaunchDiagnosis {
         LaunchPermission.DISPLAY_OVER_OTHER_APPS -> R.string.text_app_launch_missing_display_over_other_apps
         LaunchPermission.DISPLAY_OVER_OTHER_APPS_NOT_DECLARED -> R.string.text_app_launch_display_over_other_apps_not_declared
         LaunchPermission.MIUI_BACKGROUND_POPUP -> R.string.text_app_launch_missing_miui_background_popup
+        LaunchPermission.HONOR_HUAWEI_BACKGROUND_POPUP -> R.string.text_app_launch_missing_honor_huawei_background_popup
     }
 
     /**

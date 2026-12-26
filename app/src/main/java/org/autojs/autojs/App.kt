@@ -103,6 +103,12 @@ class App : Application(), WorkManagerConfiguration.Provider {
         // Flavor registrations first, in every process, before any script can run (docs/inrt-slim/ROADMAP.md S2).
         // zh-CN: 先做风味注册, 每个进程都做, 早于任何脚本运行 (docs/inrt-slim/ROADMAP.md S2).
         FlavorRegistrations.install(this)
+        // Cloud control （云控）: register the script executor / device
+        // info host and auto-connect when the effective settings say
+        // so. No-op when the cloud feature is not packaged/ticked.
+        // Runs in Application.onCreate so boot-started processes (no
+        // UI) can execute assigned tasks too.
+        org.autojs.autojs.runtime.api.modules.feature.CloudAppWiring.install(this)
 
         when {
             ":crash_report".matchesProcessNameSuffix() -> {

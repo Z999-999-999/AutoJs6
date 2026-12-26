@@ -12,10 +12,10 @@ import org.json.JSONObject
 
 object ApkBuilderTemplateMetadata {
 
-    const val RUNTIME_KIT_JSON_ASSET = "runtime-kit/runtime-kit.json"
-    const val TEMPLATE_APK_ASSET = "runtime-kit/template.apk"
-    const val DEFAULT_KEY_STORE_ASSET = "runtime-kit/default_key_store.bks"
-    private const val TEMPLATE_SHA256_ASSET = "runtime-kit/template.apk.sha256"
+    const val RUNTIME_KIT_JSON_ASSET = ApkBuilderTemplateAssets.RUNTIME_KIT_JSON_ASSET
+    const val TEMPLATE_APK_ASSET = ApkBuilderTemplateAssets.TEMPLATE_APK_ASSET
+    const val DEFAULT_KEY_STORE_ASSET = ApkBuilderTemplateAssets.DEFAULT_KEY_STORE_ASSET
+    private const val TEMPLATE_SHA256_ASSET = ApkBuilderTemplateAssets.TEMPLATE_SHA256_ASSET
 
     fun pluginInfo(context: Context): PluginInfo {
         val templateInfo = templateInfo(context)
@@ -84,6 +84,7 @@ object ApkBuilderTemplateMetadata {
                 putString(ApkBuilderTemplateCapabilityKeys.TEMPLATE_KIND, ApkBuilderTemplatePluginIds.VARIANT_INRT_UNIVERSAL)
                 putString(ApkBuilderTemplateCapabilityKeys.TEMPLATE_PACKAGE_NAME, template.optStringOrDefault("packageName", BuildConfig.TEMPLATE_PACKAGE_NAME))
                 putString(ApkBuilderTemplateCapabilityKeys.TEMPLATE_SHA256, templateSha256)
+                putString(ApkBuilderTemplateCapabilityKeys.FEATURE_TEMPLATE_ID, template.optStringOrNull("featureTemplateId"))
                 putString(ApkBuilderTemplateCapabilityKeys.RUNTIME_KIT_ID, runtimeKitId)
                 putInt(ApkBuilderTemplateCapabilityKeys.RUNTIME_API_LEVEL, runtimeApiLevel)
                 putString(ApkBuilderTemplateCapabilityKeys.RUNTIME_API_HASH, contract.optStringOrNull("runtimeApiHash"))
@@ -91,6 +92,13 @@ object ApkBuilderTemplateMetadata {
                 putString(ApkBuilderTemplateCapabilityKeys.RESOURCES_CONTRACT_HASH, contract.optStringOrNull("resourcesContractHash"))
                 putString(ApkBuilderTemplateCapabilityKeys.NATIVE_LIB_MANIFEST_HASH, contract.optStringOrNull("nativeLibManifestHash"))
                 putBoolean(ApkBuilderTemplateCapabilityKeys.SUPPORTS_TEMPLATE_APK, true)
+                // Only claim the antifingerprint template when the kit
+                // actually carries it (universal kit); older kits fail
+                // the host-side gate instead of packaging plain silently.
+                putBoolean(
+                    ApkBuilderTemplateCapabilityKeys.SUPPORTS_OBFUSCATED_TEMPLATE,
+                    kit?.optJSONObject("obfuscatedTemplate") != null,
+                )
                 putBoolean(ApkBuilderTemplateCapabilityKeys.SUPPORTS_REMOTE_BUILD, true)
                 putInt(ApkBuilderTemplateCapabilityKeys.REMOTE_BUILD_PROTOCOL_VERSION, remoteBuildProtocolVersion)
                 putBoolean(ApkBuilderTemplateCapabilityKeys.SUPPORTS_KEYSTORE_OPERATIONS, true)

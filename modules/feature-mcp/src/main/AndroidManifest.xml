@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Built-in MCP Server (modules/feature-mcp): the same components and
+         :mcp_server process as the official plugin APK, declared by the host
+         itself. Only the app flavor packages this module (appImplementation);
+         packaged inrt apps carry no MCP server. The plugin service keeps the
+         signature-level plugin permission; the host binds it explicitly by
+         component when no same-signer external plugin is installed.
+         zh-CN: 内置 MCP Server (modules/feature-mcp): 与官方插件 APK 相同的
+         组件与 :mcp_server 进程, 由本体自己声明. 只有 app 风味打包本模块
+         (appImplementation); 打包的 inrt 应用不带 MCP 服务. 插件服务保留
+         签名级插件权限; 无同签名外置插件时本体按组件显式绑定它. -->
+    <uses-permission android:name="org.autojs.permission.PLUGIN" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <queries>
+        <package android:name="org.autojs.autojs6" />
+        <!-- Package visibility for the plugin-family tool groups: every
+             AutoJs6 plugin declares a wake activity for this action, so the
+             listener receives their install / removal broadcasts.
+             zh-CN: 插件家族工具组的包可见性: 每个 AutoJs6 插件都为此
+             action 声明唤醒 activity, 监听进程因此能收到它们的安装 /
+             卸载广播. -->
+        <intent>
+            <action android:name="org.autojs.plugin.action.WAKE" />
+        </intent>
+    </queries>
+
+    <application>
+        <!-- The Binder entry the host binds (explicitly, when built in). -->
+        <service
+            android:name=".McpServerPluginService"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="org.autojs.permission.PLUGIN"
+            android:process=":mcp_server">
+            <intent-filter>
+                <action android:name="org.autojs.plugin.MCP_SERVER" />
+                <category android:name="mcp-server" />
+            </intent-filter>
+            <meta-data
+                android:name="requiresHostVersion"
+                android:value="5298" />
+        </service>
+
+        <!-- Foreground service hosting the HTTP listener. Exported only to
+             android.permission.DUMP holders (adb shell / system), as in the
+             plugin APK, for the adb start / stop switch.
+             zh-CN: 承载 HTTP 监听的前台服务. 与插件 APK 一样只对持有
+             android.permission.DUMP 的调用方 (adb shell / 系统) 导出,
+             供 adb 开关使用. -->
+        <service
+            android:name=".McpServerService"
+            android:enabled="true"
+            android:exported="true"
+            android:foregroundServiceType="specialUse"
+            android:permission="android.permission.DUMP"
+            android:process=":mcp_server">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Hosts the local Model Context Protocol endpoint for PC agents while the user keeps it switched on" />
+        </service>
+
+        <!-- Settings page. Exported behind the plugin permission so the
+             host settings entry and the plugin-center contract keep working;
+             the built-in path opens this component directly.
+             zh-CN: 设置页. 在插件权限之后导出, 宿主设置入口与插件中心
+             契约保持可用; 内置路径直接打开此组件. -->
+        <activity
+            android:name=".ui.McpServerSettingsActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:permission="org.autojs.permission.PLUGIN"
+            android:theme="@style/mcp_theme_page">
+            <intent-filter>
+                <action android:name="org.autojs.plugin.mcp.server.action.OPEN_SETTINGS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".ui.ReleaseHistoryActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@style/mcp_theme_page" />
+
+        <!-- Pairing confirmation, next to the listener. -->
+        <activity
+            android:name=".ui.PairingConfirmActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:process=":mcp_server"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <receiver
+            android:name=".ui.PairingDecisionReceiver"
+            android:exported="false"
+            android:process=":mcp_server" />
+
+        <receiver
+            android:name=".ui.McpSettingsReceiver"
+            android:exported="false"
+            android:process=":mcp_server" />
+
+        <activity
+            android:name=".LocalNetworkPermissionActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:permission="org.autojs.permission.PLUGIN"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Settings transfer provider. The authority is NOT the plugin
+             contract suffix (.autojs6.settings): the built-in server is not
+             an installed plugin package, so the host's plugin settings
+             export never enumerates it, and claiming the contract authority
+             on the host package could confuse that scan. The provider stays
+             available under a private authority for a future host-side
+             wiring; see README.md.
+             zh-CN: 设置迁移 provider. authority 不用插件契约后缀
+             (.autojs6.settings): 内置服务不是已安装的插件包, 宿主的插件
+             设置导出不会枚举到它, 在本体包上占用契约 authority 反而可能
+             干扰该扫描. provider 以私有 authority 保留, 供日后宿主侧
+             接线; 见 README.md. -->
+        <provider
+            android:name=".transfer.SettingsTransferProvider"
+            android:authorities="${applicationId}.mcp.settings"
+            android:exported="true"
+            android:process=":mcp_server"
+            android:readPermission="org.autojs.permission.PLUGIN"
+            android:writePermission="org.autojs.permission.PLUGIN" />
+    </application>
+
+</manifest>

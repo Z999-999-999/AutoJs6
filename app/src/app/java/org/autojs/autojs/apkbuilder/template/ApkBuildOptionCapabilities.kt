@@ -23,6 +23,12 @@ data class ApkBuildOptionCapabilities(
     val serviceDeclarations: Boolean,
     /** "Runtime DEX compilation" ([ApkBuilderTemplateCapabilityKeys.SUPPORTS_DEX_COMPILER_ADDON]). zh-CN: "运行时 DEX 编译". */
     val dexCompilerAddon: Boolean,
+    /**
+     * Antifingerprint obfuscated template ([ApkBuilderTemplateCapabilityKeys.SUPPORTS_OBFUSCATED_TEMPLATE]).
+     * Not part of [any]: it gates a resident build-page switch, not the plugin-advertised options section.
+     * zh-CN: 减少特征混淆模板; 不计入 [any], 它门控的是常驻开关而非插件选项区.
+     */
+    val obfuscatedTemplate: Boolean = false,
 ) {
 
     val any: Boolean
@@ -41,6 +47,7 @@ data class ApkBuildOptionCapabilities(
             projectLocales = coerceBoolean(capability(ApkBuilderTemplateCapabilityKeys.SUPPORTS_PROJECT_LOCALES)),
             serviceDeclarations = coerceBoolean(capability(ApkBuilderTemplateCapabilityKeys.SUPPORTS_PROJECT_SERVICE_DECLARATIONS)),
             dexCompilerAddon = coerceBoolean(capability(ApkBuilderTemplateCapabilityKeys.SUPPORTS_DEX_COMPILER_ADDON)),
+            obfuscatedTemplate = coerceBoolean(capability(ApkBuilderTemplateCapabilityKeys.SUPPORTS_OBFUSCATED_TEMPLATE)),
         )
 
         /**
@@ -50,7 +57,12 @@ data class ApkBuildOptionCapabilities(
          * 会绑定插件, 不要在主线程调用.
          */
         @JvmStatic
-        fun resolveBlocking(context: Context): ApkBuildOptionCapabilities = runBlocking(Dispatchers.IO) {
+        fun resolveBlocking(context: Context): ApkBuildOptionCapabilities {
+            // With the built-in template the in-process builder runs, whose
+            // option support is this build's own (none of the three optional
+            // fields yet); do not bind an external plugin just to ask.
+            if (BuiltInApkBuilder.isAvailable(context)) return NONE
+            return runBlocking(Dispatchers.IO) {
             runCatching {
                 val resolved = ApkBuilderTemplatePluginHost.resolveRemoteBuilder(
                     context.applicationContext,
@@ -65,6 +77,7 @@ data class ApkBuildOptionCapabilities(
             }.onFailure {
                 Log.w(TAG, "resolving the APK Builder plugin capabilities failed", it)
             }.getOrDefault(NONE)
+            }
         }
 
         /** Same reading as the plugin host's other boolean capabilities. zh-CN: 与插件宿主读取其他布尔能力的方式相同. */

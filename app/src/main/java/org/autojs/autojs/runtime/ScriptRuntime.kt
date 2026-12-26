@@ -362,6 +362,16 @@ class ScriptRuntime private constructor(builder: Builder) {
     private lateinit var scriptModules: ScriptModuleMounter
 
     /**
+     * The selectable feature packs of this runtime (ocr.newOcr / yolov8Api /
+     * hidEvent / bleEvent / features), wired by FeatureAppWiring. One per
+     * runtime so HID connection state is per-script; released in
+     * ownExitSteps (Stage.WEBSOCKETS).
+     */
+    @JvmField
+    val featureGlobals: org.autojs.feature.bridge.FeatureBridge.Globals =
+        org.autojs.autojs.runtime.api.modules.feature.FeatureAppWiring.createGlobals(this)
+
+    /**
      * The `console` module object the setters of `console` return and `console.build` calls (roadmap P3.2, built on
      * demand).
      * zh-CN: console 各 setter 返回的, console.build 调用的 console 模块对象 (P3.2, 按需构建).
@@ -831,6 +841,15 @@ class ScriptRuntime private constructor(builder: Builder) {
      */
     private fun ownExitSteps() {
         val scope = resourceScope
+        // HID: never leave a touch/key held on the host when the script ends
+        // (stopAll + close). WEBSOCKETS stage: the network transport is a
+        // WebSocket client, released with the runtime's other sockets,
+        // before exit handlers run.
+        scope.own(Stage.WEBSOCKETS, "featureGlobals.onScriptStop") {
+            featureGlobals.onScriptStop()
+            // OCR/YOLO instances the script forgot to release.
+            org.autojs.autojs.runtime.api.modules.feature.FeatureScriptInstances.releaseAll(this@ScriptRuntime)
+        }
         scope.own(Stage.CONSOLE, "console.onRuntimeExit") {
             console.onRuntimeExit()
             if (console.configurator.isExitOnClose) {

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="listener_channel_description">DAP 监听接受电脑端编辑器的连接时显示</string>
+    <string name="listener_channel_name">DAP 监听</string>
+    <string name="listener_notification_action_stop">停止</string>
+    <string name="listener_notification_text_endpoint">正在监听 %1$s, 已打开的调试会话: %2$d</string>
+    <string name="listener_notification_text_host_unavailable">AutoJs6 未连接, 监听保持开启并等待其重新连接</string>
+    <string name="listener_notification_title_running">DAP 监听运行中</string>
+    <string name="listener_notification_title_starting">DAP 监听正在启动</string>
+    <string name="listener_notification_title_stopping">DAP 监听正在停止</string>
+    <string name="pairing_action_allow_once">仅本次</string>
+    <string name="pairing_action_allow_remember">允许并记住</string>
+    <string name="pairing_action_deny">拒绝</string>
+    <string name="pairing_channel_description">局域网中的电脑开始调试本机脚本之前先询问</string>
+    <string name="pairing_channel_name">连接请求</string>
+    <string name="pairing_notification_text">%2$s 上的 %1$s 想调试本机的脚本. 90 秒内不回答即视为拒绝.</string>
+    <string name="pairing_notification_title">允许这台电脑连接吗?</string>
+    <string name="pause_channel_description">脚本停在断点或单步处时显示, 带 \"继续\" 按钮</string>
+    <string name="pause_channel_name">脚本暂停</string>
+    <string name="pause_notification_action_continue">继续</string>
+    <string name="pause_notification_text">可在编辑器中或在这里继续</string>
+    <string name="pause_notification_text_ui">UI 线程暂停期间, 脚本的界面不响应操作</string>
+    <string name="pause_notification_text_ui_auto">脚本的界面暂不响应, 倒计时结束后自动继续</string>
+    <string name="pause_notification_title">脚本已暂停</string>
+    <string name="pause_notification_title_at">脚本已暂停于 %1$s</string>
+    <string name="pause_notification_title_ui">UI 线程已暂停</string>
+    <string name="pause_notification_title_ui_at">UI 线程已暂停于 %1$s</string>
+    <string name="plugin_description">在 VS Code, JetBrains IDE 等 DAP 客户端中调试脚本, 支持断点, 单步执行, 调用栈与变量查看</string>
+    <string name="plugin_version_date" translatable="false">built-in</string>
+    <string name="pairing_screen_client">客户端：%1$s</string>
+    <string name="pairing_screen_address">地址：%1$s</string>
+    <string name="pairing_screen_warning">允许后，该电脑可以调试本机上的脚本。</string>
+    <string name="pairing_screen_countdown">剩余 %1$d 秒</string>
+</resources>

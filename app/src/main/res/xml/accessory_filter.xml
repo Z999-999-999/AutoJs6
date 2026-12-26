@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Matches the hid-host AOA identity (ACCESSORY_SEND_STRING):
+     manufacturer "hid-host", model "aoa-hid". When the host switches
+     the phone into accessory mode, Android delivers
+     USB_ACCESSORY_ATTACHED to HidAccessoryReceiver, which auto-opens
+     the App channel (system permission dialog first time, silent
+     after the user ticked "default for this accessory"). -->
+<resources>
+    <usb-accessory manufacturer="hid-host" model="aoa-hid" />
+</resources>

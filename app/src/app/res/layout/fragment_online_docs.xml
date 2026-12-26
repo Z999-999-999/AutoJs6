@@ -1,7 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:background="@color/window_background"
+    android:orientation="vertical">
+
+    <TextView
+        android:id="@+id/docs_offline_banner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginTop="12dp"
+        android:layout_marginBottom="4dp"
+        android:background="@drawable/ui_docs_banner_bg"
+        android:lineSpacingExtra="3dp"
+        android:padding="16dp"
+        android:text="@string/text_docs_offline_banner"
+        android:textColor="@android:color/white"
+        android:textSize="14sp" />
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
 
     <org.autojs.autojs.ui.widget.EWebView
         android:id="@+id/eweb_view"
@@ -10,4 +31,6 @@
 
     <include layout="@layout/view_offline_docs_unavailable" />
 
-</FrameLayout>
+    </FrameLayout>
+
+</LinearLayout>

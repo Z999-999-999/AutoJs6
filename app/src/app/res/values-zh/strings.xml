@@ -117,7 +117,7 @@
     <string name="description_launcher_icon_preference">启动器图标支持自适应图标显示方式与传统透明背景图标显示方式. 不同安卓系统的图标实际显示效果可能有所不同. 切换显示方式后, 可能需要几秒钟的时间生效.</string>
     <string name="description_launcher_shortcuts">快捷方式可以在 AutoJs6 中执行特定操作, 用户可以在启动器中显示这些快捷方式, 并快速开始某些任务或启动某个活动, 如阅读 AutoJs6 应用文档, 启动 AutoJs6 设置页面等.</string>
     <string name="description_manage_ignored_updates_preference">点击可查看或管理列表项.\n长按可移除列表项.</string>
-    <string name="description_mcp_server">通过 MCP Server 插件允许已配对 AI 客户端操作此设备. 打开设置可配置端口, 网络访问, 令牌和工具分组.</string>
+    <string name="description_mcp_server">通过内置 MCP Server 允许已配对 AI 客户端操作此设备。打开设置可启动/停止，并配置端口、网络访问、令牌和工具分组。</string>
     <string name="description_night_mode">用于控制并反映 AutoJs6 夜间模式策略.\n\n注: 夜间模式开关与自动夜间模式开关互相关联且互相影响.</string>
     <string name="description_night_mode_preference">夜间模式, 亦称 [ 暗黑模式 / 深色主题 ] 等. 夜间模式应用于安卓系统 UI (如通知栏和导航栏) 及 AutoJs6 应用页面. 夜间模式可提升设备在低光环境下的易用性, 同时有助于提升弱视或光敏感用户的视觉体验.\n\n跟随系统: AutoJs6 与安卓操作系统的夜间模式设置一致\n总是开启: AutoJs6 保持开启夜间模式 (忽略操作系统设置)\n总是关闭: AutoJs6 保持关闭夜间模式 (忽略操作系统设置)\n\n注: 跟随系统功能仅支持安卓 API 级别 28 (安卓 9) [P] 及以上操作系统.</string>
     <string name="description_night_mode_preference_more">启用安卓系统的夜间模式:\n- API 级别 29 (安卓 10) [Q] 及以上: 通过 [ 设置 -> 显示 -> 主题 ] 开启.\n- API 级别 28 (安卓 9) [P]: 通过 [ 开发者选项 -> 夜间模式 ] 开启.\n\n对于基于 WebView 组件的内容 (如 AutoJs6 的文档页面), 夜间模式支持需要满足以下条件:\n1. WebView (或 Google Chrome 等浏览器) 版本要求:\n- API 级别 29 (安卓 10) [Q] 及以上: 版本不低于 76\n- API 级别 28 (安卓 9) [P]: 版本不低于 105\n2. WebView 组件页面内容可适配夜间模式 (通过 CSS 或 安卓 XML 资源等方式实现)</string>
@@ -2428,6 +2428,8 @@
     <string name="text_reload_or_convert_to_encoding">重新加载或转换为 %1$s</string>
     <string name="text_remote_address">远端地址</string>
     <string name="text_remote_connections">远程连接</string>
+    <string name="text_automation_connections">云控与连接</string>
+    <string name="text_remote_debug">远程与调试</string>
     <string name="text_remove_all_breakpoints">删除所有断点</string>
     <string name="text_remove_broken_items">移除失效条目</string>
     <string name="text_remove_broken_items_confirm">移除 %1$d 个数据缺失的失效条目? 这些条目无法恢复.</string>

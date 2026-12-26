@@ -98,9 +98,16 @@ object ScreenCaptureSessions {
     @JvmStatic
     fun pendingCount(): Int = table.pendingCount()
 
+    /** True while a consented session is held for later scripts in this process. */
+    @JvmStatic
+    fun hasKeepAlive(): Boolean = table.hasKeepAlive()
+
     private object PlatformBackend : ScreenCaptureLeaseTable.Backend {
 
         override val isSharingEnabled: Boolean
+            get() = RunningKeys.isScreenCaptureSharingEnabled()
+
+        override val keepAliveEnabled: Boolean
             get() = RunningKeys.isScreenCaptureSharingEnabled()
 
         override fun open(

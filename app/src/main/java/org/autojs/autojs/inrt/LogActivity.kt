@@ -7,6 +7,7 @@ import android.view.MenuItem
 import org.autojs.autojs.core.console.ConsoleImpl
 import org.autojs.autojs.inrt.autojs.AutoJs
 import org.autojs.autojs.inrt.launch.GlobalProjectLauncher
+import org.autojs.autojs.project.LaunchConfig
 import org.autojs.autojs.project.ProjectConfig
 import org.autojs.autojs.ui.BaseActivity
 import org.autojs.autojs.util.ViewUtils
@@ -21,7 +22,7 @@ class LogActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
         setupView()
         if (intent.getBooleanExtra(EXTRA_LAUNCH_SCRIPT, false)) {
-            val config = ProjectConfig.fromAssets(this, ProjectConfig.configFileOfDir("project")).launchConfig
+            val config = ProjectConfig.fromAssets(this, ProjectConfig.configFileOfDir("project"))?.launchConfig ?: LaunchConfig()
             InrtLaunchGate(this, config, { GlobalProjectLauncher.launch(this) }, {}).begin()
         }
     }

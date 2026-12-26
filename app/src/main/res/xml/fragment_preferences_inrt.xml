@@ -47,6 +47,30 @@
 
     <org.autojs.autojs.theme.preference.ThemeColorPreferenceCategory
         app:layout="@layout/preference_category_custom"
+        android:title="云控与连接">
+
+        <androidx.preference.Preference
+            app:layout="@layout/preference_custom_inrt"
+            android:key="inrt_cloud"
+            android:summary="中控地址 / 配对码 / 截图权限 / 保活"
+            android:title="云控" />
+
+        <androidx.preference.Preference
+            app:layout="@layout/preference_custom_inrt"
+            android:key="inrt_hid_connection"
+            android:summary="USB App 通道 / WS 远程 / 蓝牙 BLE"
+            android:title="HID 连接" />
+
+        <androidx.preference.Preference
+            app:layout="@layout/preference_custom_inrt"
+            android:key="inrt_ime"
+            android:summary="启用并设为默认 / 脚本模式"
+            android:title="输入法" />
+
+    </org.autojs.autojs.theme.preference.ThemeColorPreferenceCategory>
+
+    <org.autojs.autojs.theme.preference.ThemeColorPreferenceCategory
+        app:layout="@layout/preference_category_custom"
         android:title="@string/text_script_running">
 
         <androidx.preference.Preference

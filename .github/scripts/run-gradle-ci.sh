@@ -50,6 +50,44 @@ print_failure_tail() {
     echo "===== Gradle log tail ====="
     tail -n 300 "$log_file" 2>/dev/null || true
     echo "===== End Gradle log tail ====="
+    # Surface the decisive error lines as check annotations, so a failure
+    # is diagnosable from the checks UI / annotations API without
+    # downloading the full log or the failure-log artifact. Keep the
+    # pattern narrow and the count within GitHub's 10-annotation display
+    # limit: a broad pattern (e.g. every "> Task" line) fills the slots
+    # with the log's first configure/task lines and hides the real error.
+    if [ -n "${GITHUB_ACTIONS:-}" ]; then
+        # Diagnostics for generated-source compile failures whose files are
+        # not in git (e.g. app/src/main/java/org/autojs/autojs/plugin/**):
+        # name the untracked files, show the generated file head, and list
+        # the tasks that ran right before the failing compile. Four
+        # annotations here plus six error lines stay within the limit.
+        emit_diag() {
+            local text="$1"
+            text="${text:0:950}"
+            text="${text//%/%25}"
+            text="${text//$'\r'/%0D}"
+            text="${text//$'\n'/%0A}"
+            echo "::error title=Gradle CI diag::${text}"
+        }
+        emit_diag "tasks-before-fail: $(grep -aE '^> Task ' "$log_file" 2>/dev/null | tail -n 15 | tr '\n' ';')"
+        # Compiler/linker lines first: they are the root cause, and the
+        # old head-of-log grep filled all slots with early Gradle/NCNN
+        # progress lines, hiding e.g. the clang fatal error behind a
+        # buildCMake failure (76fc165 CI). One diag + up to eight error
+        # lines + the runner's own exit-code annotation stays within
+        # GitHub's 10-annotation display limit.
+        {
+            grep -aE 'fatal error:|error:|ld\.lld|undefined (reference|symbol)|ninja: (error|build stopped)|FAILED:' "$log_file" 2>/dev/null | head -n 5
+            grep -aE '^(e: |FAILURE: Build failed|A problem occurred|Execution failed for task|CMake Error)|FAILED$|AssertionError|tests? failed|Stub libautojs_ncnn|NCNN is required but no|Verified real NCNN link|NCNN not found:|autojs_ncnn:' "$log_file" 2>/dev/null | head -n 3
+        } | head -n 8 \
+            | while IFS= read -r line; do
+                line="${line//%/%25}"
+                line="${line//$'\r'/%0D}"
+                line="${line//$'\n'/%0A}"
+                echo "::error title=Gradle CI failure::${line}"
+            done || true
+    fi
 }
 
 print_resource_snapshot() {

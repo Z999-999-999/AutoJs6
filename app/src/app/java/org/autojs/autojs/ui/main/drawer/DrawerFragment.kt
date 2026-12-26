@@ -33,6 +33,11 @@ import org.autojs.autojs.core.pref.keys.GeneralKeys
 import org.autojs.autojs.core.pref.keys.HistoryKeys
 import org.autojs.autojs.core.pref.keys.MiscStateKeys
 import org.autojs.autojs.ui.settings.McpServerSettingsLauncher
+import org.autojs.autojs.runtime.api.modules.feature.HidConnectionActivity
+import org.autojs.autojs.runtime.api.modules.feature.HidConnectionManager
+import org.autojs.autojs.runtime.api.modules.feature.HidConnectionSettingsStore
+import org.autojs.autojs.runtime.api.modules.feature.CloudAppWiring
+import org.autojs.autojs.runtime.api.modules.feature.ImeSettingsActivity
 import kotlinx.coroutines.launch
 import org.autojs.autojs.app.tool.PointerLocationTool
 import org.autojs.autojs.app.tool.ScreenColorPickerTool
@@ -148,6 +153,9 @@ open class DrawerFragment : Fragment() {
     private lateinit var mMcpServerItem: DrawerMenuDisposableItem
     private var mMcpServerTool: McpServerTool? = null
     private lateinit var mDebugAdapterItem: DrawerMenuDisposableItem
+    private lateinit var mHidConnectionItem: DrawerMenuToggleableItem
+    private lateinit var mImeItem: DrawerMenuToggleableItem
+    private lateinit var mCloudItem: DrawerMenuToggleableItem
     private var mDebugAdapterTool: DebugAdapterTool? = null
     private lateinit var mNotificationPostItem: DrawerMenuToggleableItem
     private lateinit var mLocalNetworkPermissionItem: DrawerMenuToggleableItem
@@ -492,6 +500,140 @@ open class DrawerFragment : Fragment() {
                 }
             }
             connectIfNotNormallyClosed()
+        }
+
+        // HID connection settings (phone-initiated transports: USB App
+        // channel / WS / BLE); switch connects/disconnects with the
+        // saved settings, title opens the settings page. Hidden when
+        // the HID feature is not packaged in this build.
+        mHidConnectionItem = DrawerMenuToggleableItem(
+            helper = object : DrawerMenuItemCustomHelper(mContext) {
+                override val isActive get() = HidConnectionManager.isConnected()
+                override fun toggle(): Boolean {
+                    kotlin.concurrent.thread {
+                        if (HidConnectionManager.isConnected()) {
+                            HidConnectionManager.disconnect()
+                        } else {
+                            HidConnectionManager.connect(
+                                mContext,
+                                HidConnectionSettingsStore.loadEffective(mContext),
+                            )
+                        }
+                        mActivity.runOnUiThread { mHidConnectionItem.sync() }
+                    }
+                    return true
+                }
+                override fun refreshSubtitle(aimState: Boolean) {
+                    val subtitle = HidConnectionManager.statusText()
+                    if (mHidConnectionItem.subtitle != subtitle) {
+                        mHidConnectionItem.subtitle = subtitle
+                        mHidConnectionItem.isChecked = mHidConnectionItem.isChecked
+                    }
+                }
+            },
+            icon = R.drawable.ic_bluetooth_black_48dp,
+            title = R.string.text_hid_connection,
+            descriptionRes = R.string.description_hid_connection,
+            onTitleContainerClickListener = {
+                positiveText(R.string.text_settings)
+                onPositive { dialog, _ ->
+                    dialog.dismiss()
+                    mActivity.startActivity(Intent(mActivity, HidConnectionActivity::class.java))
+                }
+            },
+        ).also { item ->
+            item.isHidden = !HidConnectionManager.isIncluded
+            item.setOnLaunchManagerListener { dialog ->
+                dialog?.dismiss()
+                mActivity.startActivity(Intent(mActivity, HidConnectionActivity::class.java))
+            }
+        }
+
+        // Built-in dual-mode IME: switch toggles script mode (no keyboard
+        // popup), title opens the setup page (enable + set default once).
+        mImeItem = DrawerMenuToggleableItem(
+            helper = object : DrawerMenuItemCustomHelper(mContext) {
+                // Switch = script mode (not "is default"): subtitle
+                // states default/normal/script explicitly so a grey
+                // switch beside "已设为默认" is not misread.
+                override val isActive
+                    get() = org.autojs.feature.ime.ImeController.isScriptMode(mContext)
+                override fun toggle(): Boolean {
+                    org.autojs.feature.ime.ImeController.setScriptMode(
+                        mContext,
+                        !org.autojs.feature.ime.ImeController.isScriptMode(mContext),
+                    )
+                    mImeItem.sync()
+                    return true
+                }
+                override fun refreshSubtitle(aimState: Boolean) {
+                    val subtitle = org.autojs.feature.ime.ImeController.statusText(mContext)
+                    if (mImeItem.subtitle != subtitle) {
+                        mImeItem.subtitle = subtitle
+                        mImeItem.isChecked = mImeItem.isChecked
+                    }
+                }
+            },
+            icon = R.drawable.ic_keyboard_black_48dp,
+            title = R.string.text_ime,
+            descriptionRes = R.string.description_ime,
+            onTitleContainerClickListener = {
+                positiveText(R.string.text_settings)
+                onPositive { dialog, _ ->
+                    dialog.dismiss()
+                    mActivity.startActivity(Intent(mActivity, ImeSettingsActivity::class.java))
+                }
+            },
+        ).also { item ->
+            item.setOnLaunchManagerListener { dialog ->
+                dialog?.dismiss()
+                mActivity.startActivity(Intent(mActivity, ImeSettingsActivity::class.java))
+            }
+        }
+
+        // Cloud control （云控）: switch connects/disconnects the WS long
+        // connection to the control center, title opens the settings
+        // page. Hidden when the cloud feature is not packaged/ticked.
+        mCloudItem = DrawerMenuToggleableItem(
+            helper = object : DrawerMenuItemCustomHelper(mContext) {
+                override val isActive get() = CloudAppWiring.isConnected()
+                override fun toggle(): Boolean {
+                    if (CloudAppWiring.isConnected()) {
+                        CloudAppWiring.disconnect(mContext)
+                    } else {
+                        CloudAppWiring.connect(mContext)
+                    }
+                    mCloudItem.sync()
+                    return true
+                }
+                override fun refreshSubtitle(aimState: Boolean) {
+                    val subtitle = CloudAppWiring.statusText()
+                    if (mCloudItem.subtitle != subtitle) {
+                        mCloudItem.subtitle = subtitle
+                        mCloudItem.isChecked = mCloudItem.isChecked
+                    }
+                }
+            },
+            icon = R.drawable.ic_cloud_black_48dp,
+            title = R.string.text_cloud_control,
+            descriptionRes = R.string.description_cloud_control,
+            onTitleContainerClickListener = {
+                positiveText(R.string.text_settings)
+                onPositive { dialog, _ ->
+                    dialog.dismiss()
+                    mActivity.startActivity(
+                        Intent(mActivity, org.autojs.feature.cloud.CloudSettingsActivity::class.java),
+                    )
+                }
+            },
+        ).also { item ->
+            item.isHidden = !CloudAppWiring.isIncluded
+            item.setOnLaunchManagerListener { dialog ->
+                dialog?.dismiss()
+                mActivity.startActivity(
+                    Intent(mActivity, org.autojs.feature.cloud.CloudSettingsActivity::class.java),
+                )
+            }
         }
 
         mLocalNetworkPermissionItem = DrawerMenuToggleableItem(
@@ -1118,16 +1260,22 @@ open class DrawerFragment : Fragment() {
             DrawerMenuGroup(R.string.text_service),
             mAccessibilityServiceItem,
             mForegroundServiceItem,
+            // zh-CN: 同类设置集中: 云控/HID/输入法归一类, 远程调试工具归一类,
+            // 不再混在同一组里到处找.
+            DrawerMenuGroup(R.string.text_automation_connections),
+            mCloudItem,
+            mHidConnectionItem,
+            mImeItem,
+            DrawerMenuGroup(R.string.text_remote_debug),
+            mClientModeItem,
+            mServerModeItem,
+            mMcpServerItem,
+            mDebugAdapterItem,
             DrawerMenuGroup(R.string.text_tools),
             mFloatingButtonItem,
             mPointerLocationItem,
             mScreenColorPickerItem,
             mTerminalItem,
-            DrawerMenuGroup(R.string.text_remote_connections),
-            mClientModeItem,
-            mServerModeItem,
-            mMcpServerItem,
-            mDebugAdapterItem,
             DrawerMenuGroup(R.string.text_permissions, R.drawable.ic_plugin_install_wizard, R.string.text_permission_wizard) {
                 SetupWizards.showPermissionWizard(mActivity)
             },
@@ -1187,6 +1335,8 @@ open class DrawerFragment : Fragment() {
         mServerModeItem,
         mMcpServerItem,
         mDebugAdapterItem,
+        mHidConnectionItem,
+        mCloudItem,
         mNotificationPostItem,
         mNotificationAccessItem,
         mLocalNetworkPermissionItem,

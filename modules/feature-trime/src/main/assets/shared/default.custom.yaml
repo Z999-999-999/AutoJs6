@@ -1,0 +1,5 @@
+# AutoJs6 preset: enable 26-key pinyin and T9 schemas out of the box.
+patch:
+  schema_list:
+    - schema: pinyin_simp
+    - schema: t9

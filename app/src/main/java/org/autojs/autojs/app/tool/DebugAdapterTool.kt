@@ -209,8 +209,20 @@ class DebugAdapterTool(override val context: Context) : SocketItemHelper {
          */
         @Suppress("DEPRECATION")
         fun openSettings(context: Context) {
-            if (runCatching { context.packageManager.getPackageInfo(DebugAdapterIds.DEFAULT_PACKAGE_NAME, 0) }.isFailure) {
-                HostUi.delegate.openPluginInstallWizard(context, listOf(DebugAdapterIds.DEFAULT_PACKAGE_NAME))
+            if (DebugAdapterInspector.usesBuiltIn(context)) {
+                // Built-in debugger: no plugin settings page; explain the
+                // listener instead of sending the user to an install wizard.
+                // zh-CN: 内置调试器没有插件设置页; 说明监听的用法, 不再把
+                // 用户引到安装向导.
+                MaterialDialog.Builder(context)
+                    .title(R.string.text_debug_adapter)
+                    .content(
+                        "调试服务已内置，无需安装插件。打开开关后，电脑端编辑器" +
+                            "（VS Code / JetBrains 等 DAP 客户端）连接手机的 8347 端口即可调试脚本，" +
+                            "Node.js Inspector 中继端口为 8348。首次连接需要在手机上确认配对。",
+                    )
+                    .positiveText(R.string.dialog_button_confirm)
+                    .show()
                 return
             }
             val query = Intent(DebugAdapterActions.OPEN_SETTINGS).addCategory(Intent.CATEGORY_DEFAULT).setPackage(DebugAdapterIds.DEFAULT_PACKAGE_NAME)

@@ -37,6 +37,7 @@ import org.autojs.autojs.project.RuntimeRequiredPermissions
 import org.autojs.autojs.rhino.ClassFileDexer
 import org.autojs.autojs.script.EncryptedScriptFileHeader
 import org.autojs.autojs.script.JavaScriptSource
+import org.autojs.autojs.ui.project.FeaturePackagingPrecheck
 import org.autojs.autojs.script.ScriptFileEncoding
 import org.autojs.autojs6.BuildConfig
 import org.autojs.autojs6.R
@@ -408,6 +409,21 @@ object RemoteApkBuildRequestPreparer {
                     putString(ApkBuildRequestExtraKeys.ICON_PATH, REMOTE_ICON_ENTRY)
                 }
                 putString(ApkBuildRequestExtraKeys.HOST_OUTPUT_FILE_NAME, outputFileName)
+                // Ticked OCR/YOLO/HID selection (project.json features
+                // exactly as configured on the build page / precheck
+                // dialog, the same selection BuiltInApkBuilder checks
+                // template coverage against; the script-scan suggestion
+                // is only a dialog pre-tick, never silently merged, so
+                // an explicit untick is honoured): a builder that knows
+                // the key prunes a
+                // superset template to it and writes it into the
+                // packaged project.json for the runtime gate
+                // (docs/ocr-yolo-hid/PACKAGING.md section 9). Older
+                // template plugins ignore the unknown extra.
+                putString(
+                    ApkBuildRequestExtraKeys.FEATURE_SELECTION_JSON,
+                    FeaturePackagingPrecheck.check(source).configured.toJson(),
+                )
                 typeScriptStagingEncryption?.addTo(this)
             }
             typeScriptStagingEncryption?.close()

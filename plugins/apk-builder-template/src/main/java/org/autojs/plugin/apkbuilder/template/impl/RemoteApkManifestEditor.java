@@ -17,6 +17,7 @@ class RemoteApkManifestEditor {
 
     private static final String NS_ANDROID = "http://schemas.android.com/apk/res/android";
     private static final String EMBEDDED_NODE_SCRIPT_SERVICE = "org.autojs.autojs.engine.NativeNodeEmbeddedScriptService";
+    private static final String IME_SERVICE = "org.autojs.feature.ime.AutoJsImeService";
     private static final String EMBEDDED_NODE_PROCESS = ":nodejs_embedded";
     private static final String FOREGROUND_SERVICE_PERMISSION = "android.permission.FOREGROUND_SERVICE";
     private static final String FOREGROUND_SERVICE_SPECIAL_USE_PERMISSION = "android.permission.FOREGROUND_SERVICE_SPECIAL_USE";
@@ -29,6 +30,9 @@ class RemoteApkManifestEditor {
     private String mAppName;
     private String mPackageName;
     private Set<String> mPermissions;
+    private Set<String> mRemovedPermissions;
+    private Set<String> mRemovedUsesFeatures;
+    private Set<String> mRemovedComponents;
     private byte[] mManifestData;
     private boolean mShouldAddEmbeddedNodeScriptService;
     private boolean mShouldAddEmbeddedNodeForegroundServicePermissions;
@@ -63,6 +67,26 @@ class RemoteApkManifestEditor {
 
     RemoteApkManifestEditor setPermissions(Collection<String> permissions) {
         mPermissions = permissions == null ? null : new HashSet<>(permissions);
+        return this;
+    }
+
+    /**
+     * Feature pruning (docs/ocr-yolo-hid/PACKAGING.md section 9): drop
+     * these uses-permission / uses-feature entries and component
+     * declarations (activity / receiver / service class names) from the
+     * output manifest, e.g. the Bluetooth declarations and HID
+     * components of a superset template when HID is not ticked. The
+     * caller computes the lists (project-declared permissions are
+     * already excluded there); null or empty removes nothing.
+     */
+    RemoteApkManifestEditor removeManifestEntries(
+            Collection<String> permissions,
+            Collection<String> usesFeatures,
+            Collection<String> components
+    ) {
+        mRemovedPermissions = permissions == null ? null : new HashSet<>(permissions);
+        mRemovedUsesFeatures = usesFeatures == null ? null : new HashSet<>(usesFeatures);
+        mRemovedComponents = components == null ? null : new HashSet<>(components);
         return this;
     }
 
@@ -144,11 +168,20 @@ class RemoteApkManifestEditor {
         if (!"authorities".equals(attr.name.data) || mPackageName == null || !(attr.value instanceof StringItem)) {
             return;
         }
-        ((StringItem) attr.value).data = ((StringItem) attr.value).data.replace(BuildConfig.TEMPLATE_PACKAGE_NAME, mPackageName);
+        ((StringItem) attr.value).data = ((StringItem) attr.value).data.replace(ApkBuilderTemplateAssets.TEMPLATE_PACKAGE_NAME, mPackageName);
     }
 
     private boolean shouldIgnoreComponentNode(String nodeName, String componentClassName) {
         if ("meta-data".equals(nodeName) && "android.app.shortcuts".equals(componentClassName)) {
+            return true;
+        }
+        if (mRemovedComponents != null && mRemovedComponents.contains(componentClassName)) {
+            return true;
+        }
+        if ("uses-feature".equals(nodeName)
+                && mRemovedUsesFeatures != null
+                && mRemovedUsesFeatures.contains(componentClassName)
+        ) {
             return true;
         }
         return "org.autojs.autojs.external.open.EditIntentActivity".equals(componentClassName)
@@ -173,6 +206,7 @@ class RemoteApkManifestEditor {
     private class MutableAxmlWriter extends AxmlWriter {
         private class MutableNodeImpl extends AxmlWriter.NodeImpl {
             private String mComponentClassName;
+            private Attr mLabelAttr;
             private boolean mHasExportedAttr;
             private boolean mHasForegroundServiceTypeAttr;
             private boolean mHasProcessAttr;
@@ -192,6 +226,11 @@ class RemoteApkManifestEditor {
                         if (EMBEDDED_NODE_SCRIPT_SERVICE.equals(mComponentClassName)) {
                             mHasEmbeddedNodeScriptService = true;
                         }
+                    } else if ("label".equals(attr.name.data)) {
+                        // Remembered for end(): attribute order is not
+                        // guaranteed, so the component class may not be
+                        // known yet when the label is seen.
+                        mLabelAttr = attr;
                     } else if ("exported".equals(attr.name.data)) {
                         mHasExportedAttr = true;
                     } else if ("foregroundServiceType".equals(attr.name.data)) {
@@ -214,7 +253,7 @@ class RemoteApkManifestEditor {
                         && attr.value instanceof StringItem
                 ) {
                     String permissionName = ((StringItem) attr.value).data;
-                    if ((BuildConfig.TEMPLATE_PACKAGE_NAME + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION").equals(permissionName)) {
+                    if ((ApkBuilderTemplateAssets.TEMPLATE_PACKAGE_NAME + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION").equals(permissionName)) {
                         ((StringItem) attr.value).data = mPackageName + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION";
                         super.onAttr(attr);
                         return;
@@ -234,7 +273,8 @@ class RemoteApkManifestEditor {
                     } else if (FOREGROUND_SERVICE_SPECIAL_USE_PERMISSION.equals(permissionName)) {
                         mHasForegroundServiceSpecialUsePermission = true;
                     }
-                    this.ignore = !isPermissionRequired(permissionName);
+                    this.ignore = (mRemovedPermissions != null && mRemovedPermissions.contains(permissionName))
+                            || !isPermissionRequired(permissionName);
                     if (this.ignore) {
                         return;
                     }
@@ -245,6 +285,21 @@ class RemoteApkManifestEditor {
 
             @Override
             public void end() {
+                if (IME_SERVICE.equals(mComponentClassName)
+                        && mAppName != null
+                        && mLabelAttr != null
+                ) {
+                    // The IME service label is a @string/ime_label
+                    // resource reference ("AutoJs6 输入法" in the host),
+                    // so the literal-label rename in onAttr never touches
+                    // it and every packaged app would show the host IME
+                    // name in the system input-method list. Rewrite it
+                    // as a literal "<project name> 输入法" string.
+                    StringItem label = new StringItem(mAppName + " 输入法");
+                    mLabelAttr.type = NodeVisitor.TYPE_STRING;
+                    mLabelAttr.value = label;
+                    mLabelAttr.raw = label;
+                }
                 if (EMBEDDED_NODE_SCRIPT_SERVICE.equals(mComponentClassName)) {
                     ensureEmbeddedNodeScriptServiceAttrs();
                 }

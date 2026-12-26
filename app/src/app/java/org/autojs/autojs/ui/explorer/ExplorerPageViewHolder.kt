@@ -190,7 +190,12 @@ internal class ExplorerPageViewHolder(
         } else {
             (margins?.rightMargin ?: 0) + card.paddingRight + row.paddingRight
         }
-        val translation = (if (rtl) -inset else inset).toFloat()
+        // The file rows now sit in cards with a 12dp end margin of their own, so the buttons only move out by the
+        // inset beyond that margin; otherwise the more button is pushed past the card edge and clipped.
+        // zh-CN: 文件行现位于带 12dp 末端外边距的卡片中, 按钮只按超出该边距的缩进外移, 否则更多按钮会被推出卡片边缘而截断.
+        val fileRowMargin = (12f * itemView.resources.displayMetrics.density).toInt()
+        val shift = (inset - fileRowMargin).coerceAtLeast(0)
+        val translation = (if (rtl) -shift else shift).toFloat()
         if (mOptions.translationX != translation) {
             mOptions.translationX = translation
             mActions.translationX = translation

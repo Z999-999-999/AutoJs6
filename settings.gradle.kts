@@ -71,6 +71,19 @@ private val modules = listOf(
     "expandable-layout",
     "expandable-recyclerview",
     "recyclerview-flexibledivider",
+    "feature-api",
+    "feature-yolo",
+    "feature-hid",
+    "feature-ncnn",
+    "feature-ocr",
+    "feature-bridge",
+    "feature-debug",
+    "feature-mcp",
+    "feature-docs",
+    "feature-ime",
+    "feature-trime",
+    "feature-trime-codegen",
+    "feature-cloud",
 )
 
 private val libs = listOf(

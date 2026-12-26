@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Subtype label is a static language name on purpose: the IME's own
+     name comes from the service label (@string/ime_label in the host,
+     rewritten to "<project name> 输入法" when packaging), so the subtype
+     must not repeat a hard-coded host name in packaged apps. -->
+<input-method xmlns:android="http://schemas.android.com/apk/res/android"
+    android:settingsActivity="org.autojs.autojs.runtime.api.modules.feature.ImeSettingsActivity"
+    android:supportsSwitchingToNextInputMethod="true">
+    <subtype
+        android:label="中文拼音"
+        android:imeSubtypeLocale="zh_CN"
+        android:imeSubtypeMode="keyboard" />
+</input-method>

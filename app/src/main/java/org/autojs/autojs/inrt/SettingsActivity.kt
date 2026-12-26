@@ -84,6 +84,50 @@ class SettingsActivity : AppCompatActivity() {
                     preference.setSummary(R.string.summary_run_on_boot_missing_permission)
                 }
             }
+            findPreference<Preference>("inrt_hid_connection")?.let { preference ->
+                // Only packaged apps that ticked HID carry the entry.
+                preference.isVisible = org.autojs.autojs.runtime.api.modules.feature.HidConnectionManager.isIncluded
+                preference.summary = org.autojs.autojs.runtime.api.modules.feature.HidConnectionManager.statusText()
+                preference.setOnPreferenceClickListener {
+                    startActivity(
+                        Intent(
+                            requireContext(),
+                            org.autojs.autojs.runtime.api.modules.feature.HidConnectionActivity::class.java,
+                        ),
+                    )
+                    true
+                }
+            }
+            findPreference<Preference>("inrt_cloud")?.let { preference ->
+                // Only packaged apps that ticked cloud carry the entry.
+                preference.isVisible =
+                    org.autojs.autojs.runtime.api.modules.feature.CloudAppWiring.isIncluded
+                preference.summary =
+                    org.autojs.autojs.runtime.api.modules.feature.CloudAppWiring.statusText()
+                preference.setOnPreferenceClickListener {
+                    startActivity(
+                        Intent(
+                            requireContext(),
+                            org.autojs.feature.cloud.CloudSettingsActivity::class.java,
+                        ),
+                    )
+                    true
+                }
+            }
+            findPreference<Preference>("inrt_ime")?.let { preference ->
+                // Built-in dual-mode IME is always packaged.
+                preference.summary =
+                    org.autojs.feature.ime.ImeController.statusText(requireContext())
+                preference.setOnPreferenceClickListener {
+                    startActivity(
+                        Intent(
+                            requireContext(),
+                            org.autojs.autojs.runtime.api.modules.feature.ImeSettingsActivity::class.java,
+                        ),
+                    )
+                    true
+                }
+            }
             findPreference<Preference>("inrt_run_script")?.setOnPreferenceClickListener {
                 startActivity(Intent(requireContext(), LogActivity::class.java).putExtra(LogActivity.EXTRA_LAUNCH_SCRIPT, true))
                 true

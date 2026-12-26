@@ -29,10 +29,10 @@
     <color name="day_night_alpha_20">#33212121</color>
     <color name="night_day">@color/night</color>
     <color name="night_day_full">@color/night_full</color>
-    <color name="window_background">@color/md_gray_50</color>
-    <color name="window_background_light">@color/md_gray_50</color>
+    <color name="window_background">#F1F5F2</color>
+    <color name="window_background_light">#F1F5F2</color>
     <color name="window_background_night">@color/md_gray_900</color>
-    <color name="window_background_selected">#E5E5E5</color>
+    <color name="window_background_selected">#D7EBE5</color>
     <color name="text_color_primary">@color/day_night</color>
     <color name="text_color_primary_full">@color/day_night_full</color>
     <color name="text_color_primary_alpha_70">@color/day_night_alpha_70</color>
@@ -45,18 +45,18 @@
     <color name="black_alpha_40">#66000000</color>
     <color name="black_alpha_44">#70000000</color>
 
-    <color name="colorAccent">#03A9F4</color>
+    <color name="colorAccent">#14746A</color>
     <color name="colorPrimary">@color/theme_color_default</color>
     <color name="colorPrimaryDark">@color/theme_color_default</color>
 
     <color name="theme_color_black">#111214</color>
-    <color name="theme_color_default">@color/web_navajo_white</color>
-    <color name="custom_color_default">@color/md_blue_gray_800</color>
+    <color name="theme_color_default">#14746A</color>
+    <color name="custom_color_default">#14746A</color>
 
     <color name="console_view_verbose">#BDBDBD</color>
-    <color name="console_view_debug">#111214</color>
-    <color name="console_view_info">#43A047</color>
-    <color name="console_view_warn">#1976D2</color>
+    <color name="console_view_debug">#263238</color>
+    <color name="console_view_info">#14746A</color>
+    <color name="console_view_warn">#B7791F</color>
     <color name="console_view_error">#C62828</color>
     <color name="console_view_assert">#E254FF</color>
 
@@ -79,7 +79,7 @@
     <color name="dialog_button_advanced_settings">@color/md_blue_gray_800</color>
     <color name="dialog_button_attraction">#7B1FA2</color>
     <color name="dialog_button_caution">#FF3D00</color>
-    <color name="dialog_button_default">#03A9F4</color>
+    <color name="dialog_button_default">#14746A</color>
     <color name="dialog_button_error">#003C8F</color>
     <color name="dialog_button_failure">@color/dialog_button_error</color>
     <color name="dialog_button_finish">#009624</color>
@@ -124,10 +124,10 @@
     <color name="editor_encoding_risk_error">@color/md_red_600</color>
     <color name="editor_encoding_risk_warning">@color/md_amber_700</color>
 
-    <color name="item_background">#FAFAFA</color>
-    <color name="item_background_dark">#FAFAFA</color>
+    <color name="item_background">#FFFFFF</color>
+    <color name="item_background_dark">#FFFFFF</color>
 
-    <color name="divider">#F2F3F5</color>
+    <color name="divider">#DCE7E1</color>
     <color name="divider_night_day">#191919</color>
     <color name="divider_lighter_night_day">#999999</color>
     <color name="divider_functions_keyboard">#F0F0F0</color>
@@ -144,9 +144,9 @@
     <color name="tint_1st_developer_identifier">#2B7A85</color>
     <color name="tint_2nd_developer_identifier">#CC7A34</color>
 
-    <color name="drawer_menu_group_text_color">#939393</color>
-    <color name="drawer_menu_item_text_color">#484C4F</color>
-    <color name="drawer_menu_group_divider_color">#F2F3F5</color>
+    <color name="drawer_menu_group_text_color">#14746A</color>
+    <color name="drawer_menu_item_text_color">#1E2B27</color>
+    <color name="drawer_menu_group_divider_color">#E2ECE8</color>
 
     <color name="market_button_selected">#E14123</color>
     <color name="market_button_unselected">#939393</color>
@@ -170,12 +170,12 @@
     <color name="fab_tint_dark">@color/day</color>
 
     <color name="prefTextColorPrimary">#282C2F</color>
-    <color name="prefTextColorSecondary">#9DA0A2</color>
+    <color name="prefTextColorSecondary">#6B7A74</color>
 
-    <color name="explorer_file_operation_button">#A9AAAB</color>
-    <color name="explorer_category_operation_button">#828384</color>
-    <color name="project_toolbar_button">#606366</color>
-    <color name="project_toolbar_title">#606366</color>
+    <color name="explorer_file_operation_button">#14746A</color>
+    <color name="explorer_category_operation_button">#5F7169</color>
+    <color name="project_toolbar_button">#14746A</color>
+    <color name="project_toolbar_title">#1E2B27</color>
 
     <color name="layout_window_bubble_bg">#DEF5F5F5</color>
     <color name="layout_bounds_view_shadow">#5E212121</color>
@@ -191,10 +191,10 @@
     <color name="floating_action_menu_label_bg">#CCE0E0E0</color>
     <color name="navigation_bar_background">@color/window_background</color>
     <color name="navigation_bar_background_before_android_o">@color/day_full</color>
-    <color name="swipe_refresh_background">#F8F8F8</color>
+    <color name="swipe_refresh_background">#F1F5F2</color>
     <color name="circular_menu_icon_red">#ef5350</color>
     <color name="circular_menu_icon_white">@color/md_white_1000</color>
-    <color name="drawer_item_subtitle_color">@color/md_gray_700</color>
+    <color name="drawer_item_subtitle_color">#6B7A74</color>
     <color name="floating_console_content_bg">#99262626</color>
     <color name="floating_console_title_bar_bg">#cc181818</color>
     <color name="floating_controller_background">#E6FAFAFA</color>
@@ -202,5 +202,12 @@
     <color name="diff_line_inserted_bg">#DDF4DD</color>
     <color name="diff_line_deleted_bg">#F9DEDE</color>
     <color name="trash_expiring_soon">#D84315</color>
+
+    <!-- UI design tokens (low-saturation teal, Material 3 tool style). zh-CN: UI 设计令牌 (低饱和青绿). -->
+    <color name="ui_primary">#14746A</color>
+    <color name="ui_primary_dark">#0B4A42</color>
+    <color name="ui_accent_text">#0E5A51</color>
+    <color name="ui_card_stroke">#DCE7E1</color>
+    <color name="ui_chip_selected">#D7EBE5</color>
 
 </resources>

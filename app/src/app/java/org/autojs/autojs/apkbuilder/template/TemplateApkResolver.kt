@@ -14,6 +14,10 @@ object TemplateApkResolver {
     data class Source(
         val pluginPackageName: String,
         val warnings: List<String>,
+        /** True when packaging runs in-process with the embedded Runtime Kit. */
+        val builtIn: Boolean = false,
+        /** Feature template of the built-in kit (e.g. "ocr-yolo-hid"), when builtIn. */
+        val featureTemplateId: String? = null,
     )
 
     data class Decision(
@@ -39,6 +43,27 @@ object TemplateApkResolver {
 
     suspend fun resolve(context: Context): Decision {
         val appContext = context.applicationContext
+        // Built-in template first (docs/ocr-yolo-hid/PACKAGING.md section 8):
+        // the host embeds the full ocr-yolo-hid Runtime Kit and packages
+        // in-process, so no external APK Builder plugin is required. The
+        // plugin below is only the fallback for slim hosts built with
+        // -Pautojs.apkBuilder.includeBuiltInTemplate=false.
+        BuiltInApkBuilder.resolve(appContext)?.let { info ->
+            return Decision(
+                source = Source(
+                    pluginPackageName = appContext.packageName,
+                    warnings = listOf(
+                        "Using the built-in ${info.featureTemplateId} APK builder template " +
+                            "embedded in AutoJs6; no external plugin is needed.",
+                    ),
+                    builtIn = true,
+                    featureTemplateId = info.featureTemplateId,
+                ),
+                requiresUserConfirmation = false,
+                warnings = emptyList(),
+                errors = emptyList(),
+            )
+        }
         val resolveResult = runCatching {
             ApkBuilderTemplatePluginHost.resolveRemoteBuilder(
                 appContext,
@@ -74,7 +99,7 @@ object TemplateApkResolver {
     ): Decision {
         val cleanWarnings = warnings.filter { it.isNotBlank() }.distinct()
         val cleanErrors = errors.filter { it.isNotBlank() }.distinct()
-        val message = "APK builder is unavailable: no enabled, official, compatible APK Builder plugin was found."
+        val message = "APK builder is unavailable: this host carries no built-in template and no enabled, official, compatible APK Builder plugin was found."
         return Decision(
             source = null,
             requiresUserConfirmation = false,

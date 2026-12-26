@@ -164,6 +164,21 @@ object RemoteApkBuildClient {
         stallListener: StallListener?,
     ): BuildOutcome {
         val appContext = context.applicationContext
+        // Built-in template first: package in-process with the embedded
+        // Runtime Kit (BuiltInApkBuilder); the external plugin is only the
+        // fallback for slim hosts without one. A built-in build failure is
+        // reported as-is, never silently retried through the plugin.
+        BuiltInApkBuilder.resolve(appContext)?.let { info ->
+            diagnosticTracker.moveTo(RemoteApkBuildDiagnosticPhase.PREPARE)
+            return BuiltInApkBuilder.buildBlocking(
+                context = context,
+                projectConfig = projectConfig,
+                outApk = outApk,
+                cancelSignal = cancelSignal,
+                progressListener = progressListener,
+                info = info,
+            ).also { diagnosticTracker.moveTo(RemoteApkBuildDiagnosticPhase.COMPLETE) }
+        }
         diagnosticTracker.moveTo(RemoteApkBuildDiagnosticPhase.DISCOVERY)
         val hasRemoteBuildPlugin = runBlocking(Dispatchers.IO) {
             ApkBuilderTemplatePluginHost.hasRemoteBuildPlugin(

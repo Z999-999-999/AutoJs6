@@ -187,6 +187,33 @@ fun verifyRuntimeKit(runtimeKitDir: File) {
         }
     }
 
+    // R8-obfuscated twin template (antifingerprint switch): when the kit
+    // declares it, the file and its SHA-256 must be present and match,
+    // so the plugin never advertises a template it cannot package from.
+    val obfuscatedMeta = meta["obfuscatedTemplate"] as? Map<String, Any?>
+    if (obfuscatedMeta != null) {
+        val obfuscatedApk = runtimeKitDir.resolve("template-obfuscated.apk")
+        val obfuscatedShaFile = runtimeKitDir.resolve("template-obfuscated.apk.sha256")
+        require(obfuscatedApk.isFile) { "Missing Runtime Kit obfuscated template APK: $obfuscatedApk" }
+        require(obfuscatedShaFile.isFile) { "Missing Runtime Kit obfuscated template SHA-256 file: $obfuscatedShaFile" }
+        val expectedObfuscatedSha = obfuscatedMeta["sha256"]?.toString()?.trim()?.lowercase().orEmpty()
+        val actualObfuscatedSha = obfuscatedApk.sha256String().lowercase()
+        require(expectedObfuscatedSha.isNotEmpty()) { "Runtime Kit metadata does not declare obfuscatedTemplate.sha256" }
+        require(expectedObfuscatedSha == actualObfuscatedSha) {
+            "Runtime Kit obfuscated template SHA-256 mismatch: json=$expectedObfuscatedSha actual=$actualObfuscatedSha"
+        }
+        require(obfuscatedShaFile.readText(Charsets.UTF_8).trim().lowercase() == actualObfuscatedSha) {
+            "Runtime Kit template-obfuscated.apk.sha256 mismatch: actual=$actualObfuscatedSha"
+        }
+        ZipFile(obfuscatedApk).use { zip ->
+            listOf("AndroidManifest.xml", "resources.arsc", "classes.dex", "assets/init.js").forEach { entryName ->
+                require(zip.getEntry(entryName) != null) {
+                    "Runtime Kit obfuscated template APK is missing required entry: $entryName"
+                }
+            }
+        }
+    }
+
     val expectedKeyStoreSha = defaultKeyStoreMeta["sha256"]?.toString()?.trim()?.lowercase().orEmpty()
     val actualKeyStoreSha = defaultKeyStore.sha256String().lowercase()
     val fileKeyStoreSha = defaultKeyStoreShaFile.readText(Charsets.UTF_8).trim().lowercase()
