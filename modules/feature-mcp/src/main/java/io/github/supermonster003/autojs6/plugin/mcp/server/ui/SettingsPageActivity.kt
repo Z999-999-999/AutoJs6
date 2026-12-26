@@ -43,6 +43,9 @@ abstract class SettingsPageActivity : Activity() {
     protected val textColor get() = colors.text
     protected val secondary get() = colors.secondary
     protected val surface get() = colors.surface
+    // Inside GradientDrawable.apply{} the drawable's own `colors` property
+    // shadows this activity's palette, so stroke color goes through here.
+    protected val outlineColor get() = colors.outline
     private val pageBackground get() = colors.pageBackground
     protected val controlColor get() = colors.control
     protected val dangerColor get() = colors.danger
@@ -112,7 +115,7 @@ abstract class SettingsPageActivity : Activity() {
             setPadding(dp(12), dp(8), dp(12), dp(12))
             background = GradientDrawable().apply {
                 setColor(surface)
-                setStroke(dp(1), colors.outline)
+                setStroke(dp(1), outlineColor)
             }
         }
         root.addView(bottomBar, LinearLayout.LayoutParams(-1, -2))
@@ -232,7 +235,7 @@ abstract class SettingsPageActivity : Activity() {
         setPadding(dp(16), dp(12), dp(16), dp(16))
         background = GradientDrawable().apply {
             setColor(surface); cornerRadius = dp(20).toFloat()
-            setStroke(dp(1), colors.outline)
+            setStroke(dp(1), outlineColor)
         }
         elevation = dp(1).toFloat()
         content.addView(this, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
@@ -317,7 +320,7 @@ abstract class SettingsPageActivity : Activity() {
     protected fun applyDialogTheme(dialog: AlertDialog) {
         dialog.window?.setBackgroundDrawable(GradientDrawable().apply {
             setColor(surface); cornerRadius = dp(24).toFloat()
-            setStroke(dp(1), colors.outline)
+            setStroke(dp(1), outlineColor)
         })
         listOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL).forEach { id ->
             dialog.getButton(id)?.setTextColor(controlColor)
