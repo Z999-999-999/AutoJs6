@@ -78,6 +78,7 @@ private val modules = listOf(
     "feature-ocr",
     "feature-bridge",
     "feature-debug",
+    "feature-mcp",
     "feature-docs",
     "feature-ime",
     "feature-trime",

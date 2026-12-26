@@ -3,14 +3,20 @@ package org.autojs.autojs.core.plugin.mcp
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.ServiceConnection
+import android.os.IBinder
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Bundle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import org.autojs.autojs.core.plugin.AidlPluginHost
+import org.autojs.autojs.core.plugin.ServiceBindingLease
 import org.autojs.autojs.core.plugin.center.PluginCapabilityResolver
 import org.autojs.autojs.core.plugin.center.PluginDefaultEnabledPolicy
 import org.autojs.plugin.common.api.PluginInfo
@@ -64,6 +70,14 @@ object McpServerPluginHost {
     fun queryServiceCount(context: Context): Int = queryContractServices(context).size
 
     suspend fun getCapabilities(context: Context): Bundle = withContext(Dispatchers.IO) {
+        if (McpServerPluginInspector.usesBuiltIn(context)) {
+            val leased = bindBuiltIn(context)
+            try {
+                return@withContext leased.value.getCapabilities() ?: Bundle()
+            } finally {
+                leased.bindingLease.close()
+            }
+        }
         val target = selectOrThrow(context)
         host.call(context, target) { proxy -> proxy.getCapabilities() ?: Bundle() }
     }
@@ -80,6 +94,28 @@ object McpServerPluginHost {
         callback: IMcpServerCallback,
     ): AidlPluginHost.LeasedCall<IMcpServerSession> = openingMcpServer {
         config.validate()?.let { error -> throw IllegalArgumentException("${error.code}: ${error.message}") }
+        if (McpServerPluginInspector.usesBuiltIn(context)) {
+            // Built-in MCP Server (modules/feature-mcp): bind the service the
+            // host itself declares, in its :mcp_server process, exactly as
+            // the external plugin would be bound.
+            // zh-CN: 内置 MCP Server (modules/feature-mcp): 绑定本体自己
+            // 声明的服务 (位于 :mcp_server 进程), 与绑定外置插件一致.
+            val leased = bindBuiltIn(context)
+            try {
+                if (config.useSavedSettings) {
+                    val settingsVersion = leased.value.getCapabilities()
+                        ?.getInt(McpServerCapabilityKeys.SETTINGS_VERSION, 0) ?: 0
+                    require(settingsVersion >= McpServerContract.SETTINGS_VERSION) {
+                        "MCP Server settings extension is unavailable"
+                    }
+                }
+                val session = openServerWithContract(leased.value, config, broker, callback)
+                return@openingMcpServer AidlPluginHost.LeasedCall(session, leased.bindingLease)
+            } catch (error: Throwable) {
+                leased.bindingLease.close()
+                throw error
+            }
+        }
         val target = selectOrThrow(context)
         if (config.useSavedSettings) {
             val settingsVersion = host.call(context, target) { proxy ->
@@ -89,6 +125,67 @@ object McpServerPluginHost {
         }
         host.callWithDedicatedBindingLease(context, target, retryOnRemoteException = false) { proxy ->
             openServerWithContract(proxy, config, broker, callback)
+        }
+    }
+
+    /** Binds the built-in MCP Server service declared by the host manifest. */
+    private suspend fun bindBuiltIn(context: Context): AidlPluginHost.LeasedCall<IMcpServerPlugin> {
+        val appContext = context.applicationContext
+        val component = ComponentName(
+            appContext.packageName,
+            "io.github.supermonster003.autojs6.plugin.mcp.server.McpServerPluginService",
+        )
+        return suspendCancellableCoroutine { continuation ->
+            lateinit var lease: ServiceBindingLease
+            val connection = object : ServiceConnection {
+                override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+                    if (!continuation.isActive) return
+                    val proxy = service?.let { IMcpServerPlugin.Stub.asInterface(it) }
+                    if (proxy == null) {
+                        lease.close()
+                        continuation.resumeWithException(IllegalStateException("built-in MCP Server returned no binder"))
+                    } else {
+                        continuation.resume(AidlPluginHost.LeasedCall(proxy, lease))
+                    }
+                }
+
+                override fun onServiceDisconnected(name: ComponentName?) = Unit
+                override fun onBindingDied(name: ComponentName?) {
+                    if (continuation.isActive) {
+                        lease.close()
+                        continuation.resumeWithException(IllegalStateException("built-in MCP Server binding died"))
+                    }
+                }
+
+                override fun onNullBinding(name: ComponentName?) {
+                    if (continuation.isActive) {
+                        lease.close()
+                        continuation.resumeWithException(IllegalStateException("built-in MCP Server returned a null binding"))
+                    }
+                }
+            }
+            lease = ServiceBindingLease { runCatching { appContext.unbindService(connection) } }
+            continuation.invokeOnCancellation { lease.close() }
+            // BIND_ALLOW_ACTIVITY_STARTS (API 34+), as the pooled host binding
+            // does for this plugin: the pairing confirmation lives in the
+            // :mcp_server process and may only start while AutoJs6 is visible.
+            // zh-CN: BIND_ALLOW_ACTIVITY_STARTS (API 34+), 与池化宿主绑定
+            // 一致: 配对确认在 :mcp_server 进程, 仅在 AutoJs6 可见时可启动.
+            var flags = Context.BIND_AUTO_CREATE
+            if (Build.VERSION.SDK_INT >= 34) flags = flags or Context.BIND_ALLOW_ACTIVITY_STARTS
+            val bound = runCatching {
+                appContext.bindService(Intent().setComponent(component), connection, flags)
+            }.getOrElse { error ->
+                lease.markRegistered()
+                lease.close()
+                if (continuation.isActive) continuation.resumeWithException(error)
+                return@suspendCancellableCoroutine
+            }
+            lease.markRegistered()
+            if (!bound && continuation.isActive) {
+                lease.close()
+                continuation.resumeWithException(IllegalStateException("bindService failed for built-in MCP Server"))
+            }
         }
     }
 

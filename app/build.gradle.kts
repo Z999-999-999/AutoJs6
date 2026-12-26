@@ -2096,6 +2096,9 @@ dependencies /* Flavored (after the android block, which creates the flavor conf
     "appImplementation"(project(":modules:feature-cloud"))
     // Built-in 3-Probe Debugger: host only, never in packaged inrt apps.
     "appImplementation"(project(":modules:feature-debug"))
+    // Built-in MCP Server: host only, never in packaged inrt apps.
+    // zh-CN: 内置 MCP Server: 仅本体, 打包的 inrt 应用不带.
+    "appImplementation"(project(":modules:feature-mcp"))
     // Built-in Offline Documentation: host only, never in packaged inrt apps.
     "appImplementation"(project(":modules:feature-docs"))
     if (featureOcrInTemplate) {
