@@ -1143,11 +1143,11 @@ preset_keyboards:
       - {click: m, long_click: '?', swipe_down: "|", key_back_color: bh3, key_text_color: th3, label_symbol: ' '}
       - {click: BackSpace2, width: 15, key_back_color: bbs, key_text_color: tbs}
 
-      - {click: Keyboard_symbols, long_click: Keyboard_number, width: 12.5, key_back_color: bgn, key_text_color: tgn}
-      - {click: Keyboard_number, long_click: Keyboard_t9, width: 12.5, key_back_color: bgn, key_text_color: tgn}
-      - {click: ',', label: '，', long_click: '.', width: 10, key_back_color: bh4, key_text_color: th4}
+      - {click: Keyboard_symbols, long_click: Keyboard_number, width: 12.5, label_symbol: ' ', key_back_color: bgn, key_text_color: tgn}
+      - {click: Keyboard_number, long_click: Keyboard_t9, width: 12.5, label_symbol: ' ', key_back_color: bgn, key_text_color: tgn}
+      - {click: ',', label: '，', long_click: '.', width: 10, label_symbol: ' ', key_back_color: bh4, key_text_color: th4}
       - {click: space, swipe_left: "Left", swipe_right: "Right", width: 35, key_back_color: bkg, key_text_color: tkg}
-      - {click: Mode_switch, long_click: Menu, width: 15, key_back_color: bh4, key_text_color: th4}
+      - {click: Mode_switch, long_click: Menu, width: 15, label_symbol: ' ', key_back_color: bh4, key_text_color: th4}
       - {click: Return, composing: Return1, swipe_up: Escape, width: 15, key_back_color: benter, key_text_color: tenter}
 
   letter:
@@ -1191,11 +1191,11 @@ preset_keyboards:
       - {click: m, long_click: '?', swipe_down: "|", key_back_color: bh3, key_text_color: th3, label_symbol: ' '}
       - {click: BackSpace, width: 15, key_back_color: bbs, key_text_color: tbs}
 
-      - {click: Keyboard_symbols, long_click: Keyboard_number, width: 12.5, key_back_color: bgn, key_text_color: tgn}
-      - {click: Keyboard_number, long_click: Keyboard_t9, width: 12.5, key_back_color: bgn, key_text_color: tgn}
-      - {click: ',', label: ',', long_click: '.', width: 10, key_back_color: bh4, key_text_color: th4}
+      - {click: Keyboard_symbols, long_click: Keyboard_number, width: 12.5, label_symbol: ' ', key_back_color: bgn, key_text_color: tgn}
+      - {click: Keyboard_number, long_click: Keyboard_t9, width: 12.5, label_symbol: ' ', key_back_color: bgn, key_text_color: tgn}
+      - {click: ',', label: ',', long_click: '.', width: 10, label_symbol: ' ', key_back_color: bh4, key_text_color: th4}
       - {click: space, swipe_left: "Left", swipe_right: "Right", width: 35, key_back_color: bkg, key_text_color: tkg}
-      - {click: Mode_switch, long_click: Menu, width: 15, key_back_color: bh4, key_text_color: th4}
+      - {click: Mode_switch, long_click: Menu, width: 15, label_symbol: ' ', key_back_color: bh4, key_text_color: th4}
       - {click: Return, composing: Return1, swipe_up: Escape, width: 15, key_back_color: benter, key_text_color: tenter}
 
   number:

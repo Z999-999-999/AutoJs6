@@ -930,6 +930,7 @@ preset_keys:
   liquid_keyboard_switch: { label: 更多, send: FUNCTION, command: liquid_keyboard, option: "更多" }
   liquid_keyboard_exit: {label: 返回, send: FUNCTION, command: liquid_keyboard, option: "-1"}  #退出liquidkeyboard
   liquid_keyboard_emoji: { label: 🙂, send: FUNCTION, command: liquid_keyboard, option: "emoji" }
+  menu_keyboard: { label: 菜单, send: FUNCTION, command: menu_keyboard }
   clipboard_window: { label: "剪贴", send: FUNCTION, command: "clipboard_window", option: '0' } #0剪贴板，1收藏夹
   set_color_ink: { label: 切换到ink配色, send: FUNCTION, command: set_color_scheme, option: "ink" }
   set_theme_ink: { label: 切换到ink主题, send: FUNCTION, command: set_theme, option: "ink" } #空参数为刷新主题
@@ -1162,11 +1163,11 @@ preset_keyboards:
     - {click: 'n', long_click: '"', label_symbol: ' '}
     - {click: 'm', long_click: "MoeDict", label_symbol: ' '}
     - {click: BackSpace, width: 15, label_symbol: ' '}
-    - {click: Keyboard_symbols, long_click: Keyboard_number, width: 12.5}
-    - {click: Keyboard_number, long_click: Keyboard_t9, width: 12.5}
-    - {click: ',', label: '，', long_click: '.', width: 10}
+    - {click: Keyboard_symbols, long_click: Keyboard_number, width: 12.5, label_symbol: ' '}
+    - {click: Keyboard_number, long_click: Keyboard_t9, width: 12.5, label_symbol: ' '}
+    - {click: ',', label: '，', long_click: '.', width: 10, label_symbol: ' '}
     - {click: space, width: 35}
-    - {click: Mode_switch, long_click: Menu, width: 15}
+    - {click: Mode_switch, long_click: Menu, width: 15, label_symbol: ' '}
     - {click: Return, composing: Return1, width: 15}
   t9:
     name: 九键拼音
@@ -1285,11 +1286,11 @@ preset_keyboards:
     - {click: 'n', long_click: '"', label_symbol: ' '}
     - {click: 'm', long_click: "'", label_symbol: ' '}
     - {click: BackSpace, swipe_left: Escape, width: 15}
-    - {click: Keyboard_symbols, long_click: Keyboard_number, width: 12.5}
-    - {click: Keyboard_number, long_click: Keyboard_t9, width: 12.5}
-    - {click: ',', label: '，', long_click: '.', width: 10}
+    - {click: Keyboard_symbols, long_click: Keyboard_number, width: 12.5, label_symbol: ' '}
+    - {click: Keyboard_number, long_click: Keyboard_t9, width: 12.5, label_symbol: ' '}
+    - {click: ',', label: '，', long_click: '.', width: 10, label_symbol: ' '}
     - {click: space, width: 35}
-    - {click: Mode_switch, long_click: Menu, width: 15}
+    - {click: Mode_switch, long_click: Menu, width: 15, label_symbol: ' '}
     - {click: Return, composing: Return1, width: 15}
   us_intl:
     name: 美式国际
