@@ -940,7 +940,7 @@ class HidBridge(private val config: FeatureBridgeConfig) {
     /** Close exactly one channel ("usb" / "network" / "ble"). */
     fun close(transport: String): Boolean = closeTransport(transport)
 
-    internal fun closeTransport(transport: String): Boolean {
+    fun closeTransport(transport: String): Boolean {
         val name = normalizeTransport(transport)
         if (name !in canonicalTransports) {
             bridgeError = "HID_INVALID_TRANSPORT: unknown transport \"$transport\", use ble|usb|network"
