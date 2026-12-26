@@ -95,7 +95,7 @@ class CloudSettingsActivity : Activity() {
             textSize = 15f
             setTextColor(COLOR_PRIMARY)
             setHintTextColor(COLOR_HINT)
-            background = rounded(COLOR_INPUT_BG, dp(10))
+            background = rounded(COLOR_INPUT_BG, dp(14))
             setPadding(dp(14), dp(12), dp(14), dp(12))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -108,13 +108,22 @@ class CloudSettingsActivity : Activity() {
             setTextColor(COLOR_PRIMARY)
             setPadding(dp(4), dp(8), 0, dp(8))
         }
-        fun sectionTitle(text: String) = TextView(this).apply {
+        fun sectionTitle(text: String, summary: String = "") = TextView(this).apply {
             tag = "section:$text"
             this.text = text
-            textSize = 17f
+            // summary shown on the folded header (design p3): 不展开
+            // 也知道配了什么. Stored in contentDescription, rendered
+            // by the fold logic below.
+            contentDescription = summary
+            textSize = 15f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(COLOR_PRIMARY)
-            setPadding(dp(4), dp(22), 0, dp(10))
+            background = rounded(COLOR_CARD, dp(16))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) }
         }
 
         // ---- header: title + overflow (⋮) to app settings / log ----
@@ -125,7 +134,7 @@ class CloudSettingsActivity : Activity() {
         }
         headerBar.addView(TextView(this).apply {
             text = "云控"
-            textSize = 17f
+            textSize = 20f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(COLOR_PRIMARY)
             layoutParams = LinearLayout.LayoutParams(
@@ -146,7 +155,7 @@ class CloudSettingsActivity : Activity() {
         root.addView(headerBar)
         root.addView(buildStatusChipsBar())
         root.addView(TextView(this).apply {
-            text = "绿=已开启 红=未开启 · 双击图标跳转 · 长按说明"
+            text = "绿=正常 黄=待命/重连 红=未开启 · 双击图标跳转设置 · 长按看说明"
             textSize = 11f
             setTextColor(COLOR_SECONDARY)
             setPadding(dp(4), dp(3), 0, dp(6))
@@ -155,8 +164,8 @@ class CloudSettingsActivity : Activity() {
         // ---- status card ----
         val statusCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(Color.WHITE, dp(16))
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = rounded(COLOR_DEVICE_BG, dp(18))
+            setPadding(dp(14), dp(10), dp(14), dp(10))
             elevation = dp(2).toFloat()
         }
         val headerRow = LinearLayout(this).apply {
@@ -166,7 +175,7 @@ class CloudSettingsActivity : Activity() {
         headerView = TextView(this).apply {
             textSize = 15f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(COLOR_PRIMARY)
+            setTextColor(Color.parseColor("#EAF4F0"))
             layoutParams = LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
             )
@@ -183,13 +192,13 @@ class CloudSettingsActivity : Activity() {
             textSize = 11f
             setSingleLine(true)
             ellipsize = android.text.TextUtils.TruncateAt.END
-            setTextColor(COLOR_SECONDARY)
+            setTextColor(Color.parseColor("#9FC6BC"))
             setPadding(0, dp(4), 0, 0)
         }
         statusCard.addView(headerSubView)
         statusView = TextView(this).apply {
             textSize = 12f
-            setTextColor(COLOR_PRIMARY)
+            setTextColor(Color.parseColor("#D7EBE5"))
             setLineSpacing(0f, 1.2f)
             setPadding(0, dp(4), 0, 0)
         }
@@ -236,7 +245,7 @@ class CloudSettingsActivity : Activity() {
         // ---- settings live in a bottom drawer, off the main page ----
         val settingsRoot = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedTop(Color.WHITE, dp(20))
+            background = roundedTop(COLOR_BG, dp(28))
             setPadding(pad, dp(10), pad, pad * 2)
         }
         // grab handle
@@ -252,7 +261,7 @@ class CloudSettingsActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         drawerHeader.addView(TextView(this).apply {
-            text = "设置"
+            text = "云控设置"
             textSize = 18f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(COLOR_PRIMARY)
@@ -284,7 +293,7 @@ class CloudSettingsActivity : Activity() {
             } + "\n设备唯一编号：" + CloudSettings.hardwareId(this) + "\n应用连接 ID：" + CloudSettings.deviceId(this),
         ))
 
-        settingsRoot.addView(sectionTitle("连接与配对"))
+        settingsRoot.addView(sectionTitle("连接与配对", "地址 + 配对码"))
         settingsRoot.addView(label("中控地址（手机端发起连接）"))
         serverUrlInput = input("ws://172.16.100.211:8766").apply {
             setText(settings.serverUrl)
@@ -306,7 +315,7 @@ class CloudSettingsActivity : Activity() {
         settingsRoot.addView(pairingInput)
         settingsRoot.addView(Button(this).apply {
             text = "重新配对（清除本机设备 token）"
-            background = rounded(COLOR_INPUT_BG, dp(10))
+            background = rounded(COLOR_INPUT_BG, dp(14))
             setTextColor(COLOR_PRIMARY)
             setOnClickListener {
                 CloudSettings.clearDeviceToken(this@CloudSettingsActivity)
@@ -323,7 +332,7 @@ class CloudSettingsActivity : Activity() {
         tokenInput = input("token").apply { setText(settings.token) }
         settingsRoot.addView(tokenInput)
 
-        settingsRoot.addView(sectionTitle("设备标识"))
+        settingsRoot.addView(sectionTitle("设备标识", "名称 · 分组 · 编号"))
         settingsRoot.addView(label("设备名（可空，默认型号+后缀）"))
         deviceNameInput = input(CloudSettings.defaultDeviceName(this)).apply {
             setText(settings.deviceName)
@@ -334,7 +343,7 @@ class CloudSettingsActivity : Activity() {
         groupInput = input("group").apply { setText(settings.group) }
         settingsRoot.addView(groupInput)
 
-        settingsRoot.addView(sectionTitle("自动连接与保活"))
+        settingsRoot.addView(sectionTitle("自动连接与保活", "心跳 5 秒 · 前台保活"))
         settingsRoot.addView(label("心跳间隔 ms（5000–120000，默认 5000）"))
         heartbeatInput = input("5000").apply {
             setText(settings.heartbeatMs.toString())
@@ -353,26 +362,26 @@ class CloudSettingsActivity : Activity() {
         }
         settingsRoot.addView(foregroundCheck)
 
-        settingsRoot.addView(sectionTitle("权限"))
+        settingsRoot.addView(sectionTitle("权限", "截图 · 电池白名单"))
         settingsRoot.addView(Button(this).apply {
             text = "申请截图权限（下发截图脚本前预授权）"
-            background = rounded(COLOR_INPUT_BG, dp(10))
+            background = rounded(COLOR_INPUT_BG, dp(14))
             setTextColor(COLOR_PRIMARY)
             setOnClickListener { requestScreenCapturePermission() }
         })
 
         settingsRoot.addView(Button(this).apply {
             text = "忽略电池优化（长驻推荐）"
-            background = rounded(COLOR_INPUT_BG, dp(10))
+            background = rounded(COLOR_INPUT_BG, dp(14))
             setTextColor(COLOR_PRIMARY)
             setOnClickListener { requestIgnoreBatteryOptimizations() }
         })
 
-        settingsRoot.addView(sectionTitle("HID 连接"))
+        settingsRoot.addView(sectionTitle("HID 连接", "USB / WS / 蓝牙"))
         settingsRoot.addView(label("USB App 通道 / WS 远程 / 蓝牙 BLE 三种模式，同一时刻一条通道；脚本可双通道故障转移"))
         settingsRoot.addView(Button(this).apply {
             text = "HID 连接设置"
-            background = rounded(COLOR_INPUT_BG, dp(10))
+            background = rounded(COLOR_INPUT_BG, dp(14))
             setTextColor(COLOR_PRIMARY)
             setOnClickListener {
                 settingsDialog?.dismiss()
@@ -380,11 +389,11 @@ class CloudSettingsActivity : Activity() {
             }
         })
 
-        settingsRoot.addView(sectionTitle("输入法"))
+        settingsRoot.addView(sectionTitle("输入法", "26 / 9 键 · 剪贴板 · 脚本模式"))
         settingsRoot.addView(label("双模式输入法需开启并设为默认，脚本模式不弹键盘"))
         settingsRoot.addView(Button(this).apply {
             text = "输入法设置"
-            background = rounded(COLOR_INPUT_BG, dp(10))
+            background = rounded(COLOR_INPUT_BG, dp(14))
             setTextColor(COLOR_PRIMARY)
             setOnClickListener {
                 settingsDialog?.dismiss()
@@ -392,10 +401,10 @@ class CloudSettingsActivity : Activity() {
             }
         })
 
-        settingsRoot.addView(sectionTitle("其他"))
+        settingsRoot.addView(sectionTitle("其他", "应用设置 · 日志"))
         settingsRoot.addView(Button(this).apply {
             text = "应用设置"
-            background = rounded(COLOR_INPUT_BG, dp(10))
+            background = rounded(COLOR_INPUT_BG, dp(14))
             setTextColor(COLOR_PRIMARY)
             setOnClickListener {
                 settingsDialog?.dismiss()
@@ -404,7 +413,7 @@ class CloudSettingsActivity : Activity() {
         })
         settingsRoot.addView(Button(this).apply {
             text = "日志"
-            background = rounded(COLOR_INPUT_BG, dp(10))
+            background = rounded(COLOR_INPUT_BG, dp(14))
             setTextColor(COLOR_PRIMARY)
             setOnClickListener {
                 settingsDialog?.dismiss()
@@ -429,7 +438,9 @@ class CloudSettingsActivity : Activity() {
                 var expanded = expandedDefault
                 fun render() {
                     val base = (title.tag as String).removePrefix("section:")
-                    title.text = (if (expanded) "▾ " else "▸ ") + base
+                    val summary = title.contentDescription?.toString().orEmpty()
+                    title.text = (if (expanded) "▾ " else "▸ ") + base +
+                        if (!expanded && summary.isNotEmpty()) "    $summary" else ""
                     group.forEach { it.visibility = if (expanded) View.VISIBLE else View.GONE }
                 }
                 title.setOnClickListener { expanded = !expanded; render() }
@@ -456,7 +467,7 @@ class CloudSettingsActivity : Activity() {
             textSize = 16f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
-            background = rounded(COLOR_ACCENT, dp(12))
+            background = rounded(COLOR_ACCENT, dp(999))
             setPadding(0, dp(14), 0, dp(14))
             layoutParams = LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
@@ -466,13 +477,13 @@ class CloudSettingsActivity : Activity() {
         val drawerFooter = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.WHITE)
+            setBackgroundColor(COLOR_CARD)
             setPadding(pad, dp(10), pad, dp(14))
             addView(connectButton)
             addView(Button(this@CloudSettingsActivity).apply {
-                text = "断开"
-                background = rounded(COLOR_INPUT_BG, dp(12))
-                setTextColor(COLOR_PRIMARY)
+                text = "断开连接"
+                background = rounded(COLOR_RED_BG, dp(999))
+                setTextColor(COLOR_RED)
                 setPadding(dp(18), dp(14), dp(18), dp(14))
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -527,7 +538,7 @@ class CloudSettingsActivity : Activity() {
     private fun buildStatusChipsBar(): LinearLayout {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            background = rounded(Color.WHITE, dp(16))
+            background = rounded(COLOR_CARD, dp(18))
             setPadding(dp(6), dp(6), dp(6), dp(6))
             elevation = dp(2).toFloat()
         }
@@ -564,6 +575,13 @@ class CloudSettingsActivity : Activity() {
                         ).show()
                     }
                 }
+            }
+            chip.contentDescription = when (key) {
+                "cloud" -> "云控连接状态，双击跳转云控设置"
+                "hid" -> "HID 连接状态，双击跳转 HID 连接页"
+                "ime" -> "输入法状态，双击跳转输入法页"
+                "capture" -> "截图权限状态，双击申请截图权限"
+                else -> "电池白名单状态，双击去设置"
             }
             chip.setOnLongClickListener {
                 val label = when (key) {
@@ -687,9 +705,12 @@ class CloudSettingsActivity : Activity() {
             if (owner.isNotBlank()) append("  ·  用户 ").append(owner)
         }
         connBadge.text = if (connected) "● 已连接" else "● 未连接"
-        connBadge.setTextColor(if (connected) COLOR_GREEN else COLOR_SECONDARY)
+        connBadge.setTextColor(
+            if (connected) Color.parseColor("#7BC796")
+            else Color.parseColor("#E0B45C"),
+        )
         connBadge.background = rounded(
-            if (connected) COLOR_GREEN_BG else COLOR_GRAY_BG, dp(999),
+            Color.parseColor(if (connected) "#1E4D43" else "#4A3D1E"), dp(999),
         )
         val lines = mutableListOf<String>()
         if (connected && since > 0) {
@@ -723,7 +744,7 @@ class CloudSettingsActivity : Activity() {
             taskListView.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                background = rounded(Color.WHITE, dp(16))
+                background = rounded(COLOR_CARD, dp(18))
                 setPadding(dp(18), dp(28), dp(18), dp(28))
                 addView(TextView(this@CloudSettingsActivity).apply {
                     text = "暂无任务"
@@ -749,7 +770,7 @@ class CloudSettingsActivity : Activity() {
                 CloudTaskQueue.Status.FAILED, CloudTaskQueue.Status.TIMEOUT ->
                     Triple("失败", COLOR_RED, COLOR_RED_BG)
                 CloudTaskQueue.Status.RUNNING ->
-                    Triple("运行中", COLOR_ACCENT, COLOR_BLUE_BG)
+                    Triple("运行中", COLOR_ACCENT_DARK, COLOR_SELECTED_BG)
                 CloudTaskQueue.Status.QUEUED ->
                     Triple("等待中", COLOR_SECONDARY, COLOR_GRAY_BG)
                 CloudTaskQueue.Status.STOPPED ->
@@ -757,7 +778,7 @@ class CloudSettingsActivity : Activity() {
             }
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                background = rounded(Color.WHITE, dp(16))
+                background = rounded(COLOR_CARD, dp(18))
                 setPadding(dp(16), dp(14), dp(16), dp(14))
                 elevation = dp(1).toFloat()
                 layoutParams = LinearLayout.LayoutParams(
@@ -782,7 +803,7 @@ class CloudSettingsActivity : Activity() {
             })
             titleRow.addView(TextView(this).apply {
                 text = badgeText
-                textSize = 20f
+                textSize = 12f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(badgeColor)
                 background = rounded(badgeBg, dp(999))
@@ -801,7 +822,7 @@ class CloudSettingsActivity : Activity() {
                         (if (record.task.scheduleEnabled) " · 已启用" else " · 已停用") +
                         " · 下次 " + shortTime(record.task.scheduleNextRunAt)
                     textSize = 13f
-                    setTextColor(COLOR_ACCENT)
+                    setTextColor(COLOR_ACCENT_DARK)
                     setPadding(0, dp(4), 0, 0)
                 })
             }
@@ -953,19 +974,34 @@ class CloudSettingsActivity : Activity() {
 
     companion object {
         private const val REFRESH_MS = 1_000L
-        private val COLOR_BG = Color.parseColor("#F5F6F8")
-        private val COLOR_PRIMARY = Color.parseColor("#1A1D21")
-        private val COLOR_SECONDARY = Color.parseColor("#6B7280")
-        private val COLOR_HINT = Color.parseColor("#9CA3AF")
-        private val COLOR_INPUT_BG = Color.parseColor("#EEF0F3")
-        private val COLOR_ACCENT = Color.parseColor("#2563EB")
-        private val COLOR_GREEN = Color.parseColor("#15803D")
-        private val COLOR_GREEN_BG = Color.parseColor("#DCFCE7")
-        private val COLOR_RED = Color.parseColor("#DC2626")
-        private val COLOR_RED_BG = Color.parseColor("#FEE2E2")
-        private val COLOR_BLUE_BG = Color.parseColor("#DBEAFE")
-        private val COLOR_GRAY_BG = Color.parseColor("#E5E7EB")
-        private val COLOR_AMBER = Color.parseColor("#B45309")
-        private val COLOR_AMBER_BG = Color.parseColor("#FEF3C7")
     }
+
+    // Design tokens (低饱和青绿 Material3, 设计稿 p2/p3): one palette
+    // for cloud page + settings drawer, dark variant from same roles
+    // so 深色模式不崩、不白底刺眼. Other pages untouched.
+    private val night: Boolean
+        get() = (resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+    private fun c(light: String, dark: String): Int =
+        Color.parseColor(if (night) dark else light)
+    private val COLOR_BG get() = c("#F1F5F2", "#101714")
+    private val COLOR_CARD get() = c("#FFFFFF", "#18211D")
+    private val COLOR_PRIMARY get() = c("#17211E", "#E6EFEB")
+    private val COLOR_SECONDARY get() = c("#5D6D67", "#9DB0A8")
+    private val COLOR_HINT get() = c("#7A877F", "#7E9189")
+    private val COLOR_INPUT_BG get() = c("#E3EAE6", "#22302A")
+    private val COLOR_ACCENT get() = c("#14746A", "#5FB8AA")
+    private val COLOR_ACCENT_DARK get() = c("#0D5C54", "#5FB8AA")
+    private val COLOR_SELECTED_BG get() = c("#D7EBE5", "#1E3833")
+    private val COLOR_DEVICE_BG get() = c("#0F3D37", "#0F3D37")
+    private val COLOR_GREEN get() = c("#2E7D4F", "#7BC796")
+    private val COLOR_GREEN_BG get() = c("#D9EFE0", "#1E3833")
+    private val COLOR_RED get() = c("#B3403A", "#E08A84")
+    private val COLOR_RED_BG get() = c("#F6E0DE", "#3A2422")
+    private val COLOR_BLUE_BG get() = c("#D7EBE5", "#1E3833")
+    private val COLOR_GRAY_BG get() = c("#E7ECE9", "#22302A")
+    private val COLOR_AMBER get() = c("#B7791F", "#E0B45C")
+    private val COLOR_AMBER_BG get() = c("#FBEECD", "#38301E")
+    private val COLOR_OUTLINE get() = c("#DDE5E0", "#2B3A34")
 }
