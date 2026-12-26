@@ -14,7 +14,7 @@
     app:cardBackgroundColor="?android:itemBackground"
     app:cardCornerRadius="18dp"
     app:cardElevation="0dp"
-    app:cardUseCompatPadding="true">
+    app:cardUseCompatPadding="false">
 
     <org.autojs.autojs.ui.explorer.ExplorerRowLayout
         android:id="@+id/row"
