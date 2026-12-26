@@ -27,7 +27,7 @@ function main() {
     // "auto" 走 GPU、config["num_thread"] 调线程数，都需真机对比检出
     // 与耗时后再定；换 FP16/INT8 权重或减小 inputSize 同理。
     let config = yolov8s.getDefaultConfig(
-        "yolov8s-640", 640, 0.25, 0.35, "ALL", 0, LABELS
+        "yolov8s-640", 640, 0.5, 0.35, "ALL", 0, LABELS
     );
     // 预处理默认 letterbox + rgb（真机验证最佳）。检出为 0 且怀疑
     // 训练口径不同时，可改下面两行后重新 init 对比：

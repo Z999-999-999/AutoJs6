@@ -245,7 +245,7 @@ preset_color_schemes:
     comment_text_color: 0xff6c60
 
   starcraft:
-    name: 星際我爭霸／StarCraft
+    name: 星际我争霸／StarCraft
     author: Contralisk <contralisk@gmail.com>, original artwork by Blizzard Entertainment
     text_color: 0x88aacc
     candidate_text_color: 0x55bb30
@@ -269,7 +269,7 @@ preset_color_schemes:
     hilited_candidate_back_color: 0x3975CE
 
   solarized_rock:
-    name: 曬經石／Solarized Rock
+    name: 晒经石／Solarized Rock
     author: "Aben <tntaben@gmail.com>, based on Ethan Schoonover's Solarized color scheme"
     back_color: 0x002b36
     border_color: 0x002b36
@@ -325,7 +325,7 @@ preset_color_schemes:
     hilited_candidate_back_color: 0xf7c716
 
   doraemon:
-    name: "銅鑼衛門／Doraemon"
+    name: "铜锣卫门／Doraemon"
     author: "Patricivs <ipatrickmac@me.com>"
     text_color: 0xe50012
     back_color: 0xffffff
@@ -340,7 +340,7 @@ preset_color_schemes:
     hilited_candidate_back_color: 0x009fe8
 
   espagna:
-    name: "埃斯巴尼亞／España"
+    name: "埃斯巴尼亚／España"
     author: "Patricivs <ipatrickmac@me.com>"
     text_color: 0xffffff
     back_color: 0xc30d23
@@ -370,7 +370,7 @@ preset_color_schemes:
     hilited_candidate_back_color: 0xed6d3d
 
   kuma_shuzboz:
-    name: "熊出沒／Kuma Shuzboz"
+    name: "熊出没／Kuma Shuzboz"
     author: "Patricivs <ipatrickmac@me.com>"
     text_color: 0x000000
     back_color: 0xf8b62d
@@ -400,7 +400,7 @@ preset_color_schemes:
     hilited_candidate_back_color: 0xffffff
 
   macau:
-    name: "澳門／Macau"
+    name: "澳门／Macau"
     author: "Patricivs <ipatrickmac@me.com>"
     text_color: 0xffd900
     back_color: 0x00a381
@@ -430,7 +430,7 @@ preset_color_schemes:
     hilited_candidate_back_color: 0xd71e54
 
   ps4:
-    name: "遊驛四／PS4"
+    name: "游驿四／PS4"
     author: "Patricivs <ipatrickmac@me.com>"
     text_color: 0xffffff
     back_color: 0x000000
@@ -445,7 +445,7 @@ preset_color_schemes:
     hilited_candidate_back_color: 0x009fe8
 
   skype:
-    name: "斯蓋普／Skype"
+    name: "斯盖普／Skype"
     author: "Patricivs <ipatrickmac@me.com>"
     text_color: 0xffffff
     back_color: 0x00adef
@@ -460,7 +460,7 @@ preset_color_schemes:
     hilited_candidate_back_color: 0xffffff
 
   xbox_silver:
-    name: "銀色叉盒／Xbox Silver"
+    name: "银色叉盒／Xbox Silver"
     author: "Patricivs <ipatrickmac@me.com>"
     text_color: 0x8dc21f
     back_color: 0xeeeeef
@@ -505,7 +505,7 @@ preset_color_schemes:
     hilited_candidate_back_color: 0x2aa198
 
   smurfs:
-    name: "藍精靈／Smurfs"
+    name: "蓝精灵／Smurfs"
     author: "skoj <skoj@qq.com>"
     text_color: 0xffffff
     back_color: 0x1778bf
@@ -550,7 +550,7 @@ preset_color_schemes:
     hilited_candidate_back_color: 0xa8c450
 
   cool_breeze:
-    name: "清風／Cool Breeze"
+    name: "清风／Cool Breeze"
     author: "skoj <skoj@qq.com>"
     text_color: 0xFF0000
     back_color: 0xFBFBFF
@@ -577,7 +577,7 @@ preset_color_schemes:
     hilited_candidate_back_color: 0xdd4b39
 
   modern_warfare:
-    name: "現代戰爭／Modern Warfare"
+    name: "现代战争／Modern Warfare"
     author: P1461
     text_color: 0x70bc14
     back_color: 0x0d1b0a
@@ -590,7 +590,7 @@ preset_color_schemes:
     hilited_candidate_back_color: 0x636f67
 
   brisk:
-    name: "輕盈／Brisk"
+    name: "轻盈／Brisk"
     author: "skoj <skoj@qq.com>"
     text_color: 0xdc3822
     back_color: 0xffffff
@@ -602,7 +602,7 @@ preset_color_schemes:
     hilited_candidate_back_color: 0xffffff
 
   starcraft_ii:
-    name: "星際爭霸Ⅱ／StarCraft Ⅱ"
+    name: "星际争霸Ⅱ／StarCraft Ⅱ"
     author: "Patricivs <ipatrickmac@me.com>"
     text_color: 0xffffff
     back_color: 0x0a1929
@@ -636,7 +636,7 @@ preset_color_schemes:
     #   小鶴飛揚：白底藍字，紅色標明。
     #   根據小鶴雙拼官網圖片製作
     #   http://www.flypy.com/images/mr.png
-    name: "小鶴飛揚／flypy"
+    name: "小鹤飞扬／flypy"
     author: "Pal.lxk <Pal.lxk@gmail.com>"
     text_color: 0x000000
     back_color: 0xffffff
@@ -679,7 +679,7 @@ preset_color_schemes:
     hilited_text_color: 0x7f7f7f
     key_text_color: 0x7f7f7f
     label_color: 0x7f7f7f
-    name: "一葉孤城"
+    name: "一叶孤城"
     off_key_text_color: 0x7f7f7f
     text_color: 0x7f7f7f
 
@@ -843,7 +843,7 @@ android_keys:
     gap: 間隔
     preview: 預覽
     hint: 提示
-    label: 標籤
+    label: 标签
     states: 狀態標籤
     repeatable: 連續按鍵
     functional: 功能鍵
@@ -861,19 +861,19 @@ preset_keys:
   # 安卓
   BRIGHTNESS_DOWN: {label: 亮度-, send: BRIGHTNESS_DOWN}
   BRIGHTNESS_UP: {label: 亮度+, send: BRIGHTNESS_UP}
-  CALCULATOR: {label: 計算機, send: CALCULATOR}
-  CALENDAR: {label: 日曆, send: CALENDAR}
-  CONTACTS: {label: 電話簿, send: CONTACTS}
+  CALCULATOR: {label: 计算机, send: CALCULATOR}
+  CALENDAR: {label: 日历, send: CALENDAR}
+  CONTACTS: {label: 电话簿, send: CONTACTS}
   ENVELOPE: {label: 信箱, send: ENVELOPE}
-  EXPLORER: {label: 瀏覽器, send: EXPLORER}
-  MUSIC: {label: 音樂, send: MUSIC}
-  POWER: {label: 電源, send: POWER}
-  SEARCH: {label: 搜尋, send: SEARCH}
+  EXPLORER: {label: 浏览器, send: EXPLORER}
+  MUSIC: {label: 音乐, send: MUSIC}
+  POWER: {label: 电源, send: POWER}
+  SEARCH: {label: 搜索, send: SEARCH}
   SLEEP: {label: 休眠, send: SLEEP}
-  VOICE_ASSIST: {label: 語音, send: VOICE_ASSIST}
+  VOICE_ASSIST: {label: 语音, send: VOICE_ASSIST}
   VOLUME_DOWN: {label: 音量-, send: VOLUME_DOWN}
   VOLUME_UP: {label: 音量+, send: VOLUME_UP}
-  VOLUME_MUTE: {label: 靜音, send: VOLUME_MUTE}
+  VOLUME_MUTE: {label: 静音, send: VOLUME_MUTE}
   # 編輯
   Shift_L: {label: Shift, send: Shift_L, shift_lock: ascii_long}
   Return: {label: enter_labels, send: Return}
@@ -904,7 +904,7 @@ preset_keys:
   paste_text: {label: 粘贴文本, send: Control+Shift+Alt+v} #>=Android 6.0
   share_text: {label: 分享文本, send: Control+Alt+s} #>=Android 6.0
   redo: {label: 重做, send: Control+Shift+z} #>=Android 6.0
-  undo: {label: 撤銷, send: Control+z} #>=Android 6.0
+  undo: {label: 撤销, send: Control+z} #>=Android 6.0
   # rime組合鍵
   F4: {label: 方案菜单, send: F4}
   BackToPreviousSyllable: {label: 删音节, send: Control+BackSpace}
@@ -926,7 +926,7 @@ preset_keys:
   Keyboard_default: {label: 返回, send: Eisu_toggle, select: .default}
   Keyboard_26: {label: 26键, send: FUNCTION, command: select_schema, option: pinyin_simp}
   Keyboard_t9: {label: 九键, send: FUNCTION, command: select_schema, option: t9}
-  Keyboard_switch: {label: 鍵盤, send: Eisu_toggle, select: .next}
+  Keyboard_switch: {label: 键盘, send: Eisu_toggle, select: .next}
   liquid_keyboard_switch: { label: 更多, send: FUNCTION, command: liquid_keyboard, option: "更多" }
   liquid_keyboard_exit: {label: 返回, send: FUNCTION, command: liquid_keyboard, option: "-1"}  #退出liquidkeyboard
   liquid_keyboard_emoji: { label: 🙂, send: FUNCTION, command: liquid_keyboard, option: "emoji" }
@@ -942,7 +942,7 @@ preset_keys:
   one_hand_switch_2: {toggle: _one_hand_mode_2, send: SWITCH_CHARSET, states: [ 右手, 普通 ]}
   one_hand_switch_3: {toggle: _one_hand_mode_3, send: SWITCH_CHARSET, states: [ 左手, 右手 ]}
   Color_switch: {label: 配色, send: PROG_RED}
-  Help: {label: 說明, send: HELP}
+  Help: {label: 说明, send: HELP}
   Info: {label: 关于, send: INFO}
   Menu: {label: 方案, send: MENU}
   Settings: {label: 设置, send: SETTINGS}
@@ -957,9 +957,9 @@ preset_keys:
   ChineseDate: {label: 農曆, command: date, option: "zh_CN@calendar=chinese"} #農曆等日期(>=Android 7.0)：date 語言@calendar=曆法 格式。具體參見https://developer.android.com/reference/android/icu/util/Calendar.html
   Time: {label: 时间, command: date, option: "HH:mm:ss"} #時間： date 格式
   TrimeApp: {label: 同文, command: run, option: "com.osfans.trime"} #運行程序: run 包名
-  TrimeCmp: {label: 同文組件, command: run, option: "com.osfans.trime/.ui.main.MainActivity"} #運行程序指定組件: run 包名/組件名
-  Homepage: {label: 同文主页, command: run, option: "https://github.com/osfans/trime"} #查看網頁: run 網址
-  CommitHomepage: {label: 同文網址, commit: https://github.com/osfans/trime} #直接上屏
+  TrimeCmp: {label: 同文组件, command: run, option: "com.osfans.trime/.ui.main.MainActivity"} #運行程序指定组件: run 包名/组件名
+  Homepage: {label: 同文主页, command: run, option: "https://github.com/osfans/trime"} #查看网页: run 网址
+  CommitHomepage: {label: 同文网址, commit: https://github.com/osfans/trime} #直接上屏
   Wiki: {label: 维基, command: run, option: "https://zh.wikipedia.org/wiki/%s"} #搜索网页: %s或者%1$s爲當前字符
   Google: {label: 谷歌, command: run, option: "https://www.google.com/search?q=%s"} #搜索网页: %s或者%1$s爲當前字符
   MoeDict: {label: 萌典, command: run, option: "https://www.moedict.tw/%3$s"} #搜索网页: %3$s爲光標前字符
@@ -1025,7 +1025,7 @@ tool_bar:
 
 preset_keyboards:
   default:
-    name: 默认40鍵
+    name: 默认40键
     author: "osfans <waxaca@163.com>"
     ascii_mode: 0
     width: 10
@@ -1114,7 +1114,7 @@ preset_keyboards:
     reset_ascii_mode: true  #显示键盘时重置为ascii_mode指定的状态
     lock: false
   qwerty0:
-    name: 默认36鍵
+    name: 默认36键
     author: "osfans <waxaca@163.com>"
     ascii_mode: 0
     width: 10
@@ -1196,7 +1196,7 @@ preset_keyboards:
     - {click: space, width: 40}
     - {click: '0', label: '0'}
   qwerty_:
-    name: 默认30鍵
+    name: 默认30键
     author: "osfans <waxaca@163.com>"
     ascii_mode: 0
     width: 10
@@ -1240,7 +1240,7 @@ preset_keyboards:
     - {click: BackSpace, width: 15}
     - {click: Return, composing: Return1, long_click: CommitComment, width: 15}
   qwerty:
-    name: 默认26鍵
+    name: 默认26键
     author: "osfans <waxaca@163.com>"
     ascii_mode: 0
     columns: 10 #鍵盤列數，超過則自動換行，默認30列
@@ -1294,7 +1294,7 @@ preset_keyboards:
     - {click: '/', long_click: '?'}
     - {click: Return, composing: Return1, long_click: CommitComment, width: 15}
   us_intl:
-    name: 美式國際
+    name: 美式国际
     author: "Terry Tsang <archerindigo@gmail.com>"
     ascii_mode: 1
     width: 10
@@ -1349,7 +1349,7 @@ preset_keyboards:
     - {click: BackSpace, swipe_right: Delete, swipe_left: Escape, width: 15}
     - {click: Return, long_click: CommitComment, width: 15}
   number:
-    name: 默认數字
+    name: 默认数字
     author: "osfans <waxaca@163.com>"
     width: 20
     height: 44
@@ -1434,7 +1434,7 @@ preset_keyboards:
     - {click: liquid_keyboard_switch, long_click: Delete}
     - {click: Return, long_click: select_all, width: 15}
   bopomofo:
-    name: 註音鍵盤
+    name: 注音键盘
     author: "皛筱晓小笨鱼"
     ascii_mode: 0
     ascii_keyboard: letter
@@ -1490,7 +1490,7 @@ preset_keyboards:
     - {click: BackSpace, long_click: Escape, width: 10}
     - {click: Return, composing: Return1, long_click: CommitComment, width: 10}
   cangjie5:
-    name: 倉頡五代鍵盤
+    name: 仓颉五代键盘
     author: "皛筱晓小笨鱼"
     ascii_mode: 0
     width: 10
@@ -1535,7 +1535,7 @@ preset_keyboards:
     - {click: Return, composing: Return1, long_click: CommitComment, width: 10}
   cangjie6:
     ascii_mode: 0
-    name: 倉頡六代
+    name: 仓颉六代
     author: 吴琛11
     height: 44
     width: 9.7
@@ -1594,7 +1594,7 @@ preset_keyboards:
   scj6:
     __include: /preset_keyboards/cangjie5
   stroke:
-    name: 五筆畫鍵盤
+    name: 五笔画键盘
     author: 皛筱晓小笨鱼
     ascii_mode: 0
     width: 20
@@ -1617,7 +1617,7 @@ preset_keyboards:
     - {click: Keyboard_letter, long_click: Menu, width: 10}
     - {click: Return, composing: Return1, long_click: CommitComment, width: 20}
   telegraph:
-    name: 電碼
+    name: 电码
     author: 熊貓阿Bo
     ascii_mode: 0
     width: 20
@@ -1646,7 +1646,7 @@ preset_keyboards:
     - {click: space, width: 60}
     - {click: Return, composing: Return1}
   terra_pinyin:
-    name: 地球拼音鍵盤
+    name: 地球拼音键盘
     author: 默默ㄇㄛˋ
     ascii_mode: 0
     width: 10
@@ -1690,7 +1690,7 @@ preset_keyboards:
     - {click: '\', long_click: '.', composing: 'ˋ', send_bindings: false}  #四聲
     - {click: Return, composing: Return1, long_click: CommitComment}
   array30:
-    name: 行列30配美式國際
+    name: 行列30配美式国际
     author: "Terry Tsang <archerindigo@gmail.com>"
     ascii_mode: 1
     width: 10

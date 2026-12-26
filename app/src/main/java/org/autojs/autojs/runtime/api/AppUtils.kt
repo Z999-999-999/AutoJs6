@@ -47,6 +47,15 @@ class AppUtils(context: Context, @get:ScriptInterface val fileProviderAuthority:
     @Volatile
     private var mCurrentActivityRef = WeakReference<Activity?>(null)
 
+    // HONOR/HUAWEI background-start warning throttle (5 min per target):
+    // a script retrying launch in a loop must not flood the log, and we
+    // never auto-tap the system auto-jump dialog.
+    @Volatile
+    private var lastHonorWarnMs = 0L
+
+    @Volatile
+    private var lastHonorWarnTarget: String? = null
+
     @ScriptInterface
     fun launch(o: Any?) = when (o) {
         is App -> launchPackage(o)
@@ -101,6 +110,8 @@ class AppUtils(context: Context, @get:ScriptInterface val fileProviderAuthority:
                     accessibilityServiceBound = A11yService.hasInstance(),
                     overlayPermissionDeclared = declaresPermission(Manifest.permission.SYSTEM_ALERT_WINDOW),
                     miuiBackgroundPopupDenied = !XiaomiBackgroundPopupPermission(mContext).has(),
+                    manufacturer = Build.MANUFACTURER ?: "",
+                    brand = Build.BRAND ?: "",
                 )
                 AppLaunchDiagnosis.classify(facts)?.let {
                     reportLaunchDiagnosis(it, packageName, null, AppLaunchDiagnosis.missingLaunchPermissions(facts))
@@ -148,6 +159,22 @@ class AppUtils(context: Context, @get:ScriptInterface val fileProviderAuthority:
         startError: Throwable?,
         missingPermissions: List<AppLaunchDiagnosis.LaunchPermission> = emptyList(),
     ) {
+        // Throttle only the HONOR/HUAWEI hint; other missing
+        // permissions in the same report still go out immediately.
+        var effectiveMissing = missingPermissions
+        if (AppLaunchDiagnosis.LaunchPermission.HONOR_HUAWEI_BACKGROUND_POPUP in missingPermissions) {
+            val now = System.currentTimeMillis()
+            val throttled = target == lastHonorWarnTarget &&
+                !AppLaunchDiagnosis.shouldReportHonorWarn(lastHonorWarnMs, now)
+            if (throttled) {
+                effectiveMissing = missingPermissions -
+                    AppLaunchDiagnosis.LaunchPermission.HONOR_HUAWEI_BACKGROUND_POPUP
+                if (effectiveMissing.isEmpty()) return
+            } else {
+                lastHonorWarnMs = now
+                lastHonorWarnTarget = target
+            }
+        }
         val visibilityHint = mContext.getString(R.string.text_app_launch_hint_package_visibility)
         val message = when (reason) {
             AppLaunchDiagnosis.Reason.NOT_INSTALLED -> mContext.getString(R.string.text_app_launch_failed_not_installed, target)
@@ -157,7 +184,7 @@ class AppUtils(context: Context, @get:ScriptInterface val fileProviderAuthority:
                 R.string.text_app_launch_failed_start_rejected, target, startError?.let { "${it.javaClass.simpleName}: ${it.message}" } ?: "-",
             )
             AppLaunchDiagnosis.Reason.MAYBE_BLOCKED_IN_BACKGROUND -> {
-                AppLaunchDiagnosis.backgroundLaunchMessage(target, missingPermissions) { resId, args -> mContext.getString(resId, *args) }
+                AppLaunchDiagnosis.backgroundLaunchMessage(target, effectiveMissing) { resId, args -> mContext.getString(resId, *args) }
             }
             AppLaunchDiagnosis.Reason.NAME_NOT_FOUND -> mContext.getString(R.string.text_app_launch_failed_name_not_found, target)
             AppLaunchDiagnosis.Reason.NAME_NOT_VISIBLE -> "${mContext.getString(R.string.text_app_launch_failed_name_not_found, target)}. $visibilityHint"

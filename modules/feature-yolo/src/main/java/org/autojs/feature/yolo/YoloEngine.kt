@@ -109,6 +109,23 @@ class YoloEngine(
                 YoloConfig.BindCpu.BIG -> CpuBinding.BIG
                 YoloConfig.BindCpu.LITTLE -> CpuBinding.LITTLE
             },
+            useFp16Arithmetic = config.useFp16Arithmetic,
+        )
+        // One init line naming every knob that affects speed/accuracy,
+        // so a slow or drifting run is diagnosable from logcat alone.
+        // bindCpu is process-global in NCNN (set_cpu_powersave): the
+        // most recently loaded model (OCR or YOLO) wins for both.
+        Log.i(
+            TAG,
+            "yolo init model=${config.modelName} imgsz=${config.inputSize} " +
+                "conf=${config.confThreshold} iou=${config.iouThreshold} " +
+                "threads=${config.numThreads} bind=${config.bindCpu} " +
+                "backend=${config.useVulkanCompute} " +
+                "fp16Storage=${options.useFp16Storage} " +
+                "fp16Arithmetic=${config.useFp16Arithmetic} " +
+                "preprocess=${config.preprocessMode}/${config.channelOrder} " +
+                "debug=${config.debug} " +
+                "(bindCpu is process-global in NCNN; last loaded model wins)",
         )
         if (!runtime.load(paramPath, binPath, options)) {
             lastError = runtime.lastError()
@@ -155,6 +172,7 @@ class YoloEngine(
         }
 
         return try {
+            val preprocessStartNs = System.nanoTime()
             val prepared = when (cfg.preprocessMode) {
                 YoloConfig.PreprocessMode.LETTERBOX ->
                     letterbox(bitmap, cfg.inputSize, cfg.channelOrder)
@@ -165,6 +183,7 @@ class YoloEngine(
                 cfg, prepared.input, imageWidth, imageHeight,
                 prepared.scaleX, prepared.scaleY,
                 prepared.padX, prepared.padY, classFilter,
+                preprocessMs = (System.nanoTime() - preprocessStartNs) / 1_000_000,
             )
         } catch (e: Exception) {
             lastError = "YOLO detection failed: ${e.message}"
@@ -249,8 +268,9 @@ class YoloEngine(
      * Diagnostic summary of the most recent raw model output (shape,
      * input plane ranges, per-channel ranges, top-5 raw class scores;
      * see [YoloRawStats]), or "" before the first detection. Also
-     * written to logcat under tag `AutoJsYolo` on every detection, so
-     * a dets=0 retest can tell preprocessing, channel order, output
+     * computed (and written to logcat under tag `AutoJsYolo`) only when a
+     * detection returns zero boxes or YoloConfig.debug is on, so a
+     * dets=0 retest can tell preprocessing, channel order, output
      * layout and stripped-sigmoid causes apart from one log line.
      */
     @Synchronized
@@ -460,7 +480,9 @@ class YoloEngine(
         padX: Float,
         padY: Float,
         classFilter: List<String>,
+        preprocessMs: Long = 0,
     ): List<YoloDetection> {
+        val forwardStartNs = System.nanoTime()
         val output = runtime.forward(
             input, cfg.inputSize, cfg.inputSize, 3, INPUT_BLOB, OUTPUT_BLOB,
         ) ?: run {
@@ -482,6 +504,8 @@ class YoloEngine(
             return emptyList()
         }
 
+        val forwardMs = (System.nanoTime() - forwardStartNs) / 1_000_000
+        val decodeStartNs = System.nanoTime()
         val channels = oriented.second
         val anchors = oriented.third
         // Exports that strip the sigmoid emit raw logits; only then
@@ -495,22 +519,7 @@ class YoloEngine(
         } else {
             oriented.first
         }
-        lastRawStats = YoloRawStats.summarize(
-            shape = output.shape,
-            raw = oriented.first,
-            channels = channels,
-            anchors = anchors,
-            labels = cfg.labels,
-            input = input,
-            inputSize = cfg.inputSize,
-            preprocess = "${cfg.preprocessMode.name.lowercase()}/" +
-                cfg.channelOrder.name.lowercase(),
-            sigmoidApplied = sigmoidApplied,
-        )
-        Log.i(TAG, lastRawStats)
-
-        lastError = ""
-        return YoloDecoder.decode(
+        val detections = YoloDecoder.decode(
             raw = rawForDecode,
             channels = channels,
             anchors = anchors,
@@ -523,6 +532,40 @@ class YoloEngine(
             imageHeight = imageHeight,
             classFilter = classFilter.toSet(),
         )
+        val decodeMs = (System.nanoTime() - decodeStartNs) / 1_000_000
+        if (cfg.debug) {
+            Log.d(
+                TAG,
+                "yolo timing preprocess=${preprocessMs}ms forward=${forwardMs}ms " +
+                    "decode=${decodeMs}ms dets=${detections.size} " +
+                    "threads=${cfg.numThreads} bind=${cfg.bindCpu} " +
+                    "backend=${cfg.useVulkanCompute} " +
+                    "fp16Arithmetic=${cfg.useFp16Arithmetic}",
+            )
+        }
+        // RawStats scans input planes + every output channel; only pay
+        // it for the dets=0 failure mode (or explicit debug), not on
+        // every successful frame.
+        if (detections.isEmpty() || cfg.debug) {
+            lastRawStats = YoloRawStats.summarize(
+                shape = output.shape,
+                raw = oriented.first,
+                channels = channels,
+                anchors = anchors,
+                labels = cfg.labels,
+                input = input,
+                inputSize = cfg.inputSize,
+                preprocess = "${cfg.preprocessMode.name.lowercase()}/" +
+                    cfg.channelOrder.name.lowercase(),
+                sigmoidApplied = sigmoidApplied,
+            )
+            Log.i(TAG, lastRawStats)
+        } else {
+            lastRawStats = ""
+        }
+
+        lastError = ""
+        return detections
     }
 
     /**

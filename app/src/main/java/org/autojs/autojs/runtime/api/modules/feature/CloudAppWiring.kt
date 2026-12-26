@@ -8,6 +8,7 @@ import android.os.Build
 import android.util.Log
 import android.view.WindowManager
 import org.autojs.autojs.AutoJs
+import org.autojs.autojs.core.accessibility.AccessibilityTool
 import org.autojs.autojs.execution.ExecutionConfig
 import org.autojs.autojs.execution.ScriptExecution
 import org.autojs.autojs.execution.ScriptExecutionListener
@@ -86,6 +87,21 @@ object CloudAppWiring {
         FeatureStatusProviders.hidStatus = {
             if (HidConnectionManager.isIncluded) HidConnectionManager.status()
             else mapOf("connected" to false, "reconnecting" to false)
+        }
+        // Cloud page accessibility chip + drawer entry: status from
+        // AccessibilityTool, double-tap opens system settings. The
+        // switch itself is always flipped by the user.
+        FeatureStatusProviders.accessibilityStatus = {
+            val tool = AccessibilityTool(application)
+            mapOf(
+                "enabled" to tool.hasService(),
+                "running" to tool.isRunning(),
+                "operational" to tool.isOperational(),
+                "malfunctioning" to tool.isMalfunctioning(),
+            )
+        }
+        FeatureStatusProviders.openAccessibilitySettings = {
+            AccessibilityTool(application).launchSettings()
         }
         if (isMainProcess(application) && isIncluded) {
             CloudRuntime.maybeAutoStart(application)

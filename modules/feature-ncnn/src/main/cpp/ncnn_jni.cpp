@@ -31,6 +31,7 @@
 #include <ncnn/cpu.h>       // ncnn::set_cpu_powersave
 #include <ncnn/mat.h>       // ncnn::Mat
 #include <ncnn/net.h>       // ncnn::Net, ncnn::Extractor, ncnn::Option
+#include <ncnn/allocator.h>  // ncnn::PoolAllocator
 #if NCNN_VULKAN
 #include <ncnn/gpu.h>       // ncnn::get_gpu_count
 #endif
@@ -38,6 +39,7 @@
 
 #define LOG_TAG "AutoJsNcnn"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
+#define LOGW(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
 
 namespace {
@@ -76,6 +78,12 @@ struct NcnnContext {
     int out_c = 0;
 #if AUTOJS_HAS_NCNN
     ncnn::Net net;
+    // Pool allocators reused across forwards: intermediate blobs and
+    // workspace come from the pool instead of malloc/free per layer
+    // per frame. They must outlive the Net's Option pointers, so they
+    // live in the context beside the Net and are cleared on reload.
+    ncnn::PoolAllocator blob_pool;
+    ncnn::PoolAllocator workspace_pool;
 #endif
 };
 
@@ -192,7 +200,13 @@ Java_org_autojs_feature_ncnn_NcnnNative_nativeLoad(
     // every load (the old behaviour) churned affinity on each script
     // run for no benefit.
     if (ncnn::get_cpu_powersave() != powersave) {
-        LOGI("nativeLoad: set_cpu_powersave %d -> %d",
+        // bindCpu is process-global in NCNN, not per-model: changing it
+        // here also rebinds any OCR/YOLO model loaded earlier, and the
+        // most recently loaded model wins. Warn instead of silently
+        // pretending each model keeps its own binding.
+        LOGW("nativeLoad: bindCpu is process-global in NCNN "
+             "(set_cpu_powersave %d -> %d); last loaded model wins "
+             "for OCR and YOLO alike",
              ncnn::get_cpu_powersave(), powersave);
         ncnn::set_cpu_powersave(powersave);
     }
@@ -220,7 +234,14 @@ Java_org_autojs_feature_ncnn_NcnnNative_nativeLoad(
     }
 
     ctx->net.clear();
+    ctx->blob_pool.clear();
+    ctx->workspace_pool.clear();
     ncnn::Option& opt = ctx->net.opt;
+    opt.blob_allocator = &ctx->blob_pool;
+    opt.workspace_allocator = &ctx->workspace_pool;
+    // Light mode frees intermediate blobs as soon as they are consumed
+    // instead of keeping every layer output alive until extract().
+    opt.lightmode = true;
     opt.num_threads = num_threads;
     opt.use_fp16_packed = use_fp16_storage == JNI_TRUE;
     opt.use_fp16_storage = use_fp16_storage == JNI_TRUE;
@@ -235,9 +256,11 @@ Java_org_autojs_feature_ncnn_NcnnNative_nativeLoad(
     // Stage logs: if a load ever hangs again on a real device, logcat
     // shows exactly which stage (param parse vs model weight load /
     // fp16 conversion) it stopped in, instead of a silent spin.
-    LOGI("nativeLoad: load_param %s (threads=%d, vulkan=%d, fp16_storage=%d)",
-         param.c_str(), num_threads, want_vulkan ? 1 : 0,
-         use_fp16_storage == JNI_TRUE ? 1 : 0);
+    LOGI("nativeLoad: load_param %s (threads=%d, bind=%d, vulkan=%d, "
+         "fp16_storage=%d, fp16_arithmetic=%d, lightmode=1, pool=1)",
+         param.c_str(), num_threads, cpu_binding, want_vulkan ? 1 : 0,
+         use_fp16_storage == JNI_TRUE ? 1 : 0,
+         use_fp16_arithmetic == JNI_TRUE ? 1 : 0);
     if (ctx->net.load_param(param.c_str()) != 0) {
         ctx->last_error = "Failed to load NCNN param file: " + param;
         ctx->net.clear();

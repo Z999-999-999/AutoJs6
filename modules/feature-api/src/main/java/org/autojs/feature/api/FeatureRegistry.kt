@@ -105,4 +105,26 @@ object FeatureStatusProviders {
     /** HID bridge status map: connected / reconnecting / transport / peer. */
     @Volatile
     var hidStatus: (() -> Map<String, Any?>)? = null
+
+    /**
+     * Accessibility status map: enabled (in system settings) /
+     * running (bound) / operational (enabled and workable) /
+     * malfunctioning. Green = operational, yellow = enabled but not
+     * operational, red = not enabled.
+     * zh-CN: 无障碍状态: enabled 已启用 / running 已绑定 /
+     * operational 可用 / malfunctioning 异常. 绿=可用, 黄=已启用未运行,
+     * 红=未开启.
+     */
+    @Volatile
+    var accessibilityStatus: (() -> Map<String, Any?>)? = null
+
+    /**
+     * Opens the system accessibility settings page (app layer owns
+     * the Context and the guide toast). The user still has to flip
+     * the switch themselves; nothing auto-taps system dialogs.
+     * zh-CN: 打开系统无障碍设置页; 开关仍需用户手动打开,
+     * 不自动点击系统弹窗.
+     */
+    @Volatile
+    var openAccessibilitySettings: (() -> Unit)? = null
 }

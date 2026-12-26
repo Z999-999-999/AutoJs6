@@ -29,6 +29,9 @@ class YoloTypesTest {
         val config = config()
         assertEquals(YoloConfig.PreprocessMode.LETTERBOX, config.preprocessMode)
         assertEquals(YoloConfig.ChannelOrder.RGB, config.channelOrder)
+        // FP16 arithmetic and debug diagnostics are opt-in.
+        assertFalse(config.useFp16Arithmetic)
+        assertFalse(config.debug)
     }
 
     @Test

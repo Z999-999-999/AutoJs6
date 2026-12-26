@@ -98,6 +98,8 @@ class FeatureScriptValuesTest {
         assertEquals(0, map["useVulkan"])
         assertEquals(listOf("aixin", "pinglun"), map["labels"])
         assertEquals(4, map["num_thread"])
+        assertEquals(false, map["useFp16Arithmetic"])
+        assertEquals(false, map["debug"])
 
         val auto = YoloScriptConfig.defaultMap(
             "yolov8s-640", 640, 0.25, 0.35, "big", "auto", listOf("a"),
@@ -118,6 +120,8 @@ class FeatureScriptValuesTest {
                 "useVulkan" to 0.0,
                 "labels" to listOf("aixin", "pinglun"),
                 "num_thread" to 2.0,
+                "useFp16Arithmetic" to true,
+                "debug" to true,
             ),
         )
         assertEquals(640, canonical.inputSize)
@@ -125,6 +129,8 @@ class FeatureScriptValuesTest {
         assertEquals(YoloConfig.VulkanMode.OFF, canonical.useVulkanCompute)
         assertEquals(listOf("aixin", "pinglun"), canonical.labels)
         assertEquals(2, canonical.numThreads)
+        assertEquals(true, canonical.useFp16Arithmetic)
+        assertEquals(true, canonical.debug)
 
         val legacy = YoloScriptConfig.parse(
             mapOf(
@@ -140,6 +146,8 @@ class FeatureScriptValuesTest {
         assertEquals(listOf("pinglun"), legacy.labels)
         assertEquals(YoloConfig.VulkanMode.AUTO, legacy.useVulkanCompute)
         assertEquals(YoloConfig.BindCpu.LITTLE, legacy.bindCpu)
+        assertEquals(false, legacy.useFp16Arithmetic)
+        assertEquals(false, legacy.debug)
     }
 
     @Test

@@ -323,7 +323,7 @@ preset_color_schemes:
     comment_text_color: 0xffff6c60
 
   starcraft:
-    name: 星際我爭霸／StarCraft
+    name: 星际我争霸／StarCraft
     author: Contralisk <contralisk@gmail.com>, original artwork by Blizzard Entertainment
     text_color: 0xff88aacc
     candidate_text_color: 0xff55bb30
@@ -347,7 +347,7 @@ preset_color_schemes:
     hilited_candidate_back_color: 0xff3975CE
 
   solarized_rock:
-    name: 曬經石／Solarized Rock
+    name: 晒经石／Solarized Rock
     author: "Aben <tntaben@gmail.com>, based on Ethan Schoonover's Solarized color scheme"
     back_color: 0xff002b36
     border_color: 0xff002b36
@@ -403,7 +403,7 @@ preset_color_schemes:
     hilited_candidate_back_color: 0xfff7c716
 
   doraemon:
-    name: "銅鑼衛門／Doraemon"
+    name: "铜锣卫门／Doraemon"
     author: "Patricivs <ipatrickmac@me.com>"
     text_color: 0xffe50012
     back_color: 0xffffffff
@@ -418,7 +418,7 @@ preset_color_schemes:
     hilited_candidate_back_color: 0xff009fe8
 
   espagna:
-    name: "埃斯巴尼亞／España"
+    name: "埃斯巴尼亚／España"
     author: "Patricivs <ipatrickmac@me.com>"
     text_color: 0xffffffff
     back_color: 0xffc30d23
@@ -448,7 +448,7 @@ preset_color_schemes:
     hilited_candidate_back_color: 0xffed6d3d
 
   kuma_shuzboz:
-    name: "熊出沒／Kuma Shuzboz"
+    name: "熊出没／Kuma Shuzboz"
     author: "Patricivs <ipatrickmac@me.com>"
     text_color: 0xff000000
     back_color: 0xfff8b62d
@@ -478,7 +478,7 @@ preset_color_schemes:
     hilited_candidate_back_color: 0xffffffff
 
   macau:
-    name: "澳門／Macau"
+    name: "澳门／Macau"
     author: "Patricivs <ipatrickmac@me.com>"
     text_color: 0xffffd900
     back_color: 0xff00a381
@@ -508,7 +508,7 @@ preset_color_schemes:
     hilited_candidate_back_color: 0xffd71e54
 
   ps4:
-    name: "遊驛四／PS4"
+    name: "游驿四／PS4"
     author: "Patricivs <ipatrickmac@me.com>"
     text_color: 0xffffffff
     back_color: 0xff000000
@@ -523,7 +523,7 @@ preset_color_schemes:
     hilited_candidate_back_color: 0xff009fe8
 
   skype:
-    name: "斯蓋普／Skype"
+    name: "斯盖普／Skype"
     author: "Patricivs <ipatrickmac@me.com>"
     text_color: 0xffffffff
     back_color: 0xff00adef
@@ -538,7 +538,7 @@ preset_color_schemes:
     hilited_candidate_back_color: 0xffffffff
 
   xbox_silver:
-    name: "銀色叉盒／Xbox Silver"
+    name: "银色叉盒／Xbox Silver"
     author: "Patricivs <ipatrickmac@me.com>"
     text_color: 0xff8dc21f
     back_color: 0xffeeeeef
@@ -583,7 +583,7 @@ preset_color_schemes:
     hilited_candidate_back_color: 0xff2aa198
 
   smurfs:
-    name: "藍精靈／Smurfs"
+    name: "蓝精灵／Smurfs"
     author: "skoj <skoj@qq.com>"
     text_color: 0xffffffff
     back_color: 0xff1778bf
@@ -628,7 +628,7 @@ preset_color_schemes:
     hilited_candidate_back_color: 0xffa8c450
 
   cool_breeze:
-    name: "清風／Cool Breeze"
+    name: "清风／Cool Breeze"
     author: "skoj <skoj@qq.com>"
     text_color: 0xffFF0000
     back_color: 0xffFBFBFF
@@ -655,7 +655,7 @@ preset_color_schemes:
     hilited_candidate_back_color: 0xffdd4b39
 
   modern_warfare:
-    name: "現代戰爭／Modern Warfare"
+    name: "现代战争／Modern Warfare"
     author: P1461
     text_color: 0xff70bc14
     back_color: 0xff0d1b0a
@@ -668,7 +668,7 @@ preset_color_schemes:
     hilited_candidate_back_color: 0xff636f67
 
   brisk:
-    name: "輕盈／Brisk"
+    name: "轻盈／Brisk"
     author: "skoj <skoj@qq.com>"
     text_color: 0xffdc3822
     back_color: 0xffffffff
@@ -680,7 +680,7 @@ preset_color_schemes:
     hilited_candidate_back_color: 0xffffffff
 
   starcraft_ii:
-    name: "星際爭霸Ⅱ／StarCraft Ⅱ"
+    name: "星际争霸Ⅱ／StarCraft Ⅱ"
     author: "Patricivs <ipatrickmac@me.com>"
     text_color: 0xffffffff
     back_color: 0xff0a1929
@@ -715,7 +715,7 @@ preset_color_schemes:
     #   小鶴飛揚：白底藍字，紅色標明。
     #   根據小鶴雙拼官網圖片製作
     #   http://www.flypy.com/images/mr.png
-    name: "小鶴飛揚／flypy"
+    name: "小鹤飞扬／flypy"
     author: "Pal.lxk <Pal.lxk@gmail.com>"
     text_color: 0xff000000
     back_color: 0xffffffff
@@ -758,7 +758,7 @@ preset_color_schemes:
     hilited_text_color: 0xff7f7f7f
     key_text_color: 0xff7f7f7f
     label_color: 0xff7f7f7f
-    name: "一葉孤城"
+    name: "一叶孤城"
     off_key_text_color: 0xff7f7f7f
     text_color: 0xff7f7f7f
   feng01:
@@ -4038,7 +4038,7 @@ preset_keys:
   paste_text: {label: 粘贴文本, send: Control+Shift+Alt+v} #>=Android 6.0
   share_text: {label: 分享文本, send: Control+Alt+s} #>=Android 6.0
   redo: {label: 重做, functional: false, send: Control+Shift+z} #>=Android 6.0
-  undo: {label: 撤銷, functional: false, send: Control+z} #>=Android 6.0
+  undo: {label: 撤销, functional: false, send: Control+z} #>=Android 6.0
   delimiter: {label: 分词, text: ''''}
   x1: {text: '{Home}{Right}{Right}', label: 单字, functional: false}
   x2: {text: '{Home}{Right}{Right}{Right}{Right}', label: 二字, functional: false}
@@ -4095,8 +4095,8 @@ preset_keys:
   Date: {label: 日期, send: FUNCTION, command: date, option: " yyyy-MM-dd "}
   Time: {label: 时间, send: FUNCTION, command: date, option: "HH:mm:ss"} #時間： date 格式
   TrimeApp: {label: 同文, send: FUNCTION, command: run, option: "com.osfans.trime"} #運行程序: run 包名
-  TrimeCmp: {label: 同文組件, send: FUNCTION, command: run, option: "com.osfans.trime/.ui.main.MainActivity"} #運行程序指定組件: run 包名/組件名
-  Homepage: {label: 同文主页, send: FUNCTION, command: run, option: "https://github.com/osfans/trime"} #查看網頁: run 網址
+  TrimeCmp: {label: 同文组件, send: FUNCTION, command: run, option: "com.osfans.trime/.ui.main.MainActivity"} #運行程序指定组件: run 包名/组件名
+  Homepage: {label: 同文主页, send: FUNCTION, command: run, option: "https://github.com/osfans/trime"} #查看网页: run 网址
   TrimeWiki: {label: Wiki, send: FUNCTION, command: run, option: "https://github.com/osfans/trime/wiki/trime.yaml-詳解"}
   Wiki: {label: 维基, send: FUNCTION, command: run, option: "https://zh.wikipedia.org/wiki/%s"} #搜索网页: %s或者%1$s爲當前字符
   Google: {label: 谷歌, send: FUNCTION, command: run, option: "https://www.google.com/search?q=%s"} #搜索网页: %s或者%1$s爲當前字符

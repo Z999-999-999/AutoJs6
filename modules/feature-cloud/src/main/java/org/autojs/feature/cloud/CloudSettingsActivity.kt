@@ -550,6 +550,18 @@ class CloudSettingsActivity : Activity() {
             summaryColor = if (captureGranted) COLOR_GREEN
                 else Color.parseColor("#B7791F"),
         ) {
+            addView(drawerButton("无障碍设置（开启后自动点击/应用跳转更稳）").apply {
+                setOnClickListener {
+                    settingsDialog?.dismiss()
+                    openAccessibilitySettings()
+                }
+            })
+            addView(label(
+                "荣耀/华为后台启动抖音等应用可能弹「应用自动跳转」提醒，" +
+                    "本应用不能自动点系统弹窗。关闭/放行路径（以系统版本为准）：" +
+                    "设置 > 应用 > 应用启动管理，允许本应用自启动/关联启动/后台活动；" +
+                    "或 应用信息 > 权限 中允许应用自动跳转。",
+            ))
             addView(drawerButton("申请截图权限（下发截图脚本前预授权）").apply {
                 setOnClickListener { requestScreenCapturePermission() }
             })
@@ -714,8 +726,8 @@ class CloudSettingsActivity : Activity() {
         }
         val items = listOf(
             "cloud" to "ic_stat_cloud", "hid" to "ic_stat_usb",
-            "ime" to "ic_stat_kb", "capture" to "ic_stat_shot",
-            "battery" to "ic_stat_batt",
+            "a11y" to "ic_stat_a11y", "ime" to "ic_stat_kb",
+            "capture" to "ic_stat_shot", "battery" to "ic_stat_batt",
         )
         for ((key, drawableName) in items) {
             val cell = LinearLayout(this).apply {
@@ -745,6 +757,7 @@ class CloudSettingsActivity : Activity() {
             cell.contentDescription = when (key) {
                 "cloud" -> "云控连接状态，双击跳转云控设置"
                 "hid" -> "HID 连接状态，双击跳转 HID 连接页"
+                "a11y" -> "无障碍状态，双击跳转无障碍设置"
                 "ime" -> "输入法状态，双击跳转输入法页"
                 "capture" -> "截图权限状态，双击申请截图权限"
                 else -> "电池白名单状态，双击去设置"
@@ -752,6 +765,7 @@ class CloudSettingsActivity : Activity() {
             cell.setOnLongClickListener {
                 val label = when (key) {
                     "cloud" -> "云控连接"; "hid" -> "HID 连接（USB/WS/蓝牙）"
+                    "a11y" -> "无障碍（绿=可用，黄=已启用未运行，红=未开启）"
                     "ime" -> "输入法（需设为默认）"; "capture" -> "截图权限"
                     else -> "电池白名单（忽略电池优化）"
                 }
@@ -820,6 +834,7 @@ class CloudSettingsActivity : Activity() {
             "ime" -> openInrtPage(
                 "org.autojs.autojs.runtime.api.modules.feature.ImeSettingsActivity",
             )
+            "a11y" -> openAccessibilitySettings()
             "capture" -> requestScreenCapturePermission()
             "battery" -> requestIgnoreBatteryOptimizations()
         }
@@ -865,6 +880,12 @@ class CloudSettingsActivity : Activity() {
                     current.endsWith("/org.autojs.feature.ime.AutoJsImeService")
             }
         }.getOrDefault(false)
+        val a11y = accessibilityState()
+        setChip(
+            "a11y",
+            ok = a11y["operational"] == true,
+            warn = a11y["enabled"] == true || a11y["running"] == true,
+        )
         setChip("ime", imeDefault)
         setChip("capture", ScreenCapturePreauth.isGranted())
         val batteryOk = runCatching {
@@ -872,6 +893,40 @@ class CloudSettingsActivity : Activity() {
             pm?.isIgnoringBatteryOptimizations(packageName) == true
         }.getOrDefault(false)
         setChip("battery", batteryOk)
+    }
+
+    /**
+     * Accessibility state via the app-layer provider; fallback reads
+     * the secure setting directly (provider not wired yet). Green =
+     * operational, yellow = enabled but not operational, red = off.
+     */
+    private fun accessibilityState(): Map<String, Any?> {
+        runCatching { FeatureStatusProviders.accessibilityStatus?.invoke() }
+            .getOrNull()?.let { return it }
+        val enabled = runCatching {
+            val services = Settings.Secure.getString(
+                contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+            ) ?: ""
+            services.split(':').any { it.startsWith("$packageName/") }
+        }.getOrDefault(false)
+        return mapOf(
+            "enabled" to enabled, "running" to false,
+            "operational" to false, "malfunctioning" to false,
+        )
+    }
+
+    /** Opens system accessibility settings; user flips the switch. */
+    private fun openAccessibilitySettings() {
+        val provider = FeatureStatusProviders.openAccessibilitySettings
+        val opened = provider != null &&
+            runCatching { provider.invoke(); true }.getOrDefault(false)
+        if (!opened) {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }.onFailure {
+                Toast.makeText(this, "无法打开无障碍设置", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     private fun requestScreenCapturePermission() {
@@ -927,6 +982,14 @@ class CloudSettingsActivity : Activity() {
                 (task.progress?.let { "（${(it * 100).toInt()}%）" } ?: "")
             CloudRuntime.queuedCount() > 0 ->
                 lines += "排队等待：" + CloudRuntime.queuedCount() + " 个任务"
+        }
+        val a11y = accessibilityState()
+        if (a11y["operational"] != true) {
+            lines += if (a11y["enabled"] == true) {
+                "⚠ 无障碍已启用但未运行：自动点击/应用跳转可能受限，双击顶部无障碍图标检查"
+            } else {
+                "⚠ 无障碍未开启：自动点击/应用跳转可能受限，双击顶部无障碍图标去开启"
+            }
         }
         CloudRuntime.lastError?.let { lines += "最近错误：$it" }
         statusView.text = lines.joinToString("\n")

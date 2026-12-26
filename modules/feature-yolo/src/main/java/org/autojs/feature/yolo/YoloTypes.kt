@@ -34,6 +34,23 @@ data class YoloConfig(
      * BGR, so this is selectable for the same reason as above.
      */
     val channelOrder: ChannelOrder = ChannelOrder.RGB,
+    /**
+     * NCNN FP16 arithmetic (compute in FP16 where supported). Optional
+     * script key `useFp16Arithmetic`, default off: it can shift
+     * confidences slightly, so enable only after checking detections
+     * on the target model/device. FP16 storage stays as before.
+     * zh-CN: NCNN FP16 运算, 脚本可选键 useFp16Arithmetic, 默认关;
+     * 可能轻微漂移置信度, 需在目标模型/真机核对检出后再开.
+     */
+    val useFp16Arithmetic: Boolean = false,
+    /**
+     * Debug diagnostics: per-stage timing log and raw-output stats on
+     * every detection. Default off; raw stats are then only computed
+     * when a detection returns zero boxes (the dets=0 failure mode).
+     * zh-CN: 调试诊断 (分段计时 + 每帧原始输出统计), 默认关;
+     * 关闭时仅 dets=0 才计算 RawStats.
+     */
+    val debug: Boolean = false,
 ) {
     enum class BindCpu { ALL, BIG, LITTLE }
     enum class VulkanMode { OFF, ON, AUTO }

@@ -39,7 +39,7 @@ function main() {
     // "auto" 走 GPU、config["num_thread"] 调线程数，都需真机对比检出
     // 与耗时后再定；换 FP16/INT8 权重或减小 inputSize 同理。
     let config = yolov8s.getDefaultConfig(
-        "yolov8s-640", 640, 0.25, 0.35, "ALL", 0, LABELS
+        "yolov8s-640", 640, 0.5, 0.35, "ALL", 0, LABELS
     );
     // 预处理默认 letterbox + rgb（真机验证最佳）。检出为 0 且怀疑
     // 训练口径不同时，可改下面两行后重新 init 对比：
@@ -132,7 +132,7 @@ let config = yolov8s.getDefaultConfig(modelName, inputSize, confThreshold, iouTh
 |---|---|---|---|---|
 | modelName | string | 是 | - | 模型标识，如 `"yolov8s-640"`（仅记录） |
 | inputSize | number | 是 | - | 训练 `imgsz`，如 `640`，须为 32 的倍数 |
-| confThreshold | number | 是 | - | 置信度阈值 0..1，如 `0.25` |
+| confThreshold | number | 是 | - | 置信度阈值 0..1，如 `0.5`（抖音界面推荐 0.5，过滤低置信误报） |
 | iouThreshold | number | 是 | - | IoU/NMS 阈值 0..1，如 `0.35` |
 | bindCpu | string | 是 | - | `"ALL"`/`"BIG"`/`"LITTLE"` CPU 绑核 |
 | useVulkan | number|string | 是 | - | `0` CPU、`1` Vulkan、`"auto"` 自动 |
@@ -144,7 +144,7 @@ let config = yolov8s.getDefaultConfig(modelName, inputSize, confThreshold, iouTh
 
 ```javascript
 const LABELS = ["aixin", "pinglun", "2", "3", "4", "share"];
-let config = yolov8s.getDefaultConfig("yolov8s-640", 640, 0.25, 0.35, "ALL", 0, LABELS);
+let config = yolov8s.getDefaultConfig("yolov8s-640", 640, 0.5, 0.35, "ALL", 0, LABELS);
 config["num_thread"] = 4;              // NCNN 线程数 1..16
 config["preprocess"] = "letterbox";    // letterbox | stretch
 config["channelOrder"] = "rgb";        // rgb | bgr
@@ -158,7 +158,7 @@ config["channelOrder"] = "rgb";        // rgb | bgr
 |---|---|---|---|
 | `modelName` | string | `"yolov8s-640"` | 模型标识（仅记录） |
 | `inputSize` | number | `640` | 训练 imgsz，32 的倍数 |
-| `confThreshold` | number | `0.25` | 置信度阈值 0..1 |
+| `confThreshold` | number | `0.25` | 置信度阈值 0..1；抖音界面示例用 `0.5` 过滤低置信误报 |
 | `iouThreshold` | number | `0.35` | IoU/NMS 阈值 0..1 |
 | `bindCpu` | string | `"ALL"` | `ALL`/`BIG`/`LITTLE` |
 | `useVulkan` | number/string | `0` | `0` CPU、`1` Vulkan、`"auto"` |
@@ -166,6 +166,8 @@ config["channelOrder"] = "rgb";        // rgb | bgr
 | `num_thread` | number | `4` | NCNN 线程数 1..16 |
 | `preprocess` | string | `"letterbox"` | `letterbox` 保比例+灰边 / `stretch` 直接拉伸 |
 | `channelOrder` | string | `"rgb"` | `rgb`/`bgr` |
+| `useFp16Arithmetic` | boolean | `false` | NCNN FP16 运算（可选，默认关；可能轻微漂移置信度，开前真机核对检出） |
+| `debug` | boolean | `false` | 分段计时日志 + 每帧 RawStats；关时仅 dets=0 计算 RawStats |
 
 ### initYoloModel(config, paramPath, binPath, expectedParamSha256?, expectedBinSha256?)
 

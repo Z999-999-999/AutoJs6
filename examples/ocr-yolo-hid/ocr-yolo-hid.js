@@ -39,7 +39,7 @@ function ocrFind(img, text) {
 function yoloFind(img, name) {
     let yolov8s = yolov8Api.newYolov8();
     let config = yolov8s.getDefaultConfig(
-        "yolov8s-640", 640, 0.25, 0.35, "ALL", 0, LABELS
+        "yolov8s-640", 640, 0.5, 0.35, "ALL", 0, LABELS
     );
     let ok = yolov8s.initYoloModel(
         config,

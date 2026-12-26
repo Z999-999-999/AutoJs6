@@ -268,6 +268,10 @@ internal object YoloScriptConfig {
         // exported against stretched / BGR inputs (see YoloConfig).
         "preprocess" to "letterbox",
         "channelOrder" to "rgb",
+        // Optional: FP16 arithmetic (default off, may drift confidences)
+        // and debug diagnostics (timing + raw stats every frame).
+        "useFp16Arithmetic" to false,
+        "debug" to false,
     )
 
     fun parse(map: Map<String, Any?>): YoloConfig {
@@ -321,6 +325,17 @@ internal object YoloScriptConfig {
                 "BGR" -> YoloConfig.ChannelOrder.BGR
                 else -> YoloConfig.ChannelOrder.RGB
             },
+            useFp16Arithmetic = FeatureScriptValues.booleanValue(
+                pick(
+                    "useFp16Arithmetic", "use_fp16_arithmetic",
+                    "fp16Arithmetic", "fp16_arith",
+                ),
+                false,
+            ),
+            debug = FeatureScriptValues.booleanValue(
+                pick("debug", "yoloDebug", "yolo_debug"),
+                false,
+            ),
         )
     }
 
