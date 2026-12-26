@@ -451,7 +451,7 @@ class HidBridge(private val config: FeatureBridgeConfig) {
      * last peer / disconnect time / error for the settings page.
      */
     companion object SharedSession {
-        val sessions = ConcurrentHashMap<String, ChannelSession>()
+        internal val sessions = ConcurrentHashMap<String, ChannelSession>()
         /** Last successfully initialized transport; plain actions go here. */
         @Volatile var activeTransport: String? = null
         @Volatile var bridgeError: String? = null
