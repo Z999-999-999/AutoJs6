@@ -77,13 +77,15 @@ struct NcnnContext {
     int out_h = 0;
     int out_c = 0;
 #if AUTOJS_HAS_NCNN
-    ncnn::Net net;
     // Pool allocators reused across forwards: intermediate blobs and
     // workspace come from the pool instead of malloc/free per layer
-    // per frame. They must outlive the Net's Option pointers, so they
-    // live in the context beside the Net and are cleared on reload.
+    // per frame. Declared BEFORE the Net so member destruction runs
+    // Net first, pools last: Net teardown touches the allocator
+    // pointers in its Option, and destroying a PoolAllocator first
+    // aborts on its destroyed mutex (seen on Honor, 2026-12-27).
     ncnn::PoolAllocator blob_pool;
     ncnn::PoolAllocator workspace_pool;
+    ncnn::Net net;
 #endif
 };
 
@@ -424,6 +426,13 @@ Java_org_autojs_feature_ncnn_NcnnNative_nativeDestroy(JNIEnv* /*env*/,
     // race another context's load-side global state changes.
     std::lock_guard<std::mutex> global_lock(GlobalLoadMutex());
     LOGI("nativeDestroy: destroying context");
+#if AUTOJS_HAS_NCNN
+    // Explicit teardown order: Net (weights/pipelines, allocator
+    // users) first, then the pools they allocated from.
+    ctx->net.clear();
+    ctx->blob_pool.clear();
+    ctx->workspace_pool.clear();
+#endif
     delete ctx;
     LOGI("nativeDestroy: done");
 }
