@@ -59,6 +59,21 @@ class ScreenCaptureLeaseTable(private val backend: Backend) {
          * 且只在列表与上次不同时调用.
          */
         fun onCapturersChanged(capturers: List<String>) {}
+
+        /**
+         * Hold one extra process-level lease on each shareable session
+         * so consent survives the requesting script ending: the next
+         * compatible script in the same process joins without a new
+         * consent dialog (cloud tasks must not stall on a tap). The
+         * held lease ends with the session (system/user stop, replace,
+         * process death). Default off; the platform backend enables it
+         * together with sharing.
+         * zh-CN: 为每个可共享会话额外持有一个进程级租约, 使授权在申请脚本
+         * 结束后仍保留: 同进程后续兼容脚本直接加入, 不再弹授权框 (云控
+         * 任务不能卡在等人工点击). 该租约随会话结束 (系统/用户停止、
+         * 被替换、进程死亡). 默认关; 平台后端随共享开关一同开启.
+         */
+        val keepAliveEnabled: Boolean get() = false
     }
 
     /**
@@ -159,6 +174,10 @@ class ScreenCaptureLeaseTable(private val backend: Backend) {
     private val replaced = HashSet<ScreenCaptureSession>()
     private var lastId = 0
 
+    // Guarded by lock: the process-level keep-alive lease of the
+    // current shareable session, when Backend.keepAliveEnabled.
+    private var keepAliveLease: ScreenCaptureLease? = null
+
     // Publishing of [capturers]: one at a time, in the order of the changes. zh-CN: [capturers] 的发布: 每次一个, 按变化的顺序.
     private val publishLock = Any()
 
@@ -256,6 +275,19 @@ class ScreenCaptureLeaseTable(private val backend: Backend) {
                 val opened = ScreenCaptureSession(pending.id, pending.spec, pending.shareable, opening.engine)
                 val leases = ArrayList<ScreenCaptureLease>()
                 live.forEach { (waiter, callback) -> ScreenCaptureLease(this, opened, waiter.request.ownerName, callback, waiter.request.displayName).also { leases += it; grants += callback to it } }
+                if (pending.shareable && backend.keepAliveEnabled) {
+                    val held = ScreenCaptureLease(
+                        this, opened, "capture-keepalive",
+                        object : Callback {
+                            override fun onGranted(lease: ScreenCaptureLease) {}
+                            override fun onDenied() {}
+                            override fun onFailed(error: Throwable) {}
+                        },
+                        "截图授权保持",
+                    )
+                    leases += held
+                    keepAliveLease = held
+                }
                 sessions[opened] = leases
                 superseded = pending.replaces.filter { it in sessions }
                 replaced += superseded
@@ -309,6 +341,7 @@ class ScreenCaptureLeaseTable(private val backend: Backend) {
         synchronized(lock) {
             if (!session.markEnded()) return false
             leases = sessions.remove(session).orEmpty()
+            if (keepAliveLease?.session === session) keepAliveLease = null
             val wasReplaced = replaced.remove(session)
             byNewRequest = !byUser && (replacedBy != null || wasReplaced || pendings.any { session in it.replaces })
             if (byUser) session.isStoppedByUser = true
@@ -407,4 +440,7 @@ class ScreenCaptureLeaseTable(private val backend: Backend) {
 
     /** Consent requests in progress. zh-CN: 进行中的授权请求数. */
     fun pendingCount(): Int = synchronized(lock) { pendings.size }
+
+    /** True while a consented session is held for later scripts. */
+    fun hasKeepAlive(): Boolean = synchronized(lock) { keepAliveLease?.isValid == true }
 }

@@ -23,9 +23,18 @@ object ScreenCapturePreauth {
     private var requesting = false
 
     fun isGranted(): Boolean {
-        val current = lease ?: return false
+        val current = lease
+        if (current != null && runCatching {
+                current.javaClass.getMethod("isValid").invoke(current) as Boolean
+            }.getOrDefault(false)
+        ) return true
+        // A consented session held by the process keep-alive lease
+        // (any earlier script/pre-auth in this process) also counts:
+        // later capture scripts join it without a dialog.
         return runCatching {
-            current.javaClass.getMethod("isValid").invoke(current) as Boolean
+            Class.forName(
+                "org.autojs.autojs.core.image.capture.ScreenCaptureSessions",
+            ).getMethod("hasKeepAlive").invoke(null) as Boolean
         }.getOrDefault(false)
     }
 

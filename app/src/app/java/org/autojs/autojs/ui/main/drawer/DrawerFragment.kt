@@ -553,10 +553,15 @@ open class DrawerFragment : Fragment() {
         // popup), title opens the setup page (enable + set default once).
         mImeItem = DrawerMenuToggleableItem(
             helper = object : DrawerMenuItemCustomHelper(mContext) {
-                override val isActive get() = org.autojs.feature.ime.ImeController.isScriptMode()
+                // Switch = script mode (not "is default"): subtitle
+                // states default/normal/script explicitly so a grey
+                // switch beside "已设为默认" is not misread.
+                override val isActive
+                    get() = org.autojs.feature.ime.ImeController.isScriptMode(mContext)
                 override fun toggle(): Boolean {
                     org.autojs.feature.ime.ImeController.setScriptMode(
-                        !org.autojs.feature.ime.ImeController.isScriptMode(),
+                        mContext,
+                        !org.autojs.feature.ime.ImeController.isScriptMode(mContext),
                     )
                     mImeItem.sync()
                     return true

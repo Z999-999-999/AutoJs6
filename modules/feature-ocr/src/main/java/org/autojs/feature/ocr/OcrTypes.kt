@@ -37,7 +37,7 @@ enum class OcrModelTier(val id: String) {
     }
 }
 
-/** Inference backend. AUTO prefers Vulkan and falls back to CPU in feature-ncnn. */
+/** Inference backend. AUTO safely falls back to CPU (Vulkan garbles OCR on real devices; explicit VULKAN is opt-in). */
 enum class OcrBackend(val id: String) {
     AUTO("auto"),
     CPU("cpu"),

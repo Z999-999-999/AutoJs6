@@ -36,7 +36,7 @@ function main() {
         "numThread": 2,             // CPU 线程数
         "padding": 32,              // 图像外接白框（原图像素），结果坐标已还原
         "maxSideLen": 768,          // 长边缩放，0 表示不缩放
-        "backend": "auto",          // auto | cpu | vulkan
+        "backend": "cpu",           // cpu | auto(=cpu 安全回退) | vulkan(显式开启)
         "modelsDir": "/sdcard/models/ocr/"  // 外置模型目录；打包内嵌时可省略
         // "detName": "det", "recName": "rec", "keysName": "keys.txt"
     });

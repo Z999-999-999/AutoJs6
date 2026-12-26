@@ -198,9 +198,11 @@ private object AppImeProvider : ImeProvider {
     override fun setScriptMode(enabled: Boolean): Boolean =
         org.autojs.feature.ime.ImeController.setScriptMode(context, enabled)
     override fun isScriptMode(): Boolean =
-        org.autojs.feature.ime.ImeController.isScriptMode()
+        org.autojs.feature.ime.ImeController.isScriptMode(context)
+    // Script-facing: true when ANY AutoJs IME is default, because
+    // ime.inputText bridges across packages in that case.
     override fun isDefaultIme(): Boolean =
-        org.autojs.feature.ime.ImeController.isDefaultIme(context)
+        org.autojs.feature.ime.ImeController.isAnyAutoJsDefaultIme(context)
     override fun inputText(text: String): Boolean =
         org.autojs.feature.ime.ImeController.inputText(context, text)
     override fun pressEnter(): Boolean =

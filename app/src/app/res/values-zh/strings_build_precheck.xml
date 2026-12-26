@@ -21,7 +21,8 @@
     <string name="text_feature_packaging_precheck_tick_hid">HID 输入 (USB 直连 + WS 远程 + 蓝牙 BLE)</string>
     <string name="text_feature_packaging_precheck_apply_ticks">应用勾选并继续</string>
     <string name="text_feature_packaging_precheck_applied_ticks">功能勾选已写入 project.json</string>
-    <string name="text_feature_selection_title">功能勾选 (OCR / YOLO / HID)</string>
+    <string name="text_feature_selection_title">功能勾选 (OCR / YOLO / HID / 云控)</string>
+    <string name="text_feature_packaging_precheck_tick_cloud">云控（WS 长连接，远程下发任务执行）</string>
     <string name="text_feature_selection_hint">勾选的功能会打进独立 APK, 未勾选的在打包时裁剪 (减小体积与权限); 都不勾产出最小包. 脚本调用了未勾选功能时打包前会再提示.</string>
     <string name="text_feature_packaging_precheck_continue_as_is">按现状打包</string>
     <string name="text_antifingerprint_title">减少特征</string>

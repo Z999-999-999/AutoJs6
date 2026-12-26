@@ -57,14 +57,57 @@ object HidSettingsResolver {
         script: Map<String, Any?>,
         user: HidConnectionSettings?,
         preset: HidConnectionSettings?,
+        cloudServerUrl: String? = null,
     ): Map<String, Any?> {
         val base = (preset ?: HidConnectionSettings.DEFAULT).toConfigMap().toMutableMap()
-        user?.let { base.putAll(it.toConfigMap()) }
+        // Blank user fields must not erase a packaging preset (a user
+        // who only picked a transport once would otherwise lose the
+        // preset WS address/token and bare init(network) failed with
+        // an empty centerUrl).
+        user?.let {
+            for ((key, value) in it.toConfigMap()) {
+                if (value is String && value.isBlank()) continue
+                base[key] = value
+            }
+        }
         for ((key, value) in script) {
             if (value == null) continue
             if (value is String && value.isBlank() && key in base) continue
             base[key] = value
         }
+        // Out-of-the-box WS: with no centerUrl from script/user/preset,
+        // derive it from the cloud-control server address (same host,
+        // HID WS port 8765; cloud is 8766 on the same center).
+        if ((base["centerUrl"] as? String).isNullOrBlank()) {
+            deriveCenterUrl(cloudServerUrl)?.let { base["centerUrl"] = it }
+        }
         return base
+    }
+
+    /**
+     * `ws://host:8766/...` (cloud) -> `ws://host:8765` (HID WS).
+     * Scheme is kept (wss stays wss); a bare `host[:port]` is treated
+     * as ws. Null when no host can be read.
+     */
+    fun deriveCenterUrl(cloudServerUrl: String?): String? {
+        val raw = cloudServerUrl?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        val scheme = when {
+            raw.startsWith("wss://", ignoreCase = true) -> "wss"
+            raw.startsWith("ws://", ignoreCase = true) -> "ws"
+            raw.contains("://") -> return null
+            else -> "ws"
+        }
+        val authority = raw.substringAfter("://", raw)
+            .substringBefore('/').substringBefore('?').substringBefore('#')
+            .substringAfterLast('@')
+        // Strip an explicit port (but keep IPv6 brackets intact).
+        val host = if (authority.startsWith("[")) {
+            authority.substringBefore(']') + "]"
+        } else {
+            authority.substringBefore(':')
+        }
+        if (host.isBlank()) return null
+        return "$scheme://$host:8765"
     }
 }

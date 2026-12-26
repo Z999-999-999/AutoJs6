@@ -142,7 +142,7 @@ class BleHidTransport(
     override fun connect(config: HidConfig): Boolean {
         if (isConnected) return true
         if (config.transport != HidTransportType.BLE) {
-            return fail("HID_INVALID_TRANSPORT", "BleHidTransport requires transport=ble")
+            return fail("HID_INVALID_TRANSPORT", "蓝牙通道要求 transport=ble")
         }
         closedByUser.set(false)
         val opened = try {
@@ -233,7 +233,7 @@ class BleHidTransport(
         sendCommand({ id -> HidJson.swipe(id, x1, y1, x2, y2, durationMs) }, extraWaitMs = durationMs)
 
     override fun multiTouch(points: List<HidTouchPoint>, timeoutMs: Long): Boolean {
-        if (points.isEmpty()) return fail("HID_INVALID_ARGUMENT", "multiTouch points is empty")
+        if (points.isEmpty()) return fail("HID_INVALID_ARGUMENT", "multiTouch 触点为空")
         val gestureMs = points.sumOf { it.delayMs }.coerceAtLeast(timeoutMs)
         return sendCommand({ id -> HidJson.multiTouch(id, points, timeoutMs) }, extraWaitMs = gestureMs)
     }
@@ -257,7 +257,7 @@ class BleHidTransport(
         sendCommand({ id -> HidJson.keyCode(id, modifier, keyCode) })
 
     override fun keyPressChar(modifier: String, char: String): Boolean {
-        if (char.isEmpty()) return fail("HID_INVALID_ARGUMENT", "keyPressChar char is empty")
+        if (char.isEmpty()) return fail("HID_INVALID_ARGUMENT", "keyPressChar 字符为空")
         return sendCommand({ id -> HidJson.keyChar(id, modifier, char) })
     }
 
@@ -275,8 +275,7 @@ class BleHidTransport(
         if (!isConnected || current == null) {
             return fail(
                 "HID_NOT_CONNECTED",
-                "BLE HID peer is not connected; call " +
-                    "hidEvent.init({transport:\"ble\", deviceName:\"...\"}) first",
+                "蓝牙 HID 设备未连接：请先调用 hidEvent.init({transport:\"ble\"})",
             )
         }
         val id = nextId.getAndIncrement()
@@ -293,8 +292,8 @@ class BleHidTransport(
             }
         } catch (e: Exception) {
             pending.remove(id)
-            onChannelLost("HID_BLE_SEND_FAILED", e.message ?: "send failed")
-            return fail("HID_BLE_SEND_FAILED", e.message ?: "send failed")
+            onChannelLost("HID_BLE_SEND_FAILED", e.message ?: "发送失败")
+            return fail("HID_BLE_SEND_FAILED", e.message ?: "发送失败")
         }
         val waitMs = (ackTimeoutMs + extraWaitMs).coerceAtLeast(100)
         val answered = try {
@@ -306,12 +305,12 @@ class BleHidTransport(
         pending.remove(id)
         if (!answered) {
             // The peer may still execute it; caller should stopAll if unsure.
-            return fail("HID_ACK_TIMEOUT", "no ACK for command id=$id within ${waitMs}ms")
+            return fail("HID_ACK_TIMEOUT", "命令 id=$id 在 ${waitMs}ms 内未收到主控确认（ACK）")
         }
         val response = ack.response
-            ?: return fail("HID_CONNECTION_LOST", "BLE link closed while waiting for ACK id=$id")
+            ?: return fail("HID_CONNECTION_LOST", "等待主控确认（ACK id=$id）时蓝牙连接已关闭")
         if (!response.ok) {
-            return fail("HID_SERVER_ERROR", response.error ?: "peer rejected command id=$id")
+            return fail("HID_SERVER_ERROR", response.error ?: "对端拒绝了命令 id=$id")
         }
         lastError = null
         return true

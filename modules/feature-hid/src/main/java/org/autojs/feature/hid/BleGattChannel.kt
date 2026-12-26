@@ -56,7 +56,7 @@ class AndroidBleGattChannelOpener(
         val manager = appContext.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
             ?: throw HidChannelException(
                 "HID_BLE_UNSUPPORTED",
-                "BluetoothManager is not available on this device",
+                "本机不支持蓝牙（BluetoothManager 不可用）",
             )
         val adapter = manager.adapter
             ?: throw HidChannelException(
@@ -66,7 +66,7 @@ class AndroidBleGattChannelOpener(
         if (!adapter.isEnabled) {
             throw HidChannelException(
                 "HID_BLE_DISABLED",
-                "Bluetooth is turned off; enable it and retry hidEvent.init({transport:\"ble\"})",
+                "蓝牙未开启：请打开蓝牙后重试 hidEvent.init({transport:\"ble\"})",
             )
         }
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -75,7 +75,7 @@ class AndroidBleGattChannelOpener(
         if (remaining < 1_000) {
             throw HidChannelException(
                 "HID_BLE_TIMEOUT",
-                "found \"$deviceName\" but no time left to connect within ${timeoutMs}ms",
+                "已找到蓝牙设备 \"$deviceName\"，但 ${timeoutMs}ms 内来不及连接",
             )
         }
         return GattChannel.connect(appContext, device, autoReconnect, remaining)
@@ -88,8 +88,7 @@ class AndroidBleGattChannelOpener(
         if (missing.isNotEmpty()) {
             throw HidChannelException(
                 "HID_BLE_PERMISSION_DENIED",
-                "missing Bluetooth permission(s) ${missing.joinToString()}; " +
-                    "grant them in the app settings / permission dialog first",
+                "缺少蓝牙权限 ${missing.joinToString()}，请先在权限弹窗/应用设置中允许",
             )
         }
     }
@@ -108,7 +107,7 @@ class AndroidBleGattChannelOpener(
         val scanner = adapter.bluetoothLeScanner
             ?: throw HidChannelException(
                 "HID_BLE_UNSUPPORTED",
-                "BLE scanning is not available (adapter off or no BLE hardware)",
+                "蓝牙扫描不可用（蓝牙未开启或本机不支持 BLE）",
             )
         val found = AtomicReference<BluetoothDevice?>(null)
         val latch = CountDownLatch(1)
@@ -140,7 +139,7 @@ class AndroidBleGattChannelOpener(
         } catch (e: SecurityException) {
             throw HidChannelException(
                 "HID_BLE_PERMISSION_DENIED",
-                "BLE scan denied: ${e.message}",
+                "蓝牙扫描被拒绝：${e.message}",
             )
         }
         try {
@@ -150,9 +149,7 @@ class AndroidBleGattChannelOpener(
         }
         return found.get() ?: throw HidChannelException(
             "HID_BLE_NOT_FOUND",
-            "no BLE HID peer advertising ${BleHidProtocol.SERVICE_UUID} " +
-                "named \"$deviceName\" within ${timeoutMs}ms; start the HID " +
-                "box / hid-host serve-ble and check Bluetooth is on",
+            "${timeoutMs}ms 内未找到名为 \"$deviceName\" 的 BLE HID 设备：请确认 HID 盒/主控 serve-ble 已启动且蓝牙已开启",
         )
     }
 
@@ -270,7 +267,7 @@ class AndroidBleGattChannelOpener(
                                 if (!gatt.discoverServices()) {
                                     fail(
                                         "HID_BLE_CONNECT_FAILED",
-                                        "GATT service discovery could not start",
+                                        "蓝牙 GATT 服务发现无法启动",
                                     )
                                 }
                             }
@@ -283,12 +280,10 @@ class AndroidBleGattChannelOpener(
                                         } else {
                                             "HID_BLE_CONNECT_FAILED"
                                         },
-                                        "BLE connect failed (status=$status); " +
-                                            "pair the HID peer in system Bluetooth " +
-                                            "settings first if it requires bonding",
+                                        "蓝牙连接失败（状态=$status）；如需配对请先在系统蓝牙设置中配对 HID 设备",
                                     )
                                 } else {
-                                    channel.onLinkLost("GATT status=$status")
+                                    channel.onLinkLost("蓝牙连接中断（状态=$status）")
                                 }
                             }
                         }
@@ -304,7 +299,7 @@ class AndroidBleGattChannelOpener(
                         if (status != BluetoothGatt.GATT_SUCCESS) {
                             fail(
                                 "HID_BLE_CONNECT_FAILED",
-                                "GATT service discovery failed (status=$status)",
+                                "蓝牙 GATT 服务发现失败（状态=$status）",
                             )
                             return
                         }
@@ -320,8 +315,7 @@ class AndroidBleGattChannelOpener(
                         if (service == null || rx == null || tx == null) {
                             fail(
                                 "HID_BLE_SERVICE_NOT_FOUND",
-                                "peer does not expose the HID NUS service " +
-                                    "${BleHidProtocol.SERVICE_UUID} with RX/TX",
+                                "对端未提供 HID 蓝牙服务（${BleHidProtocol.SERVICE_UUID}）",
                             )
                             return
                         }
@@ -330,7 +324,7 @@ class AndroidBleGattChannelOpener(
                         if (!gatt.setCharacteristicNotification(tx, true)) {
                             fail(
                                 "HID_BLE_CONNECT_FAILED",
-                                "could not enable TX notifications locally",
+                                "无法开启蓝牙 TX 通知",
                             )
                             return
                         }
@@ -360,7 +354,7 @@ class AndroidBleGattChannelOpener(
                         if (!started) {
                             fail(
                                 "HID_BLE_CONNECT_FAILED",
-                                "could not write the TX notification descriptor",
+                                "无法写入蓝牙 TX 通知描述符",
                             )
                         }
                     }
@@ -376,8 +370,7 @@ class AndroidBleGattChannelOpener(
                             } else {
                                 fail(
                                     "HID_BLE_CONNECT_FAILED",
-                                    "TX notification descriptor write failed " +
-                                        "(status=$status)",
+                                    "蓝牙 TX 通知描述符写入失败（状态=$status）",
                                 )
                             }
                         }

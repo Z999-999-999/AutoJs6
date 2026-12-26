@@ -97,7 +97,7 @@ assets，脚本不用传模型路径；自备模型用 `modelsDir` 覆盖。
 | `numThread` | number | `2` | NCNN CPU 线程数，须 1..16 |
 | `padding` | number | `32` | 图像外接白框像素，须 0..256；结果坐标已还原 |
 | `maxSideLen` | number | `768` | 长边缩放上限，`0` 不缩放，非 0 须 ≥32 |
-| `backend` | `"auto"\|"cpu"\|"vulkan"` | 见注 | 真机定版口径为 `"cpu"`（Vulkan opt-in） |
+| `backend` | `"cpu"\|"auto"\|"vulkan"` | `"cpu"` | `auto` 安全回退 cpu（Vulkan 真机乱码）；Vulkan 须显式 opt-in |
 | `useFp16` | boolean | `false` | FP16 默认关（部分设备乱码/NaN），真机验证后再开 |
 | `modelsDir` | string | 无 | 外部模型目录，内含 `<detName>.ncnn.param/.bin`、`<recName>.ncnn.param/.bin`、keys 文件；给了就不用内置模型 |
 | `detName` / `recName` / `keysName` | string | `"det"` / `"rec"` / `"keys.txt"` | 模型基名/字典文件名；keys 缺失时回退找 `keys.txt`、`dict.txt` |
@@ -109,10 +109,9 @@ assets，脚本不用传模型路径；自备模型用 `modelsDir` 覆盖。
 | `recOutputIsProbability` | boolean | `false` | rec 模型末层已带 softmax 时设 `true`（只影响置信度） |
 | `detInputName`/`detOutputName`/`recInputName`/`recOutputName` | string | `"in0"`/`"out0"` | NCNN blob 名，自备转换模型不同时覆盖 |
 
-> 注（backend 默认值）：`OcrConfig` 的字段默认是 `"cpu"`，但脚本传参解析时
-> 未传/非法 `backend` 实际回退 `"auto"`。即 `initOcr()`、`initOcr({})`
-> 当前走 auto，与真机定版口径不一致（文末清单第 1 条）；脚本应显式传
-> `"backend": "cpu"`，示例均已显式传。
+> 注（backend）：默认 `"cpu"`；`"auto"` 安全回退 cpu（NCNN auto 会选
+> Vulkan，PP-OCRv6 Vulkan 路径真机大面积乱码，2026-12-26 荣耀实测）。
+> 只有显式 `"backend": "vulkan"` 才走 Vulkan。
 
 ### 2.3 `extra` 字段
 

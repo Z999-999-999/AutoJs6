@@ -329,8 +329,15 @@ class ImeSettingsActivity : AppCompatActivity() {
             switchMinWidth = dp(52)
             showText = false
             setOnCheckedChangeListener { _, checked ->
-                if (checked != ImeController.isScriptMode()) {
-                    ImeController.setScriptMode(checked)
+                if (checked != ImeController.isScriptMode(this@ImeSettingsActivity)) {
+                    val ok = ImeController.setScriptMode(this@ImeSettingsActivity, checked)
+                    if (!ok) {
+                        Toast.makeText(
+                            this@ImeSettingsActivity,
+                            ImeController.getErrorMsg() ?: "切换脚本模式失败",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
                     refresh()
                 }
             }
@@ -414,12 +421,14 @@ class ImeSettingsActivity : AppCompatActivity() {
         if (!::statusTitle.isInitialized) return
         val enabled = ImeController.isEnabledIme(this)
         val isDefault = ImeController.isDefaultIme(this)
-        val script = ImeController.isScriptMode()
+        val anyDefault = ImeController.isAnyAutoJsDefaultIme(this)
+        val script = ImeController.isScriptMode(this)
         statusTitle.text = when {
+            script && anyDefault -> "脚本模式（不弹键盘）"
+            isDefault -> "输入法已就绪"
+            anyDefault -> "其他 AutoJs 输入法为默认（跨包直输可用）"
             !enabled -> "输入法未开启"
-            !isDefault -> "输入法未设为默认"
-            script -> "脚本模式（不弹键盘）"
-            else -> "输入法已就绪"
+            else -> "输入法未设为默认"
         }
         // Per-item dot colors: one whole-line color painted every dot
         // red whenever any single item was not ready (e.g. enabled +
@@ -435,16 +444,25 @@ class ImeSettingsActivity : AppCompatActivity() {
             }
             item(if (enabled) "已开启" else "未开启", if (enabled) colGreen else colRed)
             append("　")
-            item(if (isDefault) "已设为默认" else "未设为默认", if (isDefault) colGreen else colRed)
+            item(
+                when {
+                    isDefault -> "已设为默认"
+                    anyDefault -> "跨包直输可用"
+                    else -> "未设为默认"
+                },
+                if (anyDefault) colGreen else colRed,
+            )
             append("　")
             item(if (script) "脚本模式" else "正常模式", if (script) colAmber else colGreen)
-            if (!enabled || !isDefault) {
+            if (!anyDefault) {
                 append("\n首次使用只需开启并设为默认一次，之后跑脚本不用再切换。")
+            } else if (!isDefault) {
+                append("\n当前默认是其他 AutoJs 应用的输入法，脚本直输跨包可用，无需切换。")
             }
         }
         statusLine.setTextColor(colSecondary)
         enableButton.visibility = if (enabled) View.GONE else View.VISIBLE
-        defaultButton.visibility = if (isDefault) View.GONE else View.VISIBLE
+        defaultButton.visibility = if (anyDefault) View.GONE else View.VISIBLE
         if (::scriptModeSwitch.isInitialized &&
             scriptModeSwitch.isChecked != script) {
             scriptModeSwitch.isChecked = script

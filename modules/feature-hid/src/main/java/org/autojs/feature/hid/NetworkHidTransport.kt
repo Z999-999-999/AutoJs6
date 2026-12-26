@@ -113,10 +113,10 @@ class NetworkHidTransport(
     override fun connect(config: HidConfig): Boolean {
         if (isConnected) return true
         if (config.transport != HidTransportType.NETWORK) {
-            return fail("HID_INVALID_TRANSPORT", "NetworkHidTransport requires transport=network")
+            return fail("HID_INVALID_TRANSPORT", "WS 远程通道要求 transport=network")
         }
         if (config.centerUrl.isBlank()) {
-            return fail("HID_INVALID_URL", "centerUrl is empty, e.g. ws://192.168.1.10:8988/hid or wss://host/hid")
+            return fail("HID_INVALID_URL", "WS 中控地址为空：请在 HID 连接设置填写（如 ws://192.168.1.10:8765），或先配好云控地址自动推导同主机 8765")
         }
         this.config = config
         closedByUser.set(false)
@@ -124,7 +124,7 @@ class NetworkHidTransport(
             openConnection(config)
             true
         } catch (e: Exception) {
-            fail(errorCodeOf(e), e.message ?: e.javaClass.simpleName)
+            fail(errorCodeOf(e), connectErrorText(e))
         }
     }
 
@@ -135,7 +135,7 @@ class NetworkHidTransport(
             runCatching { sendCommand({ id -> HidJson.stopAll(id) }, ackTimeoutMs = 800) }
             runCatching { sendFrame(OP_CLOSE, ByteArray(0)) }
         }
-        teardown("HID_CLOSED", "closed by script")
+        teardown("HID_CLOSED", "已由脚本关闭")
         lastError = null
         return true
     }
@@ -173,7 +173,7 @@ class NetworkHidTransport(
         sendCommand({ id -> HidJson.swipe(id, x1, y1, x2, y2, durationMs) }, extraWaitMs = durationMs)
 
     override fun multiTouch(points: List<HidTouchPoint>, timeoutMs: Long): Boolean {
-        if (points.isEmpty()) return fail("HID_INVALID_ARGUMENT", "multiTouch points is empty")
+        if (points.isEmpty()) return fail("HID_INVALID_ARGUMENT", "multiTouch 触点为空")
         val gestureMs = points.sumOf { it.delayMs }.coerceAtLeast(timeoutMs)
         return sendCommand({ id -> HidJson.multiTouch(id, points, timeoutMs) }, extraWaitMs = gestureMs)
     }
@@ -197,7 +197,7 @@ class NetworkHidTransport(
         sendCommand({ id -> HidJson.keyCode(id, modifier, keyCode) })
 
     override fun keyPressChar(modifier: String, char: String): Boolean {
-        if (char.isEmpty()) return fail("HID_INVALID_ARGUMENT", "keyPressChar char is empty")
+        if (char.isEmpty()) return fail("HID_INVALID_ARGUMENT", "keyPressChar 字符为空")
         return sendCommand({ id -> HidJson.keyChar(id, modifier, char) })
     }
 
@@ -212,7 +212,7 @@ class NetworkHidTransport(
         extraWaitMs: Long = 0,
     ): Boolean {
         if (!isConnected) {
-            return fail("HID_NOT_CONNECTED", "HID host is not connected; call hidEvent.init({transport:\"network\",...}) first")
+            return fail("HID_NOT_CONNECTED", "HID 主控未连接：请先调用 hidEvent.init({transport:\"network\"})")
         }
         val id = nextId.getAndIncrement()
         val ack = PendingAck()
@@ -221,8 +221,8 @@ class NetworkHidTransport(
             sendFrame(OP_TEXT, build(id).toByteArray(Charsets.UTF_8))
         } catch (e: Exception) {
             pending.remove(id)
-            onConnectionLost("HID_SEND_FAILED", e.message ?: "send failed")
-            return fail("HID_SEND_FAILED", e.message ?: "send failed")
+            onConnectionLost("HID_SEND_FAILED", e.message ?: "发送失败")
+            return fail("HID_SEND_FAILED", e.message ?: "发送失败")
         }
         val waitMs = (ackTimeoutMs + extraWaitMs).coerceAtLeast(100)
         val answered = try {
@@ -234,12 +234,12 @@ class NetworkHidTransport(
         pending.remove(id)
         if (!answered) {
             // The host may still execute it; caller should stopAll if unsure.
-            return fail("HID_ACK_TIMEOUT", "no ACK for command id=$id within ${waitMs}ms")
+            return fail("HID_ACK_TIMEOUT", "命令 id=$id 在 ${waitMs}ms 内未收到主控确认（ACK）")
         }
         val response = ack.response
-            ?: return fail("HID_CONNECTION_LOST", "connection closed while waiting for ACK id=$id")
+            ?: return fail("HID_CONNECTION_LOST", "等待主控确认（ACK id=$id）时连接已关闭")
         if (!response.ok) {
-            return fail("HID_SERVER_ERROR", response.error ?: "host rejected command id=$id")
+            return fail("HID_SERVER_ERROR", response.error ?: "主控拒绝了命令 id=$id")
         }
         lastError = null
         return true
@@ -251,16 +251,16 @@ class NetworkHidTransport(
         val uri = try {
             URI(config.centerUrl.trim())
         } catch (e: Exception) {
-            throw HidException("HID_INVALID_URL", "invalid centerUrl: ${config.centerUrl}")
+            throw HidException("HID_INVALID_URL", "WS 中控地址无效：${config.centerUrl}")
         }
         val scheme = uri.scheme?.lowercase()
-            ?: throw HidException("HID_INVALID_URL", "centerUrl has no scheme: ${config.centerUrl}")
+            ?: throw HidException("HID_INVALID_URL", "WS 中控地址缺少协议头（应为 ws:// 或 wss://）：${config.centerUrl}")
         val secure = when (scheme) {
             "ws", "http" -> false
             "wss", "https" -> true
-            else -> throw HidException("HID_INVALID_URL", "unsupported scheme $scheme, use ws:// or wss://")
+            else -> throw HidException("HID_INVALID_URL", "不支持的协议 $scheme，请使用 ws:// 或 wss://")
         }
-        val host = uri.host ?: throw HidException("HID_INVALID_URL", "centerUrl has no host: ${config.centerUrl}")
+        val host = uri.host ?: throw HidException("HID_INVALID_URL", "WS 中控地址缺少主机：${config.centerUrl}")
         val port = if (uri.port > 0) uri.port else if (secure) 443 else 80
         val path = buildString {
             append(uri.rawPath?.ifEmpty { "/" } ?: "/")
@@ -300,14 +300,14 @@ class NetworkHidTransport(
                 HidJson.hello(id, screenInfo, options.deviceId, offsetX, offsetY, options.hardwareId)
             })
             if (!helloOk) {
-                val reason = lastError ?: "hello rejected"
+                val reason = lastError ?: "主控拒绝了设备注册（hello）"
                 teardown("HID_HELLO_FAILED", reason)
                 throw HidException("HID_HELLO_FAILED", reason)
             }
             everConnected = true
         } catch (e: Exception) {
             runCatching { raw.close() }
-            if (socket != null) teardown("HID_CONNECT_FAILED", e.message ?: "connect failed")
+            if (socket != null) teardown("HID_CONNECT_FAILED", e.message ?: "连接失败")
             throw e
         }
     }
@@ -347,8 +347,8 @@ class NetworkHidTransport(
         if (!statusLine.contains(" 101")) {
             throw HidException(
                 "HID_HANDSHAKE_FAILED",
-                "host did not upgrade to WebSocket: $statusLine" +
-                    if (statusLine.contains("401") || statusLine.contains("403")) " (check token)" else "",
+                "主控未升级为 WebSocket 连接：$statusLine" +
+                    if (statusLine.contains("401") || statusLine.contains("403")) "（请检查令牌）" else "",
             )
         }
         val accept = header.lineSequence()
@@ -359,7 +359,7 @@ class NetworkHidTransport(
                 .digest((key + WS_GUID).toByteArray(Charsets.US_ASCII)),
         )
         if (accept != expected) {
-            throw HidException("HID_HANDSHAKE_FAILED", "bad Sec-WebSocket-Accept from host")
+            throw HidException("HID_HANDSHAKE_FAILED", "主控 WebSocket 握手响应无效（Sec-WebSocket-Accept 不匹配）")
         }
     }
 
@@ -368,7 +368,7 @@ class NetworkHidTransport(
         var matched = 0 // progress matching \r\n\r\n
         while (buffer.size() < MAX_HEADER_BYTES) {
             val b = inp.read()
-            if (b < 0) throw EOFException("host closed during handshake")
+            if (b < 0) throw EOFException("握手期间主控关闭了连接")
             buffer.write(b)
             matched = when {
                 matched % 2 == 0 && b == '\r'.code -> matched + 1
@@ -377,13 +377,13 @@ class NetworkHidTransport(
             }
             if (matched == 4) return buffer.toString(Charsets.US_ASCII.name())
         }
-        throw HidException("HID_HANDSHAKE_FAILED", "handshake header too large")
+        throw HidException("HID_HANDSHAKE_FAILED", "WebSocket 握手响应头过大")
     }
 
     // ---- frame layer --------------------------------------------------------
 
     private fun sendFrame(opcode: Int, payload: ByteArray) {
-        val out = output ?: throw IOException("not connected")
+        val out = output ?: throw IOException("未连接")
         val mask = ByteArray(4).also { random.nextBytes(it) }
         val header = ByteArrayOutputStream()
         header.write(0x80 or opcode) // FIN + opcode; we never fragment sends
@@ -447,7 +447,7 @@ class NetworkHidTransport(
                 }
             } catch (e: Exception) {
                 if (socket === inpSocket) {
-                    onConnectionLost("HID_CONNECTION_LOST", e.message ?: "read failed")
+                    onConnectionLost("HID_CONNECTION_LOST", e.message ?: "读取失败")
                 }
             }
         }, "hid-ws-reader").apply { isDaemon = true }.start()
@@ -471,7 +471,7 @@ class NetworkHidTransport(
             }
         }
         if (length < 0 || length > MAX_PAYLOAD_BYTES) {
-            throw HidException("HID_PROTOCOL_ERROR", "frame too large: $length")
+            throw HidException("HID_PROTOCOL_ERROR", "WebSocket 数据帧过大：$length")
         }
         val mask = if (masked) readFully(inp, 4) else null
         val payload = readFully(inp, length.toInt())
@@ -485,7 +485,7 @@ class NetworkHidTransport(
 
     private fun readByte(inp: InputStream): Int {
         val b = inp.read()
-        if (b < 0) throw EOFException("unexpected end of stream")
+        if (b < 0) throw EOFException("连接意外中断（数据流结束）")
         return b
     }
 
@@ -494,7 +494,7 @@ class NetworkHidTransport(
         var offset = 0
         while (offset < count) {
             val read = inp.read(buffer, offset, count - offset)
-            if (read < 0) throw EOFException("unexpected end of stream")
+            if (read < 0) throw EOFException("连接意外中断（数据流结束）")
             offset += read
         }
         return buffer
@@ -528,7 +528,7 @@ class NetworkHidTransport(
                 try {
                     sendFrame(OP_PING, ByteArray(0))
                 } catch (e: Exception) {
-                    onConnectionLost("HID_SEND_FAILED", e.message ?: "heartbeat ping failed")
+                    onConnectionLost("HID_SEND_FAILED", e.message ?: "心跳发送失败")
                     break
                 }
             }
@@ -551,7 +551,7 @@ class NetworkHidTransport(
                 while (!closedByUser.get() && !isConnected) {
                     attempt++
                     if (options.maxReconnectAttempts > 0 && attempt > options.maxReconnectAttempts) {
-                        lastError = "HID_RECONNECT_FAILED: gave up after ${options.maxReconnectAttempts} attempts"
+                        lastError = "HID_RECONNECT_FAILED: 重连 ${options.maxReconnectAttempts} 次仍失败，已停止自动重连"
                         break
                     }
                     val backoffMs = when (attempt) {
@@ -570,7 +570,7 @@ class NetworkHidTransport(
                         // case a touch was held when the link dropped.
                         runCatching { sendCommand({ id -> HidJson.stopAll(id) }, ackTimeoutMs = 2_000) }
                     } catch (e: Exception) {
-                        lastError = "HID_RECONNECTING: attempt $attempt failed: ${e.message}"
+                        lastError = "HID_RECONNECTING: 第 $attempt 次重连失败：${e.message}"
                     }
                 }
             } finally {
@@ -596,6 +596,16 @@ class NetworkHidTransport(
     private fun fail(code: String, message: String): Boolean {
         lastError = "$code: $message"
         return false
+    }
+
+    /** Chinese, actionable connect error (raw socket messages are English). */
+    private fun connectErrorText(e: Exception): String = when (e) {
+        is HidException -> e.message ?: "连接失败"
+        is javax.net.ssl.SSLException -> "TLS 握手失败：${e.message}"
+        is java.net.UnknownHostException -> "找不到主控主机（地址解析失败）：${config.centerUrl}"
+        is java.net.SocketTimeoutException -> "连接主控超时：请确认主控已启动且手机与主控在同一网络"
+        is java.net.ConnectException -> "主控拒绝连接：请确认主控 WS 服务（8765）已启动、地址端口正确"
+        else -> e.message ?: "连接失败（${e.javaClass.simpleName}）"
     }
 
     private fun errorCodeOf(e: Exception): String =

@@ -138,7 +138,7 @@ if (!ok) log("OCR 初始化失败: " + paddleOcr.getErrorMsg());
 | `numThread` | number | `2` | NCNN CPU 线程数，1..16 |
 | `padding` | number | `32` | 图像外接白框像素，0..256；结果坐标已还原 |
 | `maxSideLen` | number | `768` | 长边缩放上限，`0` 不缩放，非 0 须 ≥32 |
-| `backend` | string | `"cpu"` | `cpu`/`vulkan`/`auto`；真机定版 cpu，Vulkan 需实测再开 |
+| `backend` | string | `"cpu"` | `cpu`/`auto`/`vulkan`；`auto` 安全回退 cpu（Vulkan 路径真机大面积乱码），Vulkan 须显式传 `vulkan` 并实测 |
 | `useFp16` | boolean | `false` | FP16 默认关（部分设备乱码/NaN） |
 | `modelsDir` | string | 无 | 外部模型目录（含 det/rec 的 `.ncnn.param/.bin` 与 keys 文件）；给了就不用内置模型 |
 | `detName`/`recName`/`keysName` | string | `"det"`/`"rec"`/`"keys.txt"` | 模型基名/字典文件名 |

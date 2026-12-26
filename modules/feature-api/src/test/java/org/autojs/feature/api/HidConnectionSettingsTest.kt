@@ -67,6 +67,24 @@ class HidConnectionSettingsTest {
     }
 
     @Test
+    fun `blank user fields do not erase preset and centerUrl derives from cloud`() {
+        val blankUser = HidConnectionSettings(transport = "network")
+        val resolved = HidSettingsResolver.resolve(emptyMap(), blankUser, preset)
+        assertEquals("ws://preset:8765", resolved["centerUrl"])
+        val derived = HidSettingsResolver.resolve(
+            mapOf("transport" to "network"), blankUser, null,
+            cloudServerUrl = "ws://192.168.1.10:8766",
+        )
+        assertEquals("ws://192.168.1.10:8765", derived["centerUrl"])
+        assertEquals(
+            "wss://center.example:8765",
+            HidSettingsResolver.deriveCenterUrl("wss://center.example:8766/cloud?x=1"),
+        )
+        assertEquals(null, HidSettingsResolver.deriveCenterUrl(""))
+        assertEquals(null, HidSettingsResolver.deriveCenterUrl("http://host:8766"))
+    }
+
+    @Test
     fun `preset parses from project json and serializes back`() {
         val result = ProjectFeaturesParser.parseProjectJson(
             """

@@ -238,10 +238,17 @@ class CloudSettingsActivity : Activity() {
         val sheetColor = c("#F7FAF8", "#18211D")
         val settingsRoot = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedTop(sheetColor, dp(28))
-            setPadding(dp(14), dp(10), dp(14), dp(14))
+            setPadding(dp(14), dp(4), dp(14), dp(14))
         }
-        settingsRoot.addView(View(this).apply {
+        // Handle + title + close stay fixed above the scroll area:
+        // scrolling the groups must not carry the title away or let
+        // content slide under a translucent header.
+        val drawerTop = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedTop(sheetColor, dp(28))
+            setPadding(dp(14), dp(10), dp(14), 0)
+        }
+        drawerTop.addView(View(this).apply {
             background = rounded(c("#C3CFC9", "#2B3A34"), dp(999))
             layoutParams = LinearLayout.LayoutParams(dp(42), dp(5)).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
@@ -273,7 +280,7 @@ class CloudSettingsActivity : Activity() {
             minimumHeight = dp(40)
             setOnClickListener { settingsDialog?.dismiss() }
         })
-        settingsRoot.addView(drawerHeader)
+        drawerTop.addView(drawerHeader)
 
         val settings = CloudSettings.loadEffective(this)
         val preset = CloudSettings.loadPreset(this)
@@ -464,7 +471,7 @@ class CloudSettingsActivity : Activity() {
             if (CloudRuntime.isConnected) "已连接" else "未连接",
             expandedDefault = true, tag = true,
         ) {
-            serverUrlInput = input("ws://172.16.100.211:8766").apply {
+            serverUrlInput = input("ws://中控地址:8766").apply {
                 setText(settings.serverUrl)
             }
             addView(field("服务器地址", serverUrlInput, mono = true))
@@ -474,29 +481,19 @@ class CloudSettingsActivity : Activity() {
             addView(label(
                 if (hasDeviceToken) {
                     "已配对" + (if (pairedOwner.isNotEmpty()) "（用户 $pairedOwner）" else "") +
-                        "，设备 token 自动续期，无需再填配对码"
+                        "，设备令牌自动续期，无需再填配对码"
                 } else {
                     "未配对：在中控面板生成配对码后填入"
                 },
             ))
-            // grid2: 配对码 + 设备名称双列
+            // 配对码与设备名称各占整行: 双列时设备名称被截断
+            // (RMO-AN00-b818 少尾号), 整行可完整显示/编辑.
             pairingInput = input("如 AB3K9XYZ").apply { setText(settings.pairingCode) }
+            addView(field("配对码", pairingInput, mono = true))
             deviceNameInput = input(
                 CloudSettings.defaultDeviceName(this@CloudSettingsActivity),
             ).apply { setText(settings.deviceName) }
-            addView(LinearLayout(this@CloudSettingsActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                addView(field("配对码", pairingInput, mono = true).apply {
-                    layoutParams = LinearLayout.LayoutParams(
-                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
-                    ).apply { topMargin = dp(8); marginEnd = dp(8) }
-                })
-                addView(field("设备名称", deviceNameInput).apply {
-                    layoutParams = LinearLayout.LayoutParams(
-                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
-                    ).apply { topMargin = dp(8) }
-                })
-            })
+            addView(field("设备名称", deviceNameInput))
             autoStartCheck = Switch(this@CloudSettingsActivity).apply {
                 isChecked = settings.autoStart
             }
@@ -508,7 +505,7 @@ class CloudSettingsActivity : Activity() {
                 "开机自启", "重启后自动上线（需自启动权限，首次需手动打开一次应用）",
                 bootStartCheck,
             ))
-            addView(drawerButton("重新配对（清除本机设备 token）").apply {
+            addView(drawerButton("重新配对（清除本机设备令牌）").apply {
                 setOnClickListener {
                     CloudSettings.clearDeviceToken(this@CloudSettingsActivity)
                     pairingInput.setText("")
@@ -519,8 +516,8 @@ class CloudSettingsActivity : Activity() {
                     ).show()
                 }
             })
-            tokenInput = input("token").apply { setText(settings.token) }
-            addView(field("高级：旧共享 Token（可空）", tokenInput, mono = true))
+            tokenInput = input("令牌（可空）").apply { setText(settings.token) }
+            addView(field("高级：旧共享令牌（可空）", tokenInput, mono = true))
         }
 
         group("任务与下发", "任务列表 · 远程停止开") {
@@ -532,8 +529,9 @@ class CloudSettingsActivity : Activity() {
 
         group("HID 控制通道", "USB 优先 · WS 备用") {
             addView(label(
-                "USB App 通道 / WS 远程 / 蓝牙 BLE 三种模式，同一时刻一条通道；" +
-                    "脚本可双通道故障转移（USB 优先、WS 备用）。",
+                "USB App 通道 / WS 远程 / 蓝牙 BLE 三通道独立，可同时连接、" +
+                    "各自断开；脚本可双通道故障转移（USB 优先、WS 备用）。" +
+                    "WS 地址留空时自动按云控服务器同主机 8765 推导。",
             ))
             addView(drawerButton("HID 连接设置").apply {
                 setOnClickListener {
@@ -572,7 +570,7 @@ class CloudSettingsActivity : Activity() {
                 setText(settings.heartbeatMs.toString())
                 inputType = android.text.InputType.TYPE_CLASS_NUMBER
             }
-            addView(field("心跳间隔 ms（5000–120000）", heartbeatInput, mono = true))
+            addView(field("心跳间隔 ms（5000–10000）", heartbeatInput, mono = true))
             addView(drawerButton("日志").apply {
                 setOnClickListener {
                     settingsDialog?.dismiss()
@@ -657,6 +655,8 @@ class CloudSettingsActivity : Activity() {
         }
         settingsDrawerView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setBackgroundColor(sheetColor)
+            addView(drawerTop)
             addView(ScrollView(this@CloudSettingsActivity).apply {
                 isFillViewport = true
                 layoutParams = LinearLayout.LayoutParams(
@@ -858,7 +858,12 @@ class CloudSettingsActivity : Activity() {
             val current = Settings.Secure.getString(
                 contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD,
             ) ?: ""
-            current.startsWith(packageName + "/")
+            // Any AutoJs IME (host or packaged client) as default is
+            // usable: ime.inputText bridges across packages.
+            current.substringAfter('/', "").removePrefix(".").let {
+                it == "org.autojs.feature.ime.AutoJsImeService" ||
+                    current.endsWith("/org.autojs.feature.ime.AutoJsImeService")
+            }
         }.getOrDefault(false)
         setChip("ime", imeDefault)
         setChip("capture", ScreenCapturePreauth.isGranted())
@@ -912,7 +917,7 @@ class CloudSettingsActivity : Activity() {
         )
         val lines = mutableListOf<String>()
         if (connected && since > 0) {
-            lines += "连接于 " + SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+            lines += "连接于 " + SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
                 .format(Date(since)) + " · " + CloudRuntime.statusText()
         } else {
             lines += CloudRuntime.statusText()
@@ -1016,7 +1021,7 @@ class CloudSettingsActivity : Activity() {
             })
             if (record.task.scheduleType.isNotEmpty()) {
                 card.addView(TextView(this).apply {
-                    text = "定时 · " + record.task.scheduleType +
+                    text = "定时 · " + scheduleTypeText(record.task.scheduleType) +
                         (if (record.task.scheduleEnabled) " · 已启用" else " · 已停用") +
                         " · 下次 " + shortTime(record.task.scheduleNextRunAt)
                     textSize = 13f
@@ -1036,14 +1041,18 @@ class CloudSettingsActivity : Activity() {
         }
     }
 
+    private fun scheduleTypeText(type: String): String = when (type) {
+        "once" -> "单次"
+        "interval" -> "间隔重复"
+        "daily" -> "每天"
+        else -> type
+    }
+
+    /** Full date + time always (tasks span days; time-only misleads). */
     private fun shortTime(ms: Long): String {
         if (ms <= 0) return "-"
-        val now = java.util.Calendar.getInstance()
-        val cal = java.util.Calendar.getInstance().apply { timeInMillis = ms }
-        val sameDay = now.get(java.util.Calendar.YEAR) == cal.get(java.util.Calendar.YEAR) &&
-            now.get(java.util.Calendar.DAY_OF_YEAR) == cal.get(java.util.Calendar.DAY_OF_YEAR)
-        val pattern = if (sameDay) "HH:mm:ss" else "MM-dd HH:mm"
-        return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(ms))
+        return SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+            .format(Date(ms))
     }
 
     private fun timeLine(record: CloudTaskQueue.Record): String {

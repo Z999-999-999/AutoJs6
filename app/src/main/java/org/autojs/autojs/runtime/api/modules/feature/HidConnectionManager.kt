@@ -109,7 +109,19 @@ object HidConnectionManager {
             .getString("deviceLabel", "") ?: ""
 
     /** Blocking connect; call off the main thread. */
-    fun connect(context: Context, settings: HidConnectionSettings): Boolean {
+    fun connect(context: Context, rawSettings: HidConnectionSettings): Boolean {
+        // WS with no address: derive from the cloud server address
+        // (same host:8765) so the settings page works out of the box.
+        val settings = if (rawSettings.transport == "network" &&
+            rawSettings.centerUrl.isBlank()
+        ) {
+            val derived = org.autojs.feature.api.HidSettingsResolver.deriveCenterUrl(
+                runCatching {
+                    org.autojs.feature.cloud.CloudSettings.loadEffective(context).serverUrl
+                }.getOrNull(),
+            )
+            if (derived != null) rawSettings.copy(centerUrl = derived) else rawSettings
+        } else rawSettings
         appContext = context.applicationContext
         desiredSettings[settings.transport] = settings
         manualDisconnects.remove(settings.transport)
@@ -289,7 +301,7 @@ object HidConnectionManager {
                     val connectedAt = (s["connectedAtMs"] as? Number)?.toLong() ?: 0
                     val duration = if (connectedAt > 0) {
                         val sec = (System.currentTimeMillis() - connectedAt) / 1000
-                        " · ${sec / 3600}h${sec % 3600 / 60}m${sec % 60}s"
+                        " · ${sec / 3600}时${sec % 3600 / 60}分${sec % 60}秒"
                     } else ""
                     "${transportLabel(t)} 已连接$duration"
                 }

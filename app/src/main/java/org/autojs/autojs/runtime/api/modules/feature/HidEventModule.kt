@@ -31,6 +31,9 @@ class HidEventModule(private val runtime: ScriptRuntime) {
             FeatureJsValues.configMap(config),
             HidConnectionSettingsStore.loadUser(context),
             HidConnectionSettingsStore.loadPreset(context),
+            runCatching {
+                org.autojs.feature.cloud.CloudSettings.loadEffective(context).serverUrl
+            }.getOrNull(),
         ).toMutableMap()
         if ((map["deviceId"] as? String).isNullOrBlank()) {
             map["deviceId"] = HidConnectionManager.deviceIdentity(context)

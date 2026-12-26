@@ -82,6 +82,7 @@ class McpServerSettingsActivity : SettingsPageActivity() {
     private lateinit var endpointText: TextView
     private lateinit var portButton: Button
     private lateinit var stopButton: Button
+    private lateinit var startButton: Button
     private lateinit var idleStopButton: Button
     private lateinit var restrictedHint: TextView
     private lateinit var batteryButton: Button
@@ -269,6 +270,9 @@ class McpServerSettingsActivity : SettingsPageActivity() {
             toast(R.string.mcp_settings_saved)
         }
         bottomButton(R.string.mcp_settings_copy_config, weight = 1.45f, action = ::copyClientConfig)
+        startButton = bottomButton(R.string.mcp_server_action_start, weight = 0.65f) {
+            work { McpSettingsReceiver.send(this, McpSettingsReceiver.START) }
+        }
         stopButton = bottomButton(R.string.mcp_server_action_stop, danger = true, weight = 0.65f) {
             work { McpSettingsReceiver.send(this, McpSettingsReceiver.STOP) }
         }
@@ -350,6 +354,7 @@ class McpServerSettingsActivity : SettingsPageActivity() {
             // The LAN addresses have their own line below the switch.
             endpointText.text = status.endpoints.filter(ClientConfigSnippet::isLoopback).joinToString("\n").ifEmpty { "http://127.0.0.1:${config.port}/mcp" }
             stopButton.isEnabled = status.state in setOf(C.STATE_RUNNING, C.STATE_STARTING)
+            startButton.isEnabled = status.state !in setOf(C.STATE_RUNNING, C.STATE_STARTING, C.STATE_STOPPING)
             idleStopButton.text = if (config.idleStopMinutes > 0) getString(R.string.mcp_settings_idle_stop_value, config.idleStopMinutes) else getString(R.string.mcp_settings_idle_stop_off)
             restrictedHint.visibility = if (snapshot.restricted) View.VISIBLE else View.GONE
             batteryButton.visibility = restrictedHint.visibility

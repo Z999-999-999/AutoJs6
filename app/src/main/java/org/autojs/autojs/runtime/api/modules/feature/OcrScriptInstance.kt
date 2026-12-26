@@ -20,7 +20,7 @@ import java.io.Closeable
  * let paddleOcr = ocr.newOcr();
  * let ok = paddleOcr.initOcr({ type: "paddleOcrNcnnV6", modelTier: "small",
  *                              numThread: 2, padding: 32, maxSideLen: 640,
- *                              backend: "auto" });
+ *                              backend: "cpu" });
  * let img = images.captureScreen();
  * let result = paddleOcr.ocrImage(img, 20 * 1000, {}); // or ocrBitmap(...)
  * result.forEach(item => log(item.label, item.confidence, item.center.x));
@@ -40,7 +40,7 @@ class OcrScriptInstance(
     @Volatile
     private var wrapperError: String? = null
 
-    /** `initOcr()` with the default PP-OCRv6 small / auto profile. */
+    /** `initOcr()` with the default PP-OCRv6 small / cpu profile. */
     fun initOcr(): Boolean = initOcr(null)
 
     /**

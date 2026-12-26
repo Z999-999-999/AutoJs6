@@ -43,6 +43,7 @@ class ClipboardWindow(di: DI, private val initialTab: Int = 0) : BoardWindow.Bar
     private lateinit var clipboardLayout: ClipboardLayout
     private lateinit var clipboardPagesAdapter: ClipboardPagesAdapter
     private var wasAttached = false
+    private var emptyListenersAdded = false
 
     private val prefs = AppPrefs.defaultInstance().clipboard
     private val clipboardReturnAfterPaste by prefs.clipboardReturnAfterPaste
@@ -226,6 +227,20 @@ class ClipboardWindow(di: DI, private val initialTab: Int = 0) : BoardWindow.Bar
 
     override fun onAttached() {
         wasAttached = true
+        // Empty-state hints follow the paging adapters' item counts.
+        if (!emptyListenersAdded) {
+            emptyListenersAdded = true
+            clipboardBeansAdapter.addLoadStateListener { states ->
+            val empty = states.refresh is androidx.paging.LoadState.NotLoading &&
+                clipboardBeansAdapter.itemCount == 0
+            clipboardPage.setEmpty(empty)
+        }
+        collectionBeansAdapter.addLoadStateListener { states ->
+            val empty = states.refresh is androidx.paging.LoadState.NotLoading &&
+                collectionBeansAdapter.itemCount == 0
+            collectionPage.setEmpty(empty, collection = true)
+            }
+        }
         clipboardLayout.viewPager.setCurrentItem(initialTab, false)
         clipboardBeansSubmitJob = service.lifecycleScope.launch {
             clipboardBeansPager.flow.collect {

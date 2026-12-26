@@ -40,6 +40,9 @@ class BleEventModule(private val runtime: ScriptRuntime) {
             FeatureJsValues.configMap(config),
             HidConnectionSettingsStore.loadUser(context),
             HidConnectionSettingsStore.loadPreset(context),
+            runCatching {
+                org.autojs.feature.cloud.CloudSettings.loadEffective(context).serverUrl
+            }.getOrNull(),
         ).toMutableMap()
         map["transport"] = "ble"
         if ((map["deviceId"] as? String).isNullOrBlank()) {
@@ -79,6 +82,9 @@ class BleEventModule(private val runtime: ScriptRuntime) {
             script,
             HidConnectionSettingsStore.loadUser(context),
             HidConnectionSettingsStore.loadPreset(context),
+            runCatching {
+                org.autojs.feature.cloud.CloudSettings.loadEffective(context).serverUrl
+            }.getOrNull(),
         )
         return runtime.featureGlobals.hidEvent.init(map)
     }
@@ -93,6 +99,9 @@ class BleEventModule(private val runtime: ScriptRuntime) {
             mapOf("transport" to "usb"),
             HidConnectionSettingsStore.loadUser(context),
             HidConnectionSettingsStore.loadPreset(context),
+            runCatching {
+                org.autojs.feature.cloud.CloudSettings.loadEffective(context).serverUrl
+            }.getOrNull(),
         )
         return runtime.featureGlobals.hidEvent.init(map)
     }

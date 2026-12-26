@@ -466,6 +466,38 @@ public class BuildActivity extends BaseActivity {
 
         binding.fab.setOnClickListener(v -> buildApk());
         ViewUtils.excludeFloatingActionButtonFromBottomNavigationBar(binding.fab);
+        // The build FAB must not cover form rows while scrolling
+        // (it hid library/permission labels): shrink it away on
+        // scroll down, bring it back on scroll up / at the bottom.
+        binding.scrollView.getViewTreeObserver().addOnScrollChangedListener(() -> {
+            var scrollView = binding.scrollView;
+            int maxScroll = Math.max(0,
+                    scrollView.getChildAt(0).getHeight() - scrollView.getHeight());
+            boolean nearBottom = scrollView.getScrollY() >= maxScroll - 8;
+            if (nearBottom || scrollView.getScrollY() <= 0) {
+                binding.fab.show();
+            }
+        });
+        binding.scrollView.setOnTouchListener(new android.view.View.OnTouchListener() {
+            private float lastY;
+
+            @Override
+            public boolean onTouch(android.view.View v, android.view.MotionEvent event) {
+                if (event.getAction() == android.view.MotionEvent.ACTION_DOWN) {
+                    lastY = event.getY();
+                } else if (event.getAction() == android.view.MotionEvent.ACTION_MOVE) {
+                    float dy = event.getY() - lastY;
+                    if (dy < -24) {
+                        binding.fab.hide();
+                        lastY = event.getY();
+                    } else if (dy > 24) {
+                        binding.fab.show();
+                        lastY = event.getY();
+                    }
+                }
+                return false;
+            }
+        });
 
         ViewUtils.excludePaddingClippableViewFromBottomNavigationBar(binding.scrollView);
 

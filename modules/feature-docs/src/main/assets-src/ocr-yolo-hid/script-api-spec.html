@@ -89,7 +89,7 @@ instance.releaseAll();                // 4. 释放；脚本退出时自动兜底
 <tr><td><code>numThread</code></td><td>number</td><td><code>2</code></td><td>NCNN CPU 线程数，须 1..16</td></tr>
 <tr><td><code>padding</code></td><td>number</td><td><code>32</code></td><td>图像外接白框像素，须 0..256；结果坐标已还原</td></tr>
 <tr><td><code>maxSideLen</code></td><td>number</td><td><code>768</code></td><td>长边缩放上限，<code>0</code> 不缩放，非 0 须 ≥32</td></tr>
-<tr><td><code>backend</code></td><td>`&quot;auto&quot;\</td><td>&quot;cpu&quot;\</td><td>&quot;vulkan&quot;`</td><td>见注</td><td>真机定版口径为 <code>&quot;cpu&quot;</code>（Vulkan opt-in）</td></tr>
+<tr><td><code>backend</code></td><td>`&quot;auto&quot;\</td><td>&quot;cpu&quot;\</td><td>&quot;vulkan&quot;`</td><td>见注</td><td>默认 cpu；auto 安全回退 cpu，Vulkan 须显式 opt-in</td></tr>
 <tr><td><code>useFp16</code></td><td>boolean</td><td><code>false</code></td><td>FP16 默认关（部分设备乱码/NaN），真机验证后再开</td></tr>
 <tr><td><code>modelsDir</code></td><td>string</td><td>无</td><td>外部模型目录，内含 <code>&lt;detName&gt;.ncnn.param/.bin</code>、<code>&lt;recName&gt;.ncnn.param/.bin</code>、keys 文件；给了就不用内置模型</td></tr>
 <tr><td><code>detName</code> / <code>recName</code> / <code>keysName</code></td><td>string</td><td><code>&quot;det&quot;</code> / <code>&quot;rec&quot;</code> / <code>&quot;keys.txt&quot;</code></td><td>模型基名/字典文件名；keys 缺失时回退找 <code>keys.txt</code>、<code>dict.txt</code></td></tr>
@@ -101,7 +101,7 @@ instance.releaseAll();                // 4. 释放；脚本退出时自动兜底
 <tr><td><code>recOutputIsProbability</code></td><td>boolean</td><td><code>false</code></td><td>rec 模型末层已带 softmax 时设 <code>true</code>（只影响置信度）</td></tr>
 <tr><td><code>detInputName</code>/<code>detOutputName</code>/<code>recInputName</code>/<code>recOutputName</code></td><td>string</td><td><code>&quot;in0&quot;</code>/<code>&quot;out0&quot;</code></td><td>NCNN blob 名，自备转换模型不同时覆盖</td></tr>
 </tbody></table>
-<blockquote>注（backend 默认值）：<code>OcrConfig</code> 的字段默认是 <code>&quot;cpu&quot;</code>，但脚本传参解析时 未传/非法 <code>backend</code> 实际回退 <code>&quot;auto&quot;</code>。即 <code>initOcr()</code>、<code>initOcr({})</code> 当前走 auto，与真机定版口径不一致（文末清单第 1 条）；脚本应显式传 <code>&quot;backend&quot;: &quot;cpu&quot;</code>，示例均已显式传。</blockquote>
+<blockquote>注（backend）：默认 <code>&quot;cpu&quot;</code>；<code>&quot;auto&quot;</code> 安全回退 cpu（Vulkan 路径真机乱码），只有显式 <code>&quot;vulkan&quot;</code> 才走 Vulkan。</blockquote>
 <h3>2.3 <code>extra</code> 字段</h3>
 <table><thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody>
 <tr><td><code>region</code></td><td><code>{x, y, width, height}</code></td><td>只识别该区域（原图像素，自动裁剪到图内）；结果坐标已加回偏移。区域完全在图外返回 <code>[]</code> + <code>OCR_INVALID_REGION</code>；形状不对（如缺字段）当前静默忽略、按全图识别</td></tr>

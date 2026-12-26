@@ -150,7 +150,7 @@ class UsbHidTransport(
     override fun connect(config: HidConfig): Boolean {
         if (isConnected) return true
         if (config.transport != HidTransportType.USB) {
-            return fail("HID_INVALID_TRANSPORT", "UsbHidTransport requires transport=usb")
+            return fail("HID_INVALID_TRANSPORT", "USB 通道要求 transport=usb")
         }
         closedByUser.set(false)
         val opened = try {
@@ -257,7 +257,7 @@ class UsbHidTransport(
         sendCommand({ id -> HidJson.swipe(id, x1, y1, x2, y2, durationMs) }, extraWaitMs = durationMs)
 
     override fun multiTouch(points: List<HidTouchPoint>, timeoutMs: Long): Boolean {
-        if (points.isEmpty()) return fail("HID_INVALID_ARGUMENT", "multiTouch points is empty")
+        if (points.isEmpty()) return fail("HID_INVALID_ARGUMENT", "multiTouch 触点为空")
         val gestureMs = points.sumOf { it.delayMs }.coerceAtLeast(timeoutMs)
         return sendCommand({ id -> HidJson.multiTouch(id, points, timeoutMs) }, extraWaitMs = gestureMs)
     }
@@ -281,7 +281,7 @@ class UsbHidTransport(
         sendCommand({ id -> HidJson.keyCode(id, modifier, keyCode) })
 
     override fun keyPressChar(modifier: String, char: String): Boolean {
-        if (char.isEmpty()) return fail("HID_INVALID_ARGUMENT", "keyPressChar char is empty")
+        if (char.isEmpty()) return fail("HID_INVALID_ARGUMENT", "keyPressChar 字符为空")
         return sendCommand({ id -> HidJson.keyChar(id, modifier, char) })
     }
 
@@ -299,7 +299,7 @@ class UsbHidTransport(
         if (!isConnected || current == null) {
             return fail(
                 "HID_NOT_CONNECTED",
-                "USB HID host is not connected; call hidEvent.init({transport:\"usb\"}) first",
+                "USB HID 主控未连接：请先调用 hidEvent.init({transport:\"usb\"})",
             )
         }
         val id = nextId.getAndIncrement()
@@ -313,8 +313,8 @@ class UsbHidTransport(
             }
         } catch (e: Exception) {
             pending.remove(id)
-            onChannelLost("HID_USB_SEND_FAILED", e.message ?: "send failed")
-            return fail("HID_USB_SEND_FAILED", e.message ?: "send failed")
+            onChannelLost("HID_USB_SEND_FAILED", e.message ?: "发送失败")
+            return fail("HID_USB_SEND_FAILED", e.message ?: "发送失败")
         }
         val waitMs = (ackTimeoutMs + extraWaitMs).coerceAtLeast(100)
         val answered = try {
@@ -326,12 +326,12 @@ class UsbHidTransport(
         pending.remove(id)
         if (!answered) {
             // The host may still execute it; caller should stopAll if unsure.
-            return fail("HID_ACK_TIMEOUT", "no ACK for command id=$id within ${waitMs}ms")
+            return fail("HID_ACK_TIMEOUT", "命令 id=$id 在 ${waitMs}ms 内未收到主控确认（ACK）")
         }
         val response = ack.response
-            ?: return fail("HID_CONNECTION_LOST", "USB channel closed while waiting for ACK id=$id")
+            ?: return fail("HID_CONNECTION_LOST", "等待主控确认（ACK id=$id）时 USB 通道已关闭")
         if (!response.ok) {
-            return fail("HID_SERVER_ERROR", response.error ?: "host rejected command id=$id")
+            return fail("HID_SERVER_ERROR", response.error ?: "主控拒绝了命令 id=$id")
         }
         lastError = null
         return true

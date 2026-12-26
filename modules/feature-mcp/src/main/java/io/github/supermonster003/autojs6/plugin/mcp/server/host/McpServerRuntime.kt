@@ -453,10 +453,16 @@ class McpServerRuntime private constructor(context: Context) : PairingCoordinato
     private fun listenerConfig(config: SessionConfig): ServerConfig = config.listenerConfiguration(configStore.load(), activeConfig)
 
     /** Cross-process settings updates are serialized with host open/update operations. */
-    fun applySettingsFromUi(stopRequested: Boolean, applyConfiguration: Boolean, complete: () -> Unit) {
+    fun applySettingsFromUi(
+        stopRequested: Boolean,
+        applyConfiguration: Boolean,
+        complete: () -> Unit,
+        startRequested: Boolean = false,
+    ) {
         lifecycle.execute {
             try {
                 if (stopRequested) stop(McpServerContract.REASON_USER_REQUEST)
+                else if (startRequested) start(configStore.load())
                 else if (applyConfiguration && isListening) start(configStore.load())
                 scope.launch { registry.refresh() }
                 session?.publishStatus()

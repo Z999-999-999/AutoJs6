@@ -162,17 +162,24 @@ class HidConnectionActivity : AppCompatActivity() {
         statusCard.addView(statusView)
         for ((i, t) in transports.withIndex()) {
             val rowLayout = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = android.view.Gravity.CENTER_VERTICAL
-                setPadding(0, dp(6), 0, 0)
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dp(8), 0, 0)
             }
             val row = TextView(this).apply {
                 textSize = 13f; setTextColor(colSecondary)
                 contentDescription = "${transportLabels[i]}通道状态"
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                )
             }
             channelViews[t] = row
             rowLayout.addView(row)
+            val buttonRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.END
+                setPadding(0, dp(4), 0, 0)
+            }
             // Each channel has its own connect/disconnect: USB being
             // connected must never grey out the WS button.
             val cBtn = Button(this).apply {
@@ -191,7 +198,8 @@ class HidConnectionActivity : AppCompatActivity() {
             }
             channelConnectButtons[t] = cBtn
             channelDisconnectButtons[t] = dBtn
-            rowLayout.addView(cBtn); rowLayout.addView(dBtn)
+            buttonRow.addView(cBtn); buttonRow.addView(dBtn)
+            rowLayout.addView(buttonRow)
             statusCard.addView(rowLayout)
         }
         root.addView(statusCard)
@@ -242,10 +250,22 @@ class HidConnectionActivity : AppCompatActivity() {
 
         val wsGroup = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         wsGroup.addView(label("WS 中控地址（WS 远程模式）"))
-        urlInput = input("ws://172.16.100.211:8765").apply { setText(settings.centerUrl) }
+        urlInput = input("ws://中控地址:8765（留空按云控地址自动推导）").apply {
+            // Show the derived address instead of an empty field:
+            // bare init(network) uses the same derivation.
+            val shown = settings.centerUrl.ifBlank {
+                org.autojs.feature.api.HidSettingsResolver.deriveCenterUrl(
+                    runCatching {
+                        org.autojs.feature.cloud.CloudSettings
+                            .loadEffective(this@HidConnectionActivity).serverUrl
+                    }.getOrNull(),
+                ) ?: ""
+            }
+            setText(shown)
+        }
         wsGroup.addView(urlInput)
-        wsGroup.addView(label("令牌 Token（WS 远程模式，可空）"))
-        tokenInput = input("token").apply {
+        wsGroup.addView(label("令牌（WS 远程模式，可空）"))
+        tokenInput = input("令牌（可空）").apply {
             setText(settings.token)
             inputType = InputType.TYPE_CLASS_TEXT or
                 InputType.TYPE_TEXT_VARIATION_PASSWORD

@@ -323,7 +323,12 @@ class OcrEngine internal constructor(
     private fun options(cfg: OcrConfig): NcnnOptions = NcnnOptions(
         numThreads = cfg.numThread,
         backend = when (cfg.backend) {
-            OcrBackend.AUTO -> NcnnBackend.AUTO
+            // AUTO safely falls back to CPU: NCNN AUTO picks Vulkan
+            // whenever a GPU exists, and the PP-OCRv6 Vulkan path
+            // garbles most lines on real devices (2026-12-26 HONOR:
+            // cpu 23 lines correct, auto 35 lines garbled). Vulkan
+            // stays explicit opt-in via backend="vulkan" only.
+            OcrBackend.AUTO -> NcnnBackend.CPU
             OcrBackend.CPU -> NcnnBackend.CPU
             OcrBackend.VULKAN -> NcnnBackend.VULKAN
         },

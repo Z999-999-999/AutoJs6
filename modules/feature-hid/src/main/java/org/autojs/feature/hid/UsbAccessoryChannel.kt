@@ -45,24 +45,21 @@ class UsbAccessoryChannelOpener(
         val usbManager = appContext.getSystemService(Context.USB_SERVICE) as? UsbManager
             ?: throw HidChannelException(
                 "HID_USB_UNSUPPORTED",
-                "UsbManager is not available on this device",
+                "本机不支持 USB（UsbManager 不可用）",
             )
         val accessories = usbManager.accessoryList
         if (accessories.isNullOrEmpty()) {
             throw HidChannelException(
                 "HID_USB_NOT_FOUND",
-                "no USB accessory attached; connect the phone to the Ubuntu " +
-                    "host and start hid-host serve-usb there first (the host " +
-                    "switches the phone into AOA accessory mode)",
+                "未检测到 USB 配件：请先用数据线连接主控并在主控启动 serve-usb（由主控把手机切到配件模式）",
             )
         }
         val accessory = accessories.firstOrNull {
             it.manufacturer == manufacturer && it.model == model
         } ?: throw HidChannelException(
             "HID_USB_NOT_FOUND",
-            "attached USB accessory is not the HID host " +
-                "(expected manufacturer=$manufacturer model=$model, found " +
-                accessories.joinToString { "${it.manufacturer}/${it.model}" } + ")",
+            "已连接的 USB 配件不是 HID 主控（期望 $manufacturer/$model，实际 " +
+                accessories.joinToString { "${it.manufacturer}/${it.model}" } + "）",
         )
         if (!usbManager.hasPermission(accessory)) {
             requestPermission(usbManager, accessory, timeoutMs)
@@ -70,22 +67,39 @@ class UsbAccessoryChannelOpener(
         val descriptor = usbManager.openAccessory(accessory)
             ?: throw HidChannelException(
                 "HID_USB_OPEN_FAILED",
-                "UsbManager.openAccessory returned null for " +
-                    "${accessory.manufacturer}/${accessory.model}",
+                "打开 USB 配件通道失败（${accessory.manufacturer}/${accessory.model}）",
             )
         return AccessoryChannel(descriptor)
     }
 
     /**
      * Block the calling (script) thread until the system permission dialog
-     * is answered or [timeoutMs] passes. The receiver is registered only
-     * for this request and always unregistered again.
+     * is answered or [timeoutMs] passes.
+     *
+     * The system dialog cannot be dismissed by the app: on timeout it
+     * stays on screen. Re-requesting would stack another dialog, so a
+     * timed-out request stays "awaiting answer" (receiver kept
+     * registered) and later opens fail readably without re-popping
+     * until the user answers the one dialog already shown. Some OEM
+     * dialogs (e.g. ColorOS) offer no "default for this accessory"
+     * checkbox, so permission must be granted again after replug;
+     * that is a system-dialog limitation, not something the app can
+     * force.
      */
     private fun requestPermission(
         usbManager: UsbManager,
         accessory: UsbAccessory,
         timeoutMs: Long,
     ) {
+        synchronized(permissionLock) {
+            if (permissionAwaitingAnswer) {
+                throw HidChannelException(
+                    "HID_USB_PERMISSION_PENDING",
+                    "USB 配件权限框已弹出等待确认，不会重复弹出：请在手机上点允许后重试",
+                )
+            }
+            permissionAwaitingAnswer = true
+        }
         val action = appContext.packageName + ".USB_ACCESSORY_PERMISSION"
         val latch = CountDownLatch(1)
         var granted = false
@@ -93,6 +107,8 @@ class UsbAccessoryChannelOpener(
             override fun onReceive(context: Context, intent: Intent) {
                 if (intent.action != action) return
                 granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+                synchronized(permissionLock) { permissionAwaitingAnswer = false }
+                runCatching { appContext.unregisterReceiver(this) }
                 latch.countDown()
             }
         }
@@ -103,37 +119,42 @@ class UsbAccessoryChannelOpener(
             @Suppress("UnspecifiedRegisterReceiverFlag")
             appContext.registerReceiver(receiver, filter)
         }
-        try {
-            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    PendingIntent.FLAG_MUTABLE
-                } else {
-                    0
-                }
-            val pendingIntent = PendingIntent.getBroadcast(
-                appContext,
-                0,
-                Intent(action).setPackage(appContext.packageName),
-                flags,
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                PendingIntent.FLAG_MUTABLE
+            } else {
+                0
+            }
+        val pendingIntent = PendingIntent.getBroadcast(
+            appContext,
+            0,
+            Intent(action).setPackage(appContext.packageName),
+            flags,
+        )
+        usbManager.requestPermission(accessory, pendingIntent)
+        val answered = latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+        if (!answered) {
+            // Dialog stays up; receiver stays registered so the eventual
+            // answer clears the awaiting flag (no stacked dialogs).
+            throw HidChannelException(
+                "HID_USB_PERMISSION_TIMEOUT",
+                "USB 配件权限框在 ${timeoutMs}ms 内未确认：请在手机上点允许后重试（权限框不会重复弹出）",
             )
-            usbManager.requestPermission(accessory, pendingIntent)
-            val answered = latch.await(timeoutMs, TimeUnit.MILLISECONDS)
-            if (!answered) {
-                throw HidChannelException(
-                    "HID_USB_PERMISSION_TIMEOUT",
-                    "USB accessory permission dialog was not answered within ${timeoutMs}ms",
-                )
-            }
-            if (!granted) {
-                throw HidChannelException(
-                    "HID_USB_PERMISSION_DENIED",
-                    "user denied USB accessory permission for " +
-                        "${accessory.manufacturer}/${accessory.model}",
-                )
-            }
-        } finally {
-            runCatching { appContext.unregisterReceiver(receiver) }
         }
+        if (!granted) {
+            throw HidChannelException(
+                "HID_USB_PERMISSION_DENIED",
+                "已拒绝 USB 配件权限（${accessory.manufacturer}/${accessory.model}），请重新连接并点允许",
+            )
+        }
+    }
+
+    companion object {
+        private val permissionLock = Any()
+
+        /** A system permission dialog is shown and not yet answered. */
+        @Volatile
+        private var permissionAwaitingAnswer = false
     }
 
     private class AccessoryChannel(
