@@ -1,5 +1,5 @@
 {
-    "sha256": "65dd240b2689a3f1dba288e426446d4ebd6d83dfcf16110b671706885e27b35f",
+    "sha256": "c5a559f7eff80c385e69ca2737131fda33180be3583ae7ef5b30d3f56f234141",
     "files": {
         "shared": "",
         "shared/default.yaml": "dd55653a991f9418eb425ee2112666f82e3e753c5ce3ed5702dd243041a45382",
@@ -49,8 +49,8 @@
         "shared/punctuation.yaml": "d6f89592149098f0a2d0ed3e5c83f49adb6226cdf1d967b0bc0d293f4e5c496a",
         "shared/symbols.yaml": "f2d366c82120d46a4790ed37ca93b687f3c9001c555986a549ddeefb81038c55",
         "shared/t9.schema.yaml": "c9ff8bdad8b32566b97deb39c44c280f69c25a455855fe6cfd77e2f4e9931b17",
-        "shared/tongwenfeng.trime.yaml": "acd9dede8e00f9b10062b66a0a255a6ee0da45bbb949e845c847eb0ef693cc04",
-        "shared/trime.yaml": "e84b33ea163bfdc03905ce86dc3e5f7e6789bba85b4f5237dbd618f30ebeba54",
+        "shared/tongwenfeng.trime.yaml": "090ec1f09cdaae8e65b13c441d02961eae6292b214480f197b839d31b940aaf0",
+        "shared/trime.yaml": "fefd19eed90363399295a1ee14fd1d61d3a5cd493f4a7a70bca530064027d719",
         "shared/default.custom.yaml": "a8fc5aba824d4397e9bb4baf06ed7401ac8de5e3d24b1e7f1ab28512a2b7176c"
     }
 }

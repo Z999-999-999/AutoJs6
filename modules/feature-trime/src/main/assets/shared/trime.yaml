@@ -6,7 +6,7 @@
 # encoding: utf-8
 
 config_version: "3.0"
-name: 預設 #方案名稱
+name: 默认 #方案名稱
 author: osfans #作者資訊
 
 style:
@@ -139,7 +139,7 @@ fallback_colors:
 
 preset_color_schemes:
   default:
-    name: 預設／default #方案名稱
+    name: 默认／default #方案名稱
     author: osfans #作者資訊
     back_color: 0xe4e7e9 #候選區背景
     border_color: 0xc1c7ca #邊框
@@ -886,10 +886,10 @@ preset_keys:
   Escape: {label: Esc, send: Escape}
   Home: {label: 行首, send: Home}
   Insert: {label: 插入, send: Insert}
-  Delete: {label: 刪除, send: Delete}
+  Delete: {label: 删除, send: Delete}
   End: {label: 行尾, send: End}
-  Page_Up: {label: 上頁, send: Page_Up}
-  Page_Down: {label: 下頁, send: Page_Down}
+  Page_Up: {label: 上页, send: Page_Up}
+  Page_Down: {label: 下页, send: Page_Down}
   Left: {label: '←', send: Left}
   Down: {label: '↓', send: Down}
   Up: {label: '↑', send: Up}
@@ -907,11 +907,11 @@ preset_keys:
   undo: {label: 撤銷, send: Control+z} #>=Android 6.0
   # rime組合鍵
   F4: {label: 方案菜单, send: F4}
-  BackToPreviousSyllable: {label: 刪音節, send: Control+BackSpace}
+  BackToPreviousSyllable: {label: 删音节, send: Control+BackSpace}
   CommitRawInput: {label: 编码, send: Control+Return}
   CommitScriptText: {label: 编码, send: Shift+Return}
   CommitComment: {label: 编码, send: Control+Shift+Return}
-  DeleteCandidate: {label: 刪詞, send: Control+Delete}
+  DeleteCandidate: {label: 删词, send: Control+Delete}
   # rime狀態
   Mode_switch: {toggle: ascii_mode, send: SWITCH_CHARSET, states: [ 中文, 西文 ]}
   Zenkaku_Hankaku: {toggle: full_shape, send: SWITCH_CHARSET, states: [ 半角, 全角 ]}
@@ -935,17 +935,17 @@ preset_keys:
   set_theme_ink: { label: 切换到ink主题, send: FUNCTION, command: set_theme, option: "ink" } #空参数为刷新主题
   # trime設定
   IME_switch: { label: 🌐, send: LANGUAGE_SWITCH } #彈出對話框選擇輸入法
-  IME_last: { label: 上一輸入法, send: LANGUAGE_SWITCH, select: .last } #直接切換到上一輸入法
-  IME_next: { label: 下一輸入法, send: LANGUAGE_SWITCH, select: .next } #直接切換到下一輸入法
+  IME_last: { label: 上一输入法, send: LANGUAGE_SWITCH, select: .last } #直接切換到上一输入法
+  IME_next: { label: 下一输入法, send: LANGUAGE_SWITCH, select: .next } #直接切換到下一输入法
   Schema_switch: {label: 下一方案, send: Control+Shift+1}
   one_hand_switch_1: {toggle: _one_hand_mode_1, send: SWITCH_CHARSET, states: [ 左手, 普通 ]}
   one_hand_switch_2: {toggle: _one_hand_mode_2, send: SWITCH_CHARSET, states: [ 右手, 普通 ]}
   one_hand_switch_3: {toggle: _one_hand_mode_3, send: SWITCH_CHARSET, states: [ 左手, 右手 ]}
   Color_switch: {label: 配色, send: PROG_RED}
   Help: {label: 說明, send: HELP}
-  Info: {label: 關於, send: INFO}
+  Info: {label: 关于, send: INFO}
   Menu: {label: 方案, send: MENU}
-  Settings: {label: 設定, send: SETTINGS}
+  Settings: {label: 设置, send: SETTINGS}
   Color_settings: {label: 配色, send: SETTINGS, option: "color"}
   Theme_settings: {label: 主題, send: SETTINGS, option: "theme"}
   Schema_settings: {label: 方案, send: SETTINGS, option: "schema"}
@@ -958,15 +958,15 @@ preset_keys:
   Time: {label: 时间, command: date, option: "HH:mm:ss"} #時間： date 格式
   TrimeApp: {label: 同文, command: run, option: "com.osfans.trime"} #運行程序: run 包名
   TrimeCmp: {label: 同文組件, command: run, option: "com.osfans.trime/.ui.main.MainActivity"} #運行程序指定組件: run 包名/組件名
-  Homepage: {label: 同文主頁, command: run, option: "https://github.com/osfans/trime"} #查看網頁: run 網址
+  Homepage: {label: 同文主页, command: run, option: "https://github.com/osfans/trime"} #查看網頁: run 網址
   CommitHomepage: {label: 同文網址, commit: https://github.com/osfans/trime} #直接上屏
-  Wiki: {label: 維基, command: run, option: "https://zh.wikipedia.org/wiki/%s"} #搜索網頁: %s或者%1$s爲當前字符
-  Google: {label: 谷歌, command: run, option: "https://www.google.com/search?q=%s"} #搜索網頁: %s或者%1$s爲當前字符
-  MoeDict: {label: 萌典, command: run, option: "https://www.moedict.tw/%3$s"} #搜索網頁: %3$s爲光標前字符
-  Baidu: {label: 百度搜索, command: run, option: "https://www.baidu.com/s?wd=%4$s"} #搜索網頁: %4s爲光標前所有字符
-  Zdic: {label: 汉典, command: run, option: "http://www.zdic.net/sousuo/?q=%1$s"} #搜索網頁: %s或者%1$s爲當前字符
-  Zdic2: {label: 汉典, command: run, option: "http://www.zdic.net/sousuo/?q=%2$s"} #搜索網頁: %2$s爲當前輸入的編碼
-  WebSearch: {label: 搜索網頁, command: web_search, option: "%4$s"} #搜索，其他view、dial、edit、search等intent，參考安卓的intent文檔：https://developer.android.com/reference/android/content/Intent.html
+  Wiki: {label: 维基, command: run, option: "https://zh.wikipedia.org/wiki/%s"} #搜索网页: %s或者%1$s爲當前字符
+  Google: {label: 谷歌, command: run, option: "https://www.google.com/search?q=%s"} #搜索网页: %s或者%1$s爲當前字符
+  MoeDict: {label: 萌典, command: run, option: "https://www.moedict.tw/%3$s"} #搜索网页: %3$s爲光標前字符
+  Baidu: {label: 百度搜索, command: run, option: "https://www.baidu.com/s?wd=%4$s"} #搜索网页: %4s爲光標前所有字符
+  Zdic: {label: 汉典, command: run, option: "http://www.zdic.net/sousuo/?q=%1$s"} #搜索网页: %s或者%1$s爲當前字符
+  Zdic2: {label: 汉典, command: run, option: "http://www.zdic.net/sousuo/?q=%2$s"} #搜索网页: %2$s爲當前輸入的編碼
+  WebSearch: {label: 搜索网页, command: web_search, option: "%4$s"} #搜索，其他view、dial、edit、search等intent，參考安卓的intent文檔：https://developer.android.com/reference/android/content/Intent.html
   Search: {label: 搜索, command: search, option: "%1$s"} #搜索短信、字典等
   Share: {label: 分享, command: send, option: "%s"} #分享指定文本: %s或者%1$s爲當前字符
   Deploy: {label: 部署, send: FUNCTION, command: apply, option: "DEPLOY"} #重新部署
@@ -1025,7 +1025,7 @@ tool_bar:
 
 preset_keyboards:
   default:
-    name: 預設40鍵
+    name: 默认40鍵
     author: "osfans <waxaca@163.com>"
     ascii_mode: 0
     width: 10
@@ -1114,7 +1114,7 @@ preset_keyboards:
     reset_ascii_mode: true  #显示键盘时重置为ascii_mode指定的状态
     lock: false
   qwerty0:
-    name: 預設36鍵
+    name: 默认36鍵
     author: "osfans <waxaca@163.com>"
     ascii_mode: 0
     width: 10
@@ -1196,7 +1196,7 @@ preset_keyboards:
     - {click: space, width: 40}
     - {click: '0', label: '0'}
   qwerty_:
-    name: 預設30鍵
+    name: 默认30鍵
     author: "osfans <waxaca@163.com>"
     ascii_mode: 0
     width: 10
@@ -1240,7 +1240,7 @@ preset_keyboards:
     - {click: BackSpace, width: 15}
     - {click: Return, composing: Return1, long_click: CommitComment, width: 15}
   qwerty:
-    name: 預設26鍵
+    name: 默认26鍵
     author: "osfans <waxaca@163.com>"
     ascii_mode: 0
     columns: 10 #鍵盤列數，超過則自動換行，默認30列
@@ -1349,7 +1349,7 @@ preset_keyboards:
     - {click: BackSpace, swipe_right: Delete, swipe_left: Escape, width: 15}
     - {click: Return, long_click: CommitComment, width: 15}
   number:
-    name: 預設數字
+    name: 默认數字
     author: "osfans <waxaca@163.com>"
     width: 20
     height: 44
@@ -1608,7 +1608,7 @@ preset_keyboards:
     - {click: ';', long_click: ':'}
     - {click: n, label: '丶'}
     - {click: z, label: '乙'}
-    - {click: "'", label: '詞組'}
+    - {click: "'", label: '词组'}
     - {click: ',', long_click: '.'}
     - {click: Hide, width: 10}
     - {click: '/', long_click: '^', width: 10}
