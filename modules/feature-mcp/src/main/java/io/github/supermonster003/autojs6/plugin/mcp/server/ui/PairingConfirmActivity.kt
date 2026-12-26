@@ -49,6 +49,11 @@ class PairingConfirmActivity : Activity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Match the dialog theme to the appearance the card colors are
+        // derived from; without this the platform dialog panel could be
+        // dark while the title text was the light-mode dark color
+        // (low-contrast title on a dark card).
+        setTheme(appearance.themeResource)
         super.onCreate(savedInstanceState)
         PairingCoordinator.instance?.addSettledListener(settled)
         render(intent)
@@ -100,6 +105,11 @@ class PairingConfirmActivity : Activity() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(24), dp(24), dp(16))
+            // Solid card surface behind the text itself, so title/body
+            // contrast never depends on the dialog window panel color.
+            background = GradientDrawable().apply {
+                setColor(c.surface); cornerRadius = dp(24).toFloat()
+            }
         }
         fun text(value: CharSequence, size: Float, color: Int, bold: Boolean = false): TextView =
             TextView(this).apply {

@@ -8,13 +8,15 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 <resources>
     <style name="Theme.TrimeAppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
-        <item name="colorPrimary">@color/colorPrimary</item>
-        <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
-        <item name="colorAccent">@color/colorAccent</item>
-        <item name="android:colorAccent" >@color/colorAccent</item>
-        <item name="android:windowBackground">@color/windowBackgroundColor</item>
-        <item name="android:statusBarColor">@color/toolbarBackgroundColor</item>
-        <item name="colorControlActivated">@color/colorAccent</item>
+        <item name="colorPrimary">@color/trime_colorPrimary</item>
+        <item name="colorPrimaryDark">@color/trime_colorPrimaryDark</item>
+        <item name="colorAccent">@color/trime_colorAccent</item>
+        <item name="android:colorAccent" >@color/trime_colorAccent</item>
+        <item name="android:windowBackground">@color/trime_windowBackgroundColor</item>
+        <item name="android:statusBarColor">@color/trime_toolbarBackgroundColor</item>
+        <item name="colorControlActivated">@color/trime_colorAccent</item>
+        <item name="colorControlNormal">@color/trime_colorControlNormal</item>
+        <item name="android:colorControlActivated">@color/trime_colorAccent</item>
     </style>
 
     <style name="Theme.DialogTheme" parent="@android:style/Theme.DeviceDefault.Dialog" />

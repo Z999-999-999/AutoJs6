@@ -7,11 +7,12 @@ SPDX-License-Identifier: GPL-3.0-or-later
 -->
 
 <resources>
-    <color name="colorAccent">#5FB8AA</color>
-    <color name="colorPrimary">#5FB8AA</color>
-    <color name="colorPrimaryDark">#101714</color>
-    <color name="toolbarForegroundColor">#E6EFEB</color>
-    <color name="toolbarBackgroundColor">#18211D</color>
-    <color name="windowBackgroundColor">#101714</color>
-    <color name="colorAccentDark">#5FB8AA</color>
+    <color name="trime_colorAccent">#5FB8AA</color>
+    <color name="trime_colorPrimary">#5FB8AA</color>
+    <color name="trime_colorPrimaryDark">#101714</color>
+    <color name="trime_toolbarForegroundColor">#E6EFEB</color>
+    <color name="trime_toolbarBackgroundColor">#18211D</color>
+    <color name="trime_windowBackgroundColor">#101714</color>
+    <color name="trime_colorAccentDark">#5FB8AA</color>
+    <color name="trime_colorControlNormal">#7E9189</color>
 </resources>

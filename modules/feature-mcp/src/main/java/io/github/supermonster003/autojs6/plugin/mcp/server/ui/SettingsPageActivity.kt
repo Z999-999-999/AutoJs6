@@ -243,15 +243,22 @@ abstract class SettingsPageActivity : Activity() {
 
     /** One persistent bottom-bar action; equal width so three fit a 360dp phone. */
     protected fun bottomButton(
-        titleId: Int, primary: Boolean = false, danger: Boolean = false, action: () -> Unit,
+        titleId: Int, primary: Boolean = false, danger: Boolean = false,
+        weight: Float = 1f, action: () -> Unit,
     ): Button {
         bottomBar.visibility = View.VISIBLE
         return Button(this).apply {
-            setText(titleId); isAllCaps = false; textSize = 15f; minHeight = dp(52)
-            setPadding(dp(4), 0, dp(4), 0)
+            setText(titleId); isAllCaps = false; textSize = 14f; minHeight = dp(52)
+            // Single line: the middle "copy client config" label wrapped
+            // to two lines at equal weights on phone width.
+            maxLines = 1
+            setSingleLine(true)
+            minWidth = 0
+            minimumWidth = 0
+            setPadding(dp(2), 0, dp(2), 0)
             styleButton(this, primary, danger)
             setOnClickListener { action() }
-            bottomBar.addView(this, LinearLayout.LayoutParams(0, -2, 1f).apply {
+            bottomBar.addView(this, LinearLayout.LayoutParams(0, -2, weight).apply {
                 if (bottomBar.childCount > 0) marginStart = dp(8)
             })
         }

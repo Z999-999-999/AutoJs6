@@ -14,6 +14,7 @@ import android.provider.Settings
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -333,19 +334,37 @@ class CloudSettingsActivity : Activity() {
                     })
                 })
                 sw.apply {
-                    // Teal switch #14746A (design .switch.on).
-                    thumbTintList = android.content.res.ColorStateList.valueOf(
-                        Color.WHITE)
-                    trackTintList = android.content.res.ColorStateList(
-                        arrayOf(
+                    // Custom solid track/thumb drawables: the platform
+                    // Switch track drawable carries its own alpha, so a
+                    // trackTintList of #14746A rendered washed-out pale
+                    // teal on device instead of the design's solid teal.
+                    thumbTintList = null
+                    trackTintList = null
+                    fun pill(fill: Int) = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        setColor(fill)
+                        cornerRadius = dp(999).toFloat()
+                        setSize(dp(52), dp(32))
+                    }
+                    trackDrawable = StateListDrawable().apply {
+                        addState(
                             intArrayOf(android.R.attr.state_checked),
-                            intArrayOf(),
-                        ),
-                        intArrayOf(
-                            Color.parseColor("#14746A"),
-                            Color.parseColor("#C3CFC9"),
-                        ),
-                    )
+                            pill(c("#14746A", "#2F8A7D")),
+                        )
+                        addState(intArrayOf(), pill(c("#C3CFC9", "#3A4A44")))
+                    }
+                    fun knob() = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(Color.WHITE)
+                        setStroke(dp(1), c("#B9C8C0", "#54665E"))
+                        setSize(dp(26), dp(26))
+                    }
+                    thumbDrawable = StateListDrawable().apply {
+                        addState(intArrayOf(android.R.attr.state_checked), knob())
+                        addState(intArrayOf(), knob())
+                    }
+                    switchMinWidth = dp(52)
+                    showText = false
                 }
                 addView(sw)
             }

@@ -12,6 +12,9 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.provider.Settings
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
@@ -170,13 +173,21 @@ class MainFragment : Fragment() {
                 !isDefault -> "输入法未设为默认"
                 else -> "输入法已就绪"
             }
-            statusLine.text = buildString {
-                append(if (enabled) "● 已开启" else "● 未开启（去系统设置开启）")
+            // Per-item dot colors (whole-line color painted ready
+            // items red when another item was not ready).
+            statusLine.text = SpannableStringBuilder().apply {
+                fun item(label: String, dotColor: Int) {
+                    val start = length
+                    append("●")
+                    setSpan(ForegroundColorSpan(dotColor), start, start + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    append(" $label")
+                }
+                item(if (enabled) "已开启" else "未开启（去系统设置开启）", if (enabled) colGreen else colRed)
                 append("　")
-                append(if (isDefault) "● 已设为默认" else "● 未设为默认")
+                item(if (isDefault) "已设为默认" else "未设为默认", if (isDefault) colGreen else colRed)
                 append("\n当前主题：${themeDisplayName()}　26 / 9 键见「键盘布局」")
             }
-            statusLine.setTextColor(if (enabled && isDefault) colGreen else colRed)
+            statusLine.setTextColor(colSecondary)
         }
         content.addView(statusCard)
 

@@ -16,12 +16,13 @@ SPDX-License-Identifier: GPL-3.0-or-later
     <color name="grey_700">#616161</color>
 
     <!-- 低饱和青绿 Material3 方向，与宿主新设计一致 -->
-    <color name="colorPrimary">#14746A</color> <!-- 低饱和青绿，与本体新设计一致 -->
-    <color name="colorPrimaryDark">#0D5C54</color>
-    <color name="colorAccent">#14746A</color>
-    <color name="colorAccentDark">#0D5C54</color>
+    <color name="trime_colorPrimary">#14746A</color> <!-- 低饱和青绿，与本体新设计一致 -->
+    <color name="trime_colorPrimaryDark">#0D5C54</color>
+    <color name="trime_colorAccent">#14746A</color>
+    <color name="trime_colorAccentDark">#0D5C54</color>
 
-    <color name="toolbarForegroundColor">#17211E</color>
-    <color name="toolbarBackgroundColor">#FFFFFF</color>
-    <color name="windowBackgroundColor">#F1F5F2</color>
+    <color name="trime_toolbarForegroundColor">#17211E</color>
+    <color name="trime_toolbarBackgroundColor">#FFFFFF</color>
+    <color name="trime_windowBackgroundColor">#F1F5F2</color>
+    <color name="trime_colorControlNormal">#8AA39A</color>
 </resources>

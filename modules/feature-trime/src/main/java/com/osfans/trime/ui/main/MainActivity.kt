@@ -106,7 +106,7 @@ class MainActivity : AppCompatActivity() {
         binding.mainToolbar.toolbar.navigationIcon =
             DrawerArrowDrawable(this).apply {
                 progress = 1f
-                color = ContextCompat.getColor(this@MainActivity, R.color.toolbarForegroundColor)
+                color = ContextCompat.getColor(this@MainActivity, R.color.trime_toolbarForegroundColor)
             }
         // show menu icon and other action icons on toolbar
         // don't use `setSupportActionBar(binding.toolbar)` here,

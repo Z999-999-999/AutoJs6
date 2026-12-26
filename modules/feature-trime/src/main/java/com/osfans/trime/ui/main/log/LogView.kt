@@ -87,7 +87,7 @@ constructor(
                     'W' -> R.color.yellow_800
                     'E' -> R.color.red_400
                     'F' -> R.color.red_A700
-                    else -> R.color.colorPrimary
+                    else -> R.color.trime_colorPrimary
                 },
             )
         logAdapter.append(

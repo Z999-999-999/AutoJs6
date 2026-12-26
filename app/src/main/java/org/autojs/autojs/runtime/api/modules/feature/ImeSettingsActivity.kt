@@ -5,6 +5,10 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
@@ -59,6 +63,7 @@ class ImeSettingsActivity : AppCompatActivity() {
     private val colSelected get() = c("#D7EBE5", "#1E3833")
     private val colGreen get() = c("#2E7D4F", "#7BC796")
     private val colRed get() = c("#B3403A", "#E08A84")
+    private val colAmber get() = c("#B7791F", "#E0B45C")
     private val colDivider get() = c("#E1E9E4", "#26332D")
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -298,6 +303,31 @@ class ImeSettingsActivity : AppCompatActivity() {
             setTextColor(colPrimary)
             minHeight = dp(48)
             setPadding(dp(4), dp(6), 0, dp(6))
+            // Solid teal track (platform tint renders washed out).
+            thumbTintList = null
+            trackTintList = null
+            fun pill(fill: Int) = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                setColor(fill)
+                cornerRadius = dp(999).toFloat()
+                setSize(dp(52), dp(32))
+            }
+            trackDrawable = StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_checked), pill(c("#14746A", "#2F8A7D")))
+                addState(intArrayOf(), pill(c("#C3CFC9", "#3A4A44")))
+            }
+            fun knob() = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.WHITE)
+                setStroke(dp(1), c("#B9C8C0", "#54665E"))
+                setSize(dp(26), dp(26))
+            }
+            thumbDrawable = StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_checked), knob())
+                addState(intArrayOf(), knob())
+            }
+            switchMinWidth = dp(52)
+            showText = false
             setOnCheckedChangeListener { _, checked ->
                 if (checked != ImeController.isScriptMode()) {
                     ImeController.setScriptMode(checked)
@@ -391,17 +421,28 @@ class ImeSettingsActivity : AppCompatActivity() {
             script -> "脚本模式（不弹键盘）"
             else -> "输入法已就绪"
         }
-        statusLine.text = buildString {
-            append(if (enabled) "● 已开启" else "● 未开启")
+        // Per-item dot colors: one whole-line color painted every dot
+        // red whenever any single item was not ready (e.g. enabled +
+        // normal mode showed red just because this app was not the
+        // default IME). Ready = green, not ready = red, script mode =
+        // amber (active but keyboard intentionally hidden).
+        statusLine.text = SpannableStringBuilder().apply {
+            fun item(label: String, dotColor: Int) {
+                val start = length
+                append("●")
+                setSpan(ForegroundColorSpan(dotColor), start, start + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                append(" $label")
+            }
+            item(if (enabled) "已开启" else "未开启", if (enabled) colGreen else colRed)
             append("　")
-            append(if (isDefault) "● 已设为默认" else "● 未设为默认")
+            item(if (isDefault) "已设为默认" else "未设为默认", if (isDefault) colGreen else colRed)
             append("　")
-            append(if (script) "● 脚本模式" else "● 正常模式")
+            item(if (script) "脚本模式" else "正常模式", if (script) colAmber else colGreen)
             if (!enabled || !isDefault) {
                 append("\n首次使用只需开启并设为默认一次，之后跑脚本不用再切换。")
             }
         }
-        statusLine.setTextColor(if (enabled && isDefault) colGreen else colRed)
+        statusLine.setTextColor(colSecondary)
         enableButton.visibility = if (enabled) View.GONE else View.VISIBLE
         defaultButton.visibility = if (isDefault) View.GONE else View.VISIBLE
         if (::scriptModeSwitch.isInitialized &&

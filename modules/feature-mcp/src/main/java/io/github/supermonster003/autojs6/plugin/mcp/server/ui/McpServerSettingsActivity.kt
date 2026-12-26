@@ -268,8 +268,8 @@ class McpServerSettingsActivity : SettingsPageActivity() {
             if (ready) work { McpSettingsReceiver.send(this, McpSettingsReceiver.APPLY) }
             toast(R.string.mcp_settings_saved)
         }
-        bottomButton(R.string.mcp_settings_copy_config, action = ::copyClientConfig)
-        stopButton = bottomButton(R.string.mcp_server_action_stop, danger = true) {
+        bottomButton(R.string.mcp_settings_copy_config, weight = 1.45f, action = ::copyClientConfig)
+        stopButton = bottomButton(R.string.mcp_server_action_stop, danger = true, weight = 0.65f) {
             work { McpSettingsReceiver.send(this, McpSettingsReceiver.STOP) }
         }
         showClients(emptyList(), force = true)
