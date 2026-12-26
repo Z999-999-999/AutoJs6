@@ -66,11 +66,24 @@ class HidEventModule(private val runtime: ScriptRuntime) {
     @ScriptFunction
     fun isConnected(): Boolean = bridge.isConnected()
 
+    /** Per-channel check: "usb" | "network" | "ble", independent of others. */
+    @ScriptFunction
+    fun isConnected(transport: String): Boolean = bridge.isConnected(transport)
+
+    /** Per-channel status map (connected/reconnecting/peer/error/...). */
+    @ScriptFunction
+    fun getChannelStatus(transport: String): Map<String, Any?> = bridge.statusFor(transport)
+
     @ScriptFunction
     fun getErrorMsg(): String? = bridge.getErrorMsg()
 
+    /** Close the active channel only; other channels stay connected. */
     @ScriptFunction
     fun close(): Boolean = bridge.close()
+
+    /** Close one named channel only: "usb" | "network" | "ble". */
+    @ScriptFunction
+    fun close(transport: String): Boolean = bridge.closeTransport(transport)
 
     @ScriptFunction
     fun clickPoint(x: Int, y: Int): Boolean = bridge.clickPoint(x, y)

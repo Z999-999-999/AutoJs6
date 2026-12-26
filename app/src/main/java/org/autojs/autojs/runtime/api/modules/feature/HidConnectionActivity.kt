@@ -42,6 +42,8 @@ class HidConnectionActivity : AppCompatActivity() {
     private var selectedTransport: String = "usb"
     private val segmentButtons = mutableMapOf<String, Button>()
     private val channelViews = mutableMapOf<String, TextView>()
+    private val channelConnectButtons = mutableMapOf<String, Button>()
+    private val channelDisconnectButtons = mutableMapOf<String, Button>()
     private val fieldGroups = mutableMapOf<String, LinearLayout>()
 
     private val transports = listOf("usb", "network", "ble")
@@ -159,13 +161,38 @@ class HidConnectionActivity : AppCompatActivity() {
         }
         statusCard.addView(statusView)
         for ((i, t) in transports.withIndex()) {
+            val rowLayout = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(0, dp(6), 0, 0)
+            }
             val row = TextView(this).apply {
                 textSize = 13f; setTextColor(colSecondary)
-                setPadding(0, dp(6), 0, 0)
                 contentDescription = "${transportLabels[i]}通道状态"
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
             channelViews[t] = row
-            statusCard.addView(row)
+            rowLayout.addView(row)
+            // Each channel has its own connect/disconnect: USB being
+            // connected must never grey out the WS button.
+            val cBtn = Button(this).apply {
+                text = "连接"; textSize = 12f; minHeight = dp(36); minimumHeight = dp(36)
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                contentDescription = "连接${transportLabels[i]}通道"
+                setOnClickListener { selectTransport(t); onConnectClicked() }
+            }
+            val dBtn = Button(this).apply {
+                text = "断开"; textSize = 12f; minHeight = dp(36); minimumHeight = dp(36)
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                contentDescription = "断开${transportLabels[i]}通道"
+                setOnClickListener {
+                    thread { HidConnectionManager.disconnect(t); runOnUiThread { refreshStatus() } }
+                }
+            }
+            channelConnectButtons[t] = cBtn
+            channelDisconnectButtons[t] = dBtn
+            rowLayout.addView(cBtn); rowLayout.addView(dBtn)
+            statusCard.addView(rowLayout)
         }
         root.addView(statusCard)
 
@@ -252,7 +279,7 @@ class HidConnectionActivity : AppCompatActivity() {
         disconnectButton = ghostButton("断开连接", danger = true).apply {
             setOnClickListener {
                 thread {
-                    HidConnectionManager.disconnect()
+                    HidConnectionManager.disconnect(selectedTransport)
                     runOnUiThread { refreshStatus() }
                 }
             }
@@ -354,7 +381,6 @@ class HidConnectionActivity : AppCompatActivity() {
                 return
             }
         }
-        connectButton.isEnabled = false
         statusView.text = if (settings.transport == "usb") {
             "连接中…（等待手机确认配件权限弹窗）"
         } else {
@@ -364,11 +390,10 @@ class HidConnectionActivity : AppCompatActivity() {
             val ok = runCatching { HidConnectionManager.connect(this, settings) }
                 .getOrDefault(false)
             runOnUiThread {
-                connectButton.isEnabled = true
                 if (!ok) {
                     Toast.makeText(
                         this,
-                        "连接失败：${HidConnectionManager.status()["error"] ?: "未知错误"}",
+                        "连接失败：${HidConnectionManager.channelStatus(settings.transport)["error"] ?: "未知错误"}",
                         Toast.LENGTH_LONG,
                     ).show()
                 }
@@ -394,46 +419,59 @@ class HidConnectionActivity : AppCompatActivity() {
     private fun refreshStatus() {
         val text = "状态：${HidConnectionManager.statusText()}"
         if (statusView.text.toString() != text) statusView.text = text
-        val s = runCatching { HidConnectionManager.status() }.getOrDefault(emptyMap())
-        val active = s["transport"] as? String
-        val connected = s["connected"] == true
-        val reconnecting = s["reconnecting"] == true || s["connecting"] == true
-        val connectedAt = (s["connectedAtMs"] as? Number)?.toLong() ?: 0
         for ((i, t) in transports.withIndex()) {
             val row = channelViews[t] ?: continue
+            val s = runCatching { HidConnectionManager.channelStatus(t) }.getOrDefault(emptyMap())
+            val connected = s["connected"] == true
+            val reconnecting = s["reconnecting"] == true || s["connecting"] == true
+            val connectedAt = (s["connectedAtMs"] as? Number)?.toLong() ?: 0
             val (dot, state, color) = when {
-                t == active && connected -> {
+                connected -> {
                     val dur = if (connectedAt > 0) {
                         val sec = (System.currentTimeMillis() - connectedAt) / 1000
                         " · 已连接 ${sec / 3600}时${sec % 3600 / 60}分${sec % 60}秒"
                     } else ""
                     Triple("●", "已连接$dur", colGreen)
                 }
-                t == active && reconnecting ->
-                    Triple("●", "连接/重连中…", colAmber)
-                t == active && s["error"] != null ->
-                    Triple("●", "未连接：${s["error"]}", colRed)
-                else -> Triple("○", "未连接（同一时刻一条通道）", colSecondary)
+                reconnecting -> Triple("●", "连接/重连中…", colAmber)
+                s["error"] != null -> Triple("●", "未连接：${s["error"]}", colRed)
+                else -> Triple("○", "未连接", colSecondary)
             }
             val line = "$dot ${transportLabels[i]}：$state"
-            if (row.text.toString() != line) {
-                row.text = line
-                row.setTextColor(color)
+            if (row.text.toString() != line) { row.text = line; row.setTextColor(color) }
+            channelConnectButtons[t]?.apply {
+                isEnabled = !connected && !reconnecting
+                alpha = if (isEnabled) 1f else 0.45f
+                background = rounded(if (isEnabled) colSelected else colInput, dp(999))
+                setTextColor(if (isEnabled) colAccentDark else colHint)
+            }
+            channelDisconnectButtons[t]?.apply {
+                isEnabled = connected || reconnecting
+                alpha = if (isEnabled) 1f else 0.45f
+                background = rounded(if (isEnabled) colRedBg else colInput, dp(999))
+                setTextColor(if (isEnabled) colRed else colHint)
             }
         }
         if (::connectButton.isInitialized) {
-            // Disabled controls state their reason (connectHint).
-            connectButton.isEnabled = !connected
-            connectButton.alpha = if (connected) 0.45f else 1f
-            disconnectButton.isEnabled = connected || reconnecting
-            disconnectButton.alpha = if (connected || reconnecting) 1f else 0.45f
+            // Main buttons act on the selected channel only; another
+            // channel being connected never disables them.
+            val sel = runCatching { HidConnectionManager.channelStatus(selectedTransport) }
+                .getOrDefault(emptyMap())
+            val selConnected = sel["connected"] == true
+            val selReconnecting = sel["reconnecting"] == true || sel["connecting"] == true
+            val label = transportLabels[transports.indexOf(selectedTransport)]
+            connectButton.text = "连接$label"
+            disconnectButton.text = "断开$label"
+            connectButton.isEnabled = !selConnected && !selReconnecting
+            connectButton.alpha = if (connectButton.isEnabled) 1f else 0.45f
+            disconnectButton.isEnabled = selConnected || selReconnecting
+            disconnectButton.alpha = if (disconnectButton.isEnabled) 1f else 0.45f
             val hintText = when {
-                connected -> "已连接：切换通道或重新连接前请先断开。"
-                reconnecting -> "正在连接/重连中，可点「断开连接」取消。"
-                else -> "未连接：选好连接方式后点「连接」；「断开连接」在未连接时不可用。"
+                selConnected -> "$label 已连接；其他通道仍可独立连接/断开，互不影响。"
+                selReconnecting -> "$label 正在连接/重连中，可点「断开$label」取消；其他通道不受影响。"
+                else -> "$label 未连接：点「连接$label」开启该通道；各通道独立，可同时连接。"
             }
-            if (::connectHint.isInitialized &&
-                connectHint.text.toString() != hintText) {
+            if (::connectHint.isInitialized && connectHint.text.toString() != hintText) {
                 connectHint.text = hintText
             }
         }

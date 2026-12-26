@@ -1,5 +1,6 @@
 package org.autojs.feature.bridge
 
+import java.util.concurrent.ConcurrentHashMap
 import org.autojs.feature.api.Feature
 import org.autojs.feature.api.FeatureNotIncludedException
 import org.autojs.feature.api.FeatureRegistry
@@ -10,7 +11,7 @@ import org.autojs.feature.api.FeatureRegistry
  *   ocr        -> [OcrBridge]       (ocr.newOcr())
  *   yolov8Api  -> [YoloBridge]      (yolov8Api.newYolov8())
  *   hidEvent   -> [HidBridge]       (unified HID, transport in config)
- *   bleEvent   -> [BleBridge]       (BLE alias over the same HID slot)
+ *   bleEvent   -> [BleBridge]       (BLE alias over the ble HID session)
  *   features   -> [FeaturesBridge]  (features.isAvailable("hid"))
  *   ime        -> [ImeBridge]       (built-in dual-mode IME, always packaged)
  *
@@ -215,7 +216,7 @@ class FeatureBridgeConfig(
 
 object FeatureBridge {
 
-    /** Bridge objects for one script runtime; keep one per runtime so HID state is per-script. */
+    /** Bridge objects for one script runtime; HID sessions themselves are process-wide (see HidBridge). */
     class Globals(config: FeatureBridgeConfig) {
         val ocr = OcrBridge(config)
         val yolov8Api = YoloBridge(config)
@@ -406,8 +407,35 @@ class ImeBridge(private val config: FeatureBridgeConfig) {
     }
 }
 
+/** One independent HID session per transport (usb / network / ble). */
+private class ChannelSession(val transport: String) {
+    @Volatile var handle: HidTransportHandle? = null
+    /** "app" when connected from the settings page, "script" otherwise. */
+    @Volatile var owner: String? = null
+    @Volatile var peer: String = ""
+    @Volatile var connecting: Boolean = false
+    @Volatile var lastInitConfig: HidInitConfig? = null
+    @Volatile var connectedAtMs: Long = 0
+    @Volatile var lastDisconnectAtMs: Long = 0
+    @Volatile var lastDisconnectReason: String? = null
+    @Volatile var error: String? = null
+}
+
 /**
- * `hidEvent` global: single connection slot shared with `bleEvent`.
+ * `hidEvent` global: one independent session per transport
+ * (usb / network / ble), so e.g. the USB APP channel and a WS
+ * (network) session coexist and neither blocks the other. Only a
+ * connect on the SAME transport can conflict with / replace the
+ * existing session on that transport.
+ *
+ * Plain action methods (clickPoint/swipe/...) act on the active
+ * transport: the last successfully initialized channel. Closing (or
+ * losing) the active channel falls back to another connected channel
+ * when one exists. Channel-specific entry points never fall through
+ * to a different channel: `*ByUsb` always targets usb, [BleBridge]
+ * always targets ble, and close(transport) / isConnected(transport)
+ * address exactly one channel. close() closes the active channel only.
+ *
  * All action methods return boolean; query [getErrorMsg] on failure.
  * Only [init] throws FEATURE_NOT_INCLUDED (unticked build); actions
  * before a successful init return false with HID_NOT_CONNECTED.
@@ -415,43 +443,36 @@ class ImeBridge(private val config: FeatureBridgeConfig) {
 class HidBridge(private val config: FeatureBridgeConfig) {
 
     /**
-     * The connection slot is process-wide, not per-script: connecting
-     * from the in-app HID settings page and `hidEvent.init()` in a
-     * script share one session, so isConnected/status agree everywhere
-     * and a second connect cannot open a conflicting channel.
+     * Sessions are process-wide, not per-script: connecting from the
+     * in-app HID settings page and `hidEvent.init()` in a script share
+     * the per-transport sessions, so isConnected/status agree
+     * everywhere. A session entry is retained after close/failure as a
+     * placeholder (handle == null) so per-channel status keeps the
+     * last peer / disconnect time / error for the settings page.
      */
     companion object SharedSession {
-        @Volatile var transport: HidTransportHandle? = null
-        @Volatile var transportName: String? = null
+        val sessions = ConcurrentHashMap<String, ChannelSession>()
+        /** Last successfully initialized transport; plain actions go here. */
+        @Volatile var activeTransport: String? = null
         @Volatile var bridgeError: String? = null
         @Volatile var centerUrl: String = ""
         @Volatile var pendingOffsetX: Int = 0
         @Volatile var pendingOffsetY: Int = 0
-        /** "app" when connected from the settings page, "script" otherwise. */
-        @Volatile var owner: String? = null
-        @Volatile var connecting: Boolean = false
-        @Volatile var peer: String = ""
-        @Volatile var lastInitConfig: HidInitConfig? = null
-        @Volatile var connectedAtMs: Long = 0
-        @Volatile var lastDisconnectAtMs: Long = 0
-        @Volatile var lastDisconnectReason: String? = null
         /**
          * Single-flight connect lock. The settings page, the
          * accessory-attached auto-connect and the watchdog reconnect
          * can all fire at once; concurrent USB connects race
          * openAccessory (only one fd can open, the rest fail with
          * "could not open /dev/usb_accessory") and leave the UI
-         * stuck on 连接中. Serialize every connect attempt.
+         * stuck on 连接中. Serialize every connect attempt (and
+         * close, so it cannot race a same-channel replacement).
+         * Status reads do not take this lock.
          */
         val connectLock = Any()
     }
 
-    private var transport: HidTransportHandle?
-        get() = SharedSession.transport
-        set(value) { SharedSession.transport = value }
-    private var transportName: String?
-        get() = SharedSession.transportName
-        set(value) { SharedSession.transportName = value }
+    private val canonicalTransports = listOf("ble", "usb", "network")
+
     private var bridgeError: String?
         get() = SharedSession.bridgeError
         set(value) { SharedSession.bridgeError = value }
@@ -465,109 +486,305 @@ class HidBridge(private val config: FeatureBridgeConfig) {
         get() = SharedSession.pendingOffsetY
         set(value) { SharedSession.pendingOffsetY = value }
 
-    /** Current shared-session status for the in-app settings page. */
-    fun status(): Map<String, Any?> = linkedMapOf(
-        "connected" to isConnected(),
-        "connecting" to SharedSession.connecting,
-        "reconnecting" to (transport?.isReconnecting == true),
-        "transport" to transportName,
-        "owner" to SharedSession.owner,
-        "peer" to SharedSession.peer,
-        "connectedAtMs" to SharedSession.connectedAtMs,
-        "lastDisconnectAtMs" to SharedSession.lastDisconnectAtMs,
-        "lastDisconnectReason" to SharedSession.lastDisconnectReason,
-        "error" to getErrorMsg(),
-    )
+    private fun normalizeTransport(transport: String): String = transport.trim().lowercase()
+
+    private fun sessionFor(transport: String): ChannelSession? =
+        SharedSession.sessions[normalizeTransport(transport)]
+
+    private fun getOrCreateSession(transport: String): ChannelSession =
+        SharedSession.sessions.getOrPut(transport) { ChannelSession(transport) }
+
+    /**
+     * Dead-session cleanup for ONE channel: a dropped transport that
+     * is not reconnecting internally is detached (and closed, so it
+     * cannot resurrect as a second session) and its disconnect is
+     * recorded. Other channels are untouched. Returns true only when
+     * this channel is connected; reconnecting/connecting channels keep
+     * their slot and return false.
+     */
+    private fun pruneDead(session: ChannelSession): Boolean {
+        val handle = session.handle ?: return false
+        if (handle.isConnected) return true
+        // Transport dropped but is reconnecting internally: keep the
+        // slot. Clearing it here (the watchdog polls this every 2s)
+        // orphaned the transport, which then reconnected alongside
+        // the watchdog's replacement and the two same-deviceId
+        // sessions kicked each other in a loop.
+        if (session.connecting || handle.isReconnecting) return false
+        if (session.connectedAtMs > 0) {
+            session.lastDisconnectAtMs = System.currentTimeMillis()
+            session.lastDisconnectReason = handle.lastError
+                ?: when (session.transport) {
+                    "usb" -> "HID_USB_DISCONNECTED: USB 通道断开（线材/配件）"
+                    "network" -> "HID_WS_DISCONNECTED: WS 连接断开"
+                    "ble" -> "HID_BLE_DISCONNECTED: 蓝牙断开"
+                    else -> "HID_DISCONNECTED"
+                }
+            session.connectedAtMs = 0
+        }
+        session.error = handle.lastError ?: session.lastDisconnectReason
+        runCatching { handle.close() }
+        session.handle = null
+        session.owner = null
+        if (SharedSession.activeTransport == session.transport) {
+            fallbackActive(excluding = session.transport)
+        }
+        return false
+    }
+
+    private fun pruneAllDead() {
+        SharedSession.sessions.values.forEach { pruneDead(it) }
+    }
+
+    /** Point active at the most recently connected other channel, or null. */
+    private fun fallbackActive(excluding: String? = null) {
+        SharedSession.activeTransport = SharedSession.sessions.values
+            .filter { it.transport != excluding && it.handle?.isConnected == true }
+            .maxWithOrNull(
+                compareBy<ChannelSession>(
+                    { it.connectedAtMs },
+                    { when (it.transport) { "usb" -> 2; "network" -> 1; else -> 0 } },
+                ),
+            )?.transport
+    }
+
+    /**
+     * The active session, repairing activeTransport when it points at
+     * a closed/dead channel by falling back to another connected
+     * channel. A reconnecting/connecting active channel is kept (its
+     * slot must survive), even if another channel is connected.
+     */
+    private fun resolveActiveSession(): ChannelSession? {
+        val active = SharedSession.activeTransport
+        if (active == null) {
+            fallbackActive()
+        } else {
+            val session = SharedSession.sessions[active]
+            val handle = session?.handle
+            when {
+                session == null -> fallbackActive()
+                handle == null -> if (!session.connecting) fallbackActive(excluding = active)
+                handle.isConnected || handle.isReconnecting || session.connecting -> Unit
+                else -> pruneDead(session) // dead: records disconnect + fallback
+            }
+        }
+        return SharedSession.activeTransport?.let { SharedSession.sessions[it] }
+    }
+
+    private fun channelStatus(transport: String): Map<String, Any?> {
+        val session = SharedSession.sessions[transport]
+        val handle = session?.handle
+        return linkedMapOf(
+            "transport" to transport,
+            "connected" to (handle?.isConnected == true),
+            "connecting" to (session?.connecting == true),
+            "reconnecting" to (handle?.isReconnecting == true),
+            "peer" to (session?.peer ?: ""),
+            "connectedAtMs" to (session?.connectedAtMs ?: 0L),
+            "lastDisconnectAtMs" to (session?.lastDisconnectAtMs ?: 0L),
+            "lastDisconnectReason" to session?.lastDisconnectReason,
+            "error" to (handle?.lastError ?: session?.error),
+            "owner" to session?.owner,
+            "active" to (SharedSession.activeTransport == transport),
+        )
+    }
+
+    /** Per-transport status for every channel (ble/usb/network), always all three. */
+    fun channels(): Map<String, Map<String, Any?>> {
+        pruneAllDead()
+        resolveActiveSession()
+        return canonicalTransports.associateWith { channelStatus(it) }
+    }
+
+    /** Status of exactly one channel; unknown transports report disconnected + error. */
+    fun statusFor(transport: String): Map<String, Any?> {
+        val name = normalizeTransport(transport)
+        if (name !in canonicalTransports) {
+            return linkedMapOf(
+                "transport" to name,
+                "connected" to false,
+                "connecting" to false,
+                "reconnecting" to false,
+                "peer" to "",
+                "connectedAtMs" to 0L,
+                "lastDisconnectAtMs" to 0L,
+                "lastDisconnectReason" to null,
+                "error" to "HID_INVALID_TRANSPORT: unknown transport \"$transport\", use ble|usb|network",
+                "owner" to null,
+                "active" to false,
+            )
+        }
+        sessionFor(name)?.let { pruneDead(it) }
+        resolveActiveSession()
+        return channelStatus(name)
+    }
+
+    /**
+     * Aggregate status for the in-app settings page, backward
+     * compatible with the single-slot shape: "connected" is true when
+     * ANY channel is connected, "transport"/"owner"/"peer"/
+     * "connectedAtMs" describe the active channel, and the new
+     * "channels" map + "connectedTransports" list carry the
+     * per-channel state for independent channel buttons.
+     */
+    fun status(): Map<String, Any?> {
+        pruneAllDead()
+        val active = resolveActiveSession()
+        val connectedTransports = canonicalTransports.filter {
+            SharedSession.sessions[it]?.handle?.isConnected == true
+        }
+        val lastDisconnect = SharedSession.sessions.values
+            .filter { it.lastDisconnectAtMs > 0 }
+            .maxByOrNull { it.lastDisconnectAtMs }
+        return linkedMapOf(
+            "connected" to connectedTransports.isNotEmpty(),
+            "connecting" to SharedSession.sessions.values.any { it.connecting },
+            "reconnecting" to SharedSession.sessions.values.any { it.handle?.isReconnecting == true },
+            "transport" to SharedSession.activeTransport,
+            "activeTransport" to SharedSession.activeTransport,
+            "activeConnected" to (active?.handle?.isConnected == true),
+            "owner" to active?.owner,
+            "peer" to (active?.peer ?: ""),
+            "connectedAtMs" to (active?.connectedAtMs ?: 0L),
+            "lastDisconnectAtMs" to (active?.takeIf { it.lastDisconnectAtMs > 0 }?.lastDisconnectAtMs
+                ?: lastDisconnect?.lastDisconnectAtMs ?: 0L),
+            "lastDisconnectReason" to (active?.takeIf { it.lastDisconnectAtMs > 0 }?.lastDisconnectReason
+                ?: lastDisconnect?.lastDisconnectReason),
+            "error" to getErrorMsg(),
+            "connectedTransports" to connectedTransports,
+            "channels" to canonicalTransports.associateWith { channelStatus(it) },
+        )
+    }
 
     /** Connect from the in-app settings page (owner="app"). */
     fun connectFromApp(configMap: Map<String, Any?>): Boolean {
         requireProvider(Feature.HID, config.hidTransportFactory)
-        synchronized(SharedSession.connectLock) {
-            SharedSession.connecting = true
-            try {
-                // Settings page is an explicit user choice: switching
-                // transport/endpoint replaces the live session instead
-                // of being refused (or silently ignored) because the
-                // accessory auto-connect grabbed USB first.
-                val ok = connectWith(parseInitConfig(configMap), replaceExisting = true)
-                if (ok) SharedSession.owner = "app"
-                return ok
-            } finally {
-                SharedSession.connecting = false
-            }
-        }
+        // Settings page is an explicit user choice: switching the
+        // endpoint of THIS transport replaces that channel's session
+        // instead of being refused (or silently ignored) because the
+        // accessory auto-connect grabbed it first. Other channels
+        // (e.g. a live WS session while USB is reconfigured) are
+        // left untouched.
+        return connectWith(parseInitConfig(configMap), replaceExisting = true, owner = "app")
     }
 
     fun init(configMap: Map<String, Any?>): Boolean {
         requireProvider(Feature.HID, config.hidTransportFactory)
-        val parsed = parseInitConfig(configMap)
-        synchronized(SharedSession.connectLock) {
-            val ok = connectWith(parsed)
-            if (ok && SharedSession.owner == null) SharedSession.owner = "script"
-            return ok
+        return connectWith(parseInitConfig(configMap), owner = "script")
+    }
+
+    /** Script init claims active; app/auto-connect must not steal a live script channel. */
+    private fun claimActive(transport: String, owner: String?) {
+        val active = SharedSession.activeTransport
+        if (owner == "app" && active != null && active != transport &&
+            SharedSession.sessions[active]?.handle?.isConnected == true
+        ) return
+        SharedSession.activeTransport = transport
+    }
+
+    private fun applyOwner(session: ChannelSession, owner: String?) {
+        when (owner) {
+            // The settings page claims the channel even when it was
+            // already connected with the same endpoint.
+            "app" -> session.owner = "app"
+            // A script init on an app-owned channel must not steal
+            // ownership (the session survives script stop).
+            null -> Unit
+            else -> if (session.owner == null) session.owner = owner
         }
     }
 
-    internal fun connectWith(parsed: HidInitConfig, replaceExisting: Boolean = false): Boolean {
+    internal fun connectWith(
+        parsed: HidInitConfig,
+        replaceExisting: Boolean = false,
+        owner: String? = null,
+    ): Boolean = synchronized(SharedSession.connectLock) {
+        connectWithLocked(parsed, replaceExisting, owner)
+    }
+
+    private fun connectWithLocked(
+        parsed: HidInitConfig,
+        replaceExisting: Boolean,
+        owner: String?,
+    ): Boolean {
         if (config.hidTransportFactory == null) {
             bridgeError = "FEATURE_PROVIDER_MISSING: HID is registered as included " +
                 "but no transport factory was wired in FeatureBridgeConfig"
             return false
         }
-        if (parsed.transport in setOf("ble", "usb", "network") &&
+        if (parsed.transport in canonicalTransports &&
             parsed.transport !in config.hidTransports
         ) {
-            bridgeError = "HID_TRANSPORT_NOT_INCLUDED: transport \"${parsed.transport}\" is not " +
+            val msg = "HID_TRANSPORT_NOT_INCLUDED: transport \"${parsed.transport}\" is not " +
                 "packaged in this build (packaged: " +
                 "${config.hidTransports.sorted().joinToString(",").ifEmpty { "none" }}); " +
                 "tick it in the packaging feature selection (hid.transports) and rebuild"
+            getOrCreateSession(parsed.transport).error = msg
+            bridgeError = msg
             return false
         }
-        val current = transport
-        if (current != null && (current.isConnected || current.isReconnecting)) {
-            val last = SharedSession.lastInitConfig
-            val sameEndpoint = transportName == parsed.transport && (last == null ||
+        if (parsed.transport !in canonicalTransports) {
+            bridgeError = "HID_INVALID_TRANSPORT: unknown transport \"${parsed.transport}\", use ble|usb|network"
+            return false
+        }
+        // Only this transport's slot can conflict; other channels
+        // (USB APP channel vs WS vs BLE) coexist independently.
+        val session = getOrCreateSession(parsed.transport)
+        val current = session.handle
+        if (current != null && (current.isConnected || current.isReconnecting || session.connecting)) {
+            val last = session.lastInitConfig
+            val sameEndpoint = last == null ||
                 (parsed.centerUrl.isBlank() || parsed.centerUrl == last.centerUrl) &&
                 (parsed.token.isBlank() || parsed.token == last.token) &&
-                (parsed.deviceName.isBlank() || parsed.deviceName == last.deviceName))
+                (parsed.deviceName.isBlank() || parsed.deviceName == last.deviceName)
             if (sameEndpoint) {
-                if (current.isConnected) return true
-                // Same session is already reconnecting internally.
+                if (current.isConnected) {
+                    applyOwner(session, owner)
+                    session.error = null
+                    bridgeError = null
+                    claimActive(parsed.transport, owner)
+                    return true
+                }
+                // Same channel is already reconnecting internally.
                 // Creating a second transport here orphans the first;
                 // both reconnect with the same deviceId and kick each
-                // other forever (UI stuck on 重连中).
-                bridgeError = "HID_RECONNECTING: ${parsed.transport} session is reconnecting"
+                // other forever (UI stuck on 重连中). Other channels
+                // remain connectable meanwhile.
+                val msg = "HID_RECONNECTING: ${parsed.transport} session is reconnecting"
+                session.error = msg
+                bridgeError = msg
                 return false
             }
             if (!replaceExisting) {
-                bridgeError = if (transportName == parsed.transport) {
-                    "HID_ALREADY_CONNECTED: already connected via " +
-                        "${parsed.transport} with a different endpoint/token/device; " +
-                        "call hidEvent.close() before init with new config"
-                } else {
-                    "HID_TRANSPORT_CONFLICT: already connected via $transportName; " +
-                        "call hidEvent.close() before switching to ${parsed.transport}"
-                }
+                val msg = "HID_ALREADY_CONNECTED: already connected via " +
+                    "${parsed.transport} with a different endpoint/token/device; " +
+                    "call hidEvent.close(\"${parsed.transport}\") before init with new config"
+                session.error = msg
+                bridgeError = msg
                 return false
             }
-            // Explicit switch from the settings page: close the old
-            // session (stops its internal reconnect too) and fall
-            // through to create the requested one.
+            // Explicit switch from the settings page: close this
+            // channel's old session (stops its internal reconnect
+            // too) and fall through to create the requested one.
+            // Other channels keep running.
             runCatching { current.stopAll() }
             runCatching { current.close() }
-            transport = null
-            transportName = null
-            SharedSession.connectedAtMs = 0
+            session.handle = null
+            session.connectedAtMs = 0
+            session.owner = null
+            session.lastInitConfig = null
         } else if (current != null) {
-            // Dead slot (dropped, not reconnecting): close it so a
-            // leaked socket/fd cannot resurrect as a second session.
+            // Dead slot on this channel (dropped, not reconnecting):
+            // close it so a leaked socket/fd cannot resurrect as a
+            // second session on this transport.
             runCatching { current.close() }
-            transport = null
-            transportName = null
+            session.handle = null
+            session.connectedAtMs = 0
+            session.owner = null
         }
         val created = config.hidTransportFactory!!.create(parsed.transport)
         if (created == null) {
-            bridgeError = when (parsed.transport) {
+            val msg = when (parsed.transport) {
                 "usb" -> "HID_USB_NOT_IMPLEMENTED: no USB transport was wired " +
                     "in this build; use transport:\"network\" to reach the " +
                     "Ubuntu AOA HID host"
@@ -575,10 +792,24 @@ class HidBridge(private val config: FeatureBridgeConfig) {
                     "in this build; use transport:\"usb\" or \"network\""
                 else -> "HID_INVALID_TRANSPORT: unknown transport \"${parsed.transport}\", use ble|usb|network"
             }
+            session.error = msg
+            bridgeError = msg
+            if (SharedSession.activeTransport == parsed.transport) {
+                fallbackActive(excluding = parsed.transport)
+            }
             return false
         }
-        transport = created
-        transportName = parsed.transport
+        // Publish the session before connect() so status() shows this
+        // channel as connecting (with peer/owner) while it blocks.
+        session.handle = created
+        session.connecting = true
+        session.error = null
+        session.peer = when (parsed.transport) {
+            "network" -> parsed.centerUrl
+            "ble" -> parsed.deviceName
+            else -> "USB 配件通道"
+        }
+        applyOwner(session, owner)
         val parsedWithOffset = if (parsed.offsetX != 0 || parsed.offsetY != 0) {
             pendingOffsetX = parsed.offsetX
             pendingOffsetY = parsed.offsetY
@@ -614,98 +845,159 @@ class HidBridge(private val config: FeatureBridgeConfig) {
                 }
             }
         }
-        val ok = created.connect(withScreen)
-        if (ok) SharedSession.lastInitConfig = parsed
-        bridgeError = if (ok) null else created.lastError
+        val ok = try {
+            created.connect(withScreen)
+        } finally {
+            session.connecting = false
+        }
         if (ok) {
-            SharedSession.peer = when (parsed.transport) {
-                "network" -> parsed.centerUrl
-                "ble" -> parsed.deviceName
-                else -> "USB 配件通道"
-            }
-            SharedSession.connectedAtMs = System.currentTimeMillis()
+            session.lastInitConfig = parsed
+            session.connectedAtMs = System.currentTimeMillis()
+            session.error = null
+            bridgeError = null
+            claimActive(parsed.transport, owner)
         } else {
-            transport = null
-            transportName = null
+            // Keep the placeholder for per-channel error/peer status;
+            // other channels and the active channel are untouched
+            // unless the failed channel was the active one.
+            session.handle = null
+            session.connectedAtMs = 0
+            session.owner = null
+            session.lastInitConfig = null
+            session.error = created.lastError
+            bridgeError = created.lastError
+            if (SharedSession.activeTransport == parsed.transport) {
+                fallbackActive(excluding = parsed.transport)
+            }
         }
         return ok
     }
 
     /**
      * Fixed pixel offset micro-adjustment (AScript set_offset style).
-     * Applies immediately when connected, otherwise carried in the next
-     * hello. Persistence is the app layer's job (see HidEventModule).
+     * Applies immediately to EVERY connected channel, otherwise
+     * carried in the next hello. Persistence is the app layer's job
+     * (see HidEventModule).
      */
     fun setOffset(offsetX: Int, offsetY: Int): Boolean {
         pendingOffsetX = offsetX
         pendingOffsetY = offsetY
-        val current = transport
-        if (current == null || !current.isConnected) return true
-        val ok = current.setOffset(offsetX, offsetY)
-        bridgeError = if (ok) null else current.lastError
-        return ok
-    }
-
-    fun isConnected(): Boolean {
-        val current = transport ?: return false
-        if (current.isConnected) return true
-        // Transport dropped but is reconnecting internally: keep the
-        // slot. Clearing it here (the watchdog polls this every 2s)
-        // orphaned the transport, which then reconnected alongside
-        // the watchdog's replacement and the two same-deviceId
-        // sessions kicked each other in a loop.
-        if (current.isReconnecting) return false
-        // Transport dropped underneath us (cable pulled, WS timeout,
-        // BLE disconnect): record when/why for the settings page and
-        // clear the slot so reconnect can create a fresh transport.
-        if (SharedSession.connectedAtMs > 0) {
-            SharedSession.lastDisconnectAtMs = System.currentTimeMillis()
-            SharedSession.lastDisconnectReason = current.lastError
-                ?: when (transportName) {
-                    "usb" -> "HID_USB_DISCONNECTED: USB 通道断开（线材/配件）"
-                    "network" -> "HID_WS_DISCONNECTED: WS 连接断开"
-                    "ble" -> "HID_BLE_DISCONNECTED: 蓝牙断开"
-                    else -> "HID_DISCONNECTED"
-                }
-            SharedSession.connectedAtMs = 0
+        pruneAllDead()
+        val connected = SharedSession.sessions.values.filter { it.handle?.isConnected == true }
+        if (connected.isEmpty()) return true
+        var allOk = true
+        var firstError: String? = null
+        for (session in connected) {
+            val handle = session.handle ?: continue
+            val ok = handle.setOffset(offsetX, offsetY)
+            session.error = if (ok) null else handle.lastError
+            if (!ok) {
+                allOk = false
+                if (firstError == null) firstError = handle.lastError
+            }
         }
-        transport = null
-        transportName = null
-        return false
+        bridgeError = if (allOk) null else firstError
+        return allOk
     }
 
-    fun getErrorMsg(): String? = transport?.lastError ?: bridgeError
+    /** True when ANY channel (usb/network/ble) is connected. */
+    fun isConnected(): Boolean = isAnyConnected()
 
+    /** True when ANY channel (usb/network/ble) is connected. */
+    fun isAnyConnected(): Boolean {
+        pruneAllDead()
+        resolveActiveSession()
+        return SharedSession.sessions.values.any { it.handle?.isConnected == true }
+    }
+
+    /** True only when exactly this channel is connected. */
+    fun isConnected(transport: String): Boolean {
+        val session = sessionFor(transport) ?: return false
+        return pruneDead(session)
+    }
+
+    /** Error of the active channel (or the last bridge-level error). */
+    fun getErrorMsg(): String? {
+        val active = resolveActiveSession()
+        return active?.handle?.lastError ?: active?.error ?: bridgeError
+    }
+
+    /** Error of exactly one channel, for BleBridge / channel buttons. */
+    internal fun getErrorMsgFor(transport: String): String? {
+        val session = sessionFor(transport) ?: return bridgeError
+        return session.handle?.lastError ?: session.error
+    }
+
+    /** Close the active channel only; other channels keep running. */
     fun close(): Boolean {
-        val current = transport ?: run {
+        val active = resolveActiveSession() ?: run {
             bridgeError = "HID_NOT_CONNECTED: close() with no active connection"
             return false
         }
-        val stopped = runCatching { current.stopAll() }.getOrDefault(false)
-        val closed = runCatching { current.close() }.getOrDefault(false)
-        transport = null
-        transportName = null
-        SharedSession.owner = null
-        SharedSession.connectedAtMs = 0
-        SharedSession.lastInitConfig = null
-        bridgeError = if (stopped && closed) {
-            null
-        } else {
-            current.lastError ?: "HID_CLOSE_FAILED: stopAll=$stopped close=$closed"
+        return closeTransport(active.transport)
+    }
+
+    /** Close exactly one channel ("usb" / "network" / "ble"). */
+    fun close(transport: String): Boolean = closeTransport(transport)
+
+    internal fun closeTransport(transport: String): Boolean {
+        val name = normalizeTransport(transport)
+        if (name !in canonicalTransports) {
+            bridgeError = "HID_INVALID_TRANSPORT: unknown transport \"$transport\", use ble|usb|network"
+            return false
         }
-        return stopped && closed
+        synchronized(SharedSession.connectLock) {
+            val session = SharedSession.sessions[name]
+            val current = session?.handle
+            if (session == null || current == null) {
+                bridgeError = "HID_NOT_CONNECTED: close(\"$name\") with no active $name connection"
+                return false
+            }
+            val stopped = runCatching { current.stopAll() }.getOrDefault(false)
+            val closed = runCatching { current.close() }.getOrDefault(false)
+            session.handle = null
+            session.connecting = false
+            session.owner = null
+            if (session.connectedAtMs > 0) {
+                session.lastDisconnectAtMs = System.currentTimeMillis()
+                session.lastDisconnectReason = "HID_CLOSED: $name 通道已主动断开"
+            }
+            session.connectedAtMs = 0
+            session.lastInitConfig = null
+            session.error = if (stopped && closed) {
+                null
+            } else {
+                current.lastError ?: "HID_CLOSE_FAILED: stopAll=$stopped close=$closed"
+            }
+            bridgeError = session.error
+            if (SharedSession.activeTransport == name) {
+                fallbackActive(excluding = name)
+            }
+            return stopped && closed
+        }
     }
 
     internal fun releaseForScriptStop() {
-        val current = transport ?: return
-        runCatching { current.stopAll() }
-        // A connection opened from the in-app settings page survives
-        // script stop; only script-owned sessions are closed here.
-        if (SharedSession.owner == "app") return
-        runCatching { current.close() }
-        transport = null
-        transportName = null
-        SharedSession.owner = null
+        synchronized(SharedSession.connectLock) {
+            var activeRemoved = false
+            for (session in SharedSession.sessions.values.toList()) {
+                val handle = session.handle ?: continue
+                // Never leave a touch/key held on any channel.
+                runCatching { handle.stopAll() }
+                // A connection opened from the in-app settings page
+                // survives script stop; only script-owned sessions
+                // are closed here, per channel.
+                if (session.owner == "app") continue
+                runCatching { handle.close() }
+                session.handle = null
+                session.connecting = false
+                session.owner = null
+                session.connectedAtMs = 0
+                session.lastInitConfig = null
+                if (SharedSession.activeTransport == session.transport) activeRemoved = true
+            }
+            if (activeRemoved) fallbackActive()
+        }
     }
 
     // ---- actions (delegate, or HID_NOT_CONNECTED) --------------------------
@@ -718,24 +1010,96 @@ class HidBridge(private val config: FeatureBridgeConfig) {
     private fun validPoint(x: Int, y: Int): Boolean =
         if (x < 0 || y < 0) invalid("coordinates must be >= 0, was ($x, $y)") else true
 
+    private fun notConnectedMsgFor(transport: String?): String = when (transport) {
+        null -> "HID_NOT_CONNECTED: call hidEvent.init({...}) first"
+        "ble" -> "HID_NOT_CONNECTED: bleEvent needs a BLE connection; " +
+            "call bleEvent.startConnect(...) or hidEvent.init({transport:\"ble\"}) first"
+        "usb" -> "HID_NOT_CONNECTED: needs a USB connection; " +
+            "call hidEvent.initUsbDeviceByUsb() or hidEvent.init({transport:\"usb\"}) first"
+        "network" -> "HID_NOT_CONNECTED: needs a network (WS) connection; " +
+            "call hidEvent.init({transport:\"network\", centerUrl:...}) first"
+        else -> "HID_NOT_CONNECTED: no $transport connection"
+    }
+
+    /**
+     * Run [block] on exactly [transport]'s session, or on the active
+     * session when [transport] is null. Never falls through to a
+     * different channel when a specific transport was requested.
+     */
+    private fun actionOn(
+        transport: String?,
+        notConnectedMsg: String,
+        block: (HidTransportHandle) -> Boolean,
+    ): Boolean {
+        val session = if (transport == null) {
+            resolveActiveSession()
+        } else {
+            sessionFor(transport)?.also { pruneDead(it) }
+        }
+        val current = session?.handle
+        if (session == null || current == null || !current.isConnected) {
+            bridgeError = notConnectedMsg +
+                ((current?.lastError ?: session?.error)?.let { " (last error: $it)" } ?: "")
+            return false
+        }
+        val ok = block(current)
+        session.error = if (ok) null else current.lastError
+        bridgeError = session.error
+        return ok
+    }
+
+    private fun action(block: (HidTransportHandle) -> Boolean): Boolean =
+        actionOn(null, notConnectedMsgFor(null), block)
+
+    private fun actionOnTransport(
+        transport: String,
+        block: (HidTransportHandle) -> Boolean,
+    ): Boolean {
+        val name = normalizeTransport(transport)
+        return actionOn(name, notConnectedMsgFor(name), block)
+    }
+
     fun clickPoint(x: Int, y: Int): Boolean =
         if (!validPoint(x, y)) false else action { it.clickPoint(x, y) }
+    internal fun clickPoint(transport: String, x: Int, y: Int): Boolean =
+        if (!validPoint(x, y)) false else actionOnTransport(transport) { it.clickPoint(x, y) }
     fun doubleClickPoint(x: Int, y: Int): Boolean =
         if (!validPoint(x, y)) false else action { it.doubleClickPoint(x, y) }
+    internal fun doubleClickPoint(transport: String, x: Int, y: Int): Boolean =
+        if (!validPoint(x, y)) false else actionOnTransport(transport) { it.doubleClickPoint(x, y) }
     fun press(x: Int, y: Int, delayMs: Long): Boolean = when {
         !validPoint(x, y) -> false
         delayMs < 0 -> invalid("delayMs must be >= 0, was $delayMs")
         else -> action { it.press(x, y, delayMs) }
+    }
+    internal fun press(transport: String, x: Int, y: Int, delayMs: Long): Boolean = when {
+        !validPoint(x, y) -> false
+        delayMs < 0 -> invalid("delayMs must be >= 0, was $delayMs")
+        else -> actionOnTransport(transport) { it.press(x, y, delayMs) }
     }
     fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean = when {
         !validPoint(x1, y1) || !validPoint(x2, y2) -> false
         durationMs < 0 -> invalid("durationMs must be >= 0, was $durationMs")
         else -> action { it.swipe(x1, y1, x2, y2, durationMs) }
     }
+    internal fun swipe(transport: String, x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean = when {
+        !validPoint(x1, y1) || !validPoint(x2, y2) -> false
+        durationMs < 0 -> invalid("durationMs must be >= 0, was $durationMs")
+        else -> actionOnTransport(transport) { it.swipe(x1, y1, x2, y2, durationMs) }
+    }
 
-    fun multiTouch(points: List<Map<String, Any?>>, timeoutMs: Long): Boolean {
-        if (points.isEmpty()) return invalid("multiTouch points must not be empty")
-        if (timeoutMs < 0) return invalid("timeoutMs must be >= 0, was $timeoutMs")
+    private fun parseMultiTouch(
+        points: List<Map<String, Any?>>,
+        timeoutMs: Long,
+    ): List<HidTouchPointInput>? {
+        if (points.isEmpty()) {
+            invalid("multiTouch points must not be empty")
+            return null
+        }
+        if (timeoutMs < 0) {
+            invalid("timeoutMs must be >= 0, was $timeoutMs")
+            return null
+        }
         val parsed = points.map { point ->
             HidTouchPointInput(
                 action = point.int("action", 0),
@@ -746,46 +1110,65 @@ class HidBridge(private val config: FeatureBridgeConfig) {
             )
         }
         parsed.firstOrNull { it.action !in 0..2 }?.let {
-            return invalid("multiTouch action must be 0|1|2, was ${it.action}")
+            invalid("multiTouch action must be 0|1|2, was ${it.action}")
+            return null
         }
         parsed.firstOrNull { it.pointer !in 1..10 }?.let {
-            return invalid("multiTouch pointer must be in 1..10, was ${it.pointer}")
+            invalid("multiTouch pointer must be in 1..10, was ${it.pointer}")
+            return null
         }
         parsed.firstOrNull { it.x < 0 || it.y < 0 || it.delayMs < 0 }?.let {
-            return invalid("multiTouch x/y/delay must be >= 0")
+            invalid("multiTouch x/y/delay must be >= 0")
+            return null
         }
+        return parsed
+    }
+
+    fun multiTouch(points: List<Map<String, Any?>>, timeoutMs: Long): Boolean {
+        val parsed = parseMultiTouch(points, timeoutMs) ?: return false
         return action { it.multiTouch(parsed, timeoutMs) }
+    }
+    internal fun multiTouch(transport: String, points: List<Map<String, Any?>>, timeoutMs: Long): Boolean {
+        val parsed = parseMultiTouch(points, timeoutMs) ?: return false
+        return actionOnTransport(transport) { it.multiTouch(parsed, timeoutMs) }
     }
 
     fun touchDown(x: Int, y: Int): Boolean =
         if (!validPoint(x, y)) false else action { it.touchDown(x, y) }
+    internal fun touchDown(transport: String, x: Int, y: Int): Boolean =
+        if (!validPoint(x, y)) false else actionOnTransport(transport) { it.touchDown(x, y) }
     fun touchMove(x: Int, y: Int): Boolean =
         if (!validPoint(x, y)) false else action { it.touchMove(x, y) }
+    internal fun touchMove(transport: String, x: Int, y: Int): Boolean =
+        if (!validPoint(x, y)) false else actionOnTransport(transport) { it.touchMove(x, y) }
     fun touchUp(x: Int, y: Int): Boolean =
         if (!validPoint(x, y)) false else action { it.touchUp(x, y) }
+    internal fun touchUp(transport: String, x: Int, y: Int): Boolean =
+        if (!validPoint(x, y)) false else actionOnTransport(transport) { it.touchUp(x, y) }
     fun home(): Boolean = action { it.home() }
+    internal fun home(transport: String): Boolean = actionOnTransport(transport) { it.home() }
     fun back(): Boolean = action { it.back() }
+    internal fun back(transport: String): Boolean = actionOnTransport(transport) { it.back() }
     fun recents(): Boolean = action { it.recents() }
+    internal fun recents(transport: String): Boolean = actionOnTransport(transport) { it.recents() }
     fun openNotification(): Boolean = action { it.openNotification() }
+    internal fun openNotification(transport: String): Boolean =
+        actionOnTransport(transport) { it.openNotification() }
     fun keyPress(modifier: String, keyCode: Int): Boolean =
         if (keyCode <= 0) invalid("keyCode must be > 0, was $keyCode")
         else action { it.keyPress(modifier, keyCode) }
+    internal fun keyPress(transport: String, modifier: String, keyCode: Int): Boolean =
+        if (keyCode <= 0) invalid("keyCode must be > 0, was $keyCode")
+        else actionOnTransport(transport) { it.keyPress(modifier, keyCode) }
     fun keyPressChar(modifier: String, char: String): Boolean =
         if (char.length != 1) invalid("keyPressChar expects exactly one character, was \"$char\"")
         else action { it.keyPressChar(modifier, char) }
+    internal fun keyPressChar(transport: String, modifier: String, char: String): Boolean =
+        if (char.length != 1) invalid("keyPressChar expects exactly one character, was \"$char\"")
+        else actionOnTransport(transport) { it.keyPressChar(modifier, char) }
+    /** Stop held touches/keys on the active channel only. */
     fun stopAll(): Boolean = action { it.stopAll() }
-
-    private inline fun action(block: (HidTransportHandle) -> Boolean): Boolean {
-        val current = transport
-        if (current == null || !current.isConnected) {
-            bridgeError = "HID_NOT_CONNECTED: call hidEvent.init({...}) first" +
-                (current?.lastError?.let { " (last error: $it)" } ?: "")
-            return false
-        }
-        val ok = block(current)
-        bridgeError = if (ok) null else current.lastError
-        return ok
-    }
+    internal fun stopAll(transport: String): Boolean = actionOnTransport(transport) { it.stopAll() }
 
     // ---- compatibility aliases (SCRIPT-API-SPEC section 4) -----------------
 
@@ -805,20 +1188,29 @@ class HidBridge(private val config: FeatureBridgeConfig) {
             bridgeError = "HID_INVALID_URL: call hidEvent.setHidCenter(url) before initUsbDevice()"
             return false
         }
-        return connectWith(HidInitConfig(transport = "network", centerUrl = centerUrl))
+        return connectWith(
+            HidInitConfig(transport = "network", centerUrl = centerUrl),
+            owner = "script",
+        )
     }
 
+    /**
+     * Legacy pair of initUsbDevice() (network mode): closes the
+     * active channel only. Use close("usb") to close the USB channel
+     * explicitly regardless of which channel is active.
+     */
     fun closeUsbDevice(): Boolean = close()
 
     /**
-     * Direct-USB aliases: same connection slot, transport forced to "usb"
-     * (NDJSON on the AOA accessory stream to the Ubuntu host). The host
-     * must already have switched the phone into accessory mode and be
-     * running `hid-host serve-usb`; this never triggers the switch.
+     * Direct-USB aliases: target the usb session specifically,
+     * regardless of the active transport (NDJSON on the AOA accessory
+     * stream to the Ubuntu host). The host must already have switched
+     * the phone into accessory mode and be running `hid-host
+     * serve-usb`; this never triggers the switch.
      */
     fun initUsbDeviceByUsb(): Boolean {
         requireProvider(Feature.HID, config.hidTransportFactory)
-        return connectWith(HidInitConfig(transport = "usb"))
+        return connectWith(HidInitConfig(transport = "usb"), owner = "script")
     }
 
     fun clickPointByUsb(x: Int, y: Int): Boolean =
@@ -838,20 +1230,7 @@ class HidBridge(private val config: FeatureBridgeConfig) {
     }
 
     fun multiTouchByUsb(points: List<Map<String, Any?>>, timeoutMs: Long): Boolean {
-        val parsed = points.map { point ->
-            HidTouchPointInput(
-                action = point.int("action", 0),
-                x = point.int("x", 0),
-                y = point.int("y", 0),
-                pointer = point.int("pointer", 1),
-                delayMs = point.long("delay", 0),
-            )
-        }
-        if (parsed.isEmpty() || timeoutMs < 0 ||
-            parsed.any { it.action !in 0..2 || it.pointer !in 1..10 || it.x < 0 || it.y < 0 || it.delayMs < 0 }
-        ) {
-            return invalid("multiTouchByUsb points/timeout invalid (action 0|1|2, pointer 1..10, x/y/delay/timeout >= 0)")
-        }
+        val parsed = parseMultiTouch(points, timeoutMs) ?: return false
         return usbAction("multiTouchByUsb") { it.multiTouch(parsed, timeoutMs) }
     }
 
@@ -861,21 +1240,16 @@ class HidBridge(private val config: FeatureBridgeConfig) {
     fun openNotificationByUsb(): Boolean =
         usbAction("openNotificationByUsb") { it.openNotification() }
 
-    private inline fun usbAction(
+    private fun usbAction(
         method: String,
         block: (HidTransportHandle) -> Boolean,
-    ): Boolean {
-        val current = transport
-        if (current == null || !current.isConnected || transportName != "usb") {
-            bridgeError = "HID_NOT_CONNECTED: hidEvent.$method needs a USB " +
-                "connection; call hidEvent.initUsbDeviceByUsb() or " +
-                "hidEvent.init({transport:\"usb\"}) first"
-            return false
-        }
-        val ok = block(current)
-        bridgeError = if (ok) null else current.lastError
-        return ok
-    }
+    ): Boolean = actionOn(
+        "usb",
+        "HID_NOT_CONNECTED: hidEvent.$method needs a USB " +
+            "connection; call hidEvent.initUsbDeviceByUsb() or " +
+            "hidEvent.init({transport:\"usb\"}) first",
+        block,
+    )
 
     private fun parseInitConfig(map: Map<String, Any?>): HidInitConfig = HidInitConfig(
         transport = map.string("transport", "ble").lowercase(),
@@ -895,10 +1269,13 @@ class HidBridge(private val config: FeatureBridgeConfig) {
 }
 
 /**
- * `bleEvent` global: alias layer over the shared [HidBridge] slot,
- * forcing transport=ble. The app factory wires the real BLE transport
- * (BleHidTransport, GATT client); builds without a BLE transport
- * report HID_BLE_NOT_IMPLEMENTED instead.
+ * `bleEvent` global: alias layer over the ble session of [HidBridge],
+ * forcing transport=ble. Every bleEvent call targets the ble channel
+ * specifically (isConnected/close/actions never fall through to a
+ * live usb/network session, and closing ble leaves them running).
+ * The app factory wires the real BLE transport (BleHidTransport, GATT
+ * client); builds without a BLE transport report
+ * HID_BLE_NOT_IMPLEMENTED instead.
  */
 class BleBridge(private val hid: HidBridge) {
 
@@ -911,40 +1288,42 @@ class BleBridge(private val hid: HidBridge) {
                 timeoutMs = timeoutMs,
                 autoReconnect = autoReconnect,
             ),
+            owner = "script",
         )
     }
 
-    fun stopConnect(): Boolean = hid.close()
-    fun isConnected(): Boolean = hid.isConnected()
-    fun getErrorMsg(): String? = hid.getErrorMsg()
+    fun stopConnect(): Boolean = hid.close("ble")
+    fun isConnected(): Boolean = hid.isConnected("ble")
+    fun getErrorMsg(): String? = hid.getErrorMsgFor("ble")
     fun init(configMap: Map<String, Any?>): Boolean =
         hid.init(configMap + ("transport" to "ble"))
 
-    fun close(): Boolean = hid.close()
-    fun clickPoint(x: Int, y: Int): Boolean = hid.clickPoint(x, y)
-    fun doubleClickPoint(x: Int, y: Int): Boolean = hid.doubleClickPoint(x, y)
+    fun close(): Boolean = hid.close("ble")
+    fun clickPoint(x: Int, y: Int): Boolean = hid.clickPoint("ble", x, y)
+    fun doubleClickPoint(x: Int, y: Int): Boolean = hid.doubleClickPoint("ble", x, y)
 
     /** Legacy bleEvent shape; interval is accepted and ignored for now. */
     fun doubleClick(x: Int, y: Int, @Suppress("UNUSED_PARAMETER") intervalMs: Long): Boolean =
-        hid.doubleClickPoint(x, y)
+        hid.doubleClickPoint("ble", x, y)
 
-    fun press(x: Int, y: Int, delayMs: Long): Boolean = hid.press(x, y, delayMs)
+    fun press(x: Int, y: Int, delayMs: Long): Boolean = hid.press("ble", x, y, delayMs)
     fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long): Boolean =
-        hid.swipe(x1, y1, x2, y2, durationMs)
+        hid.swipe("ble", x1, y1, x2, y2, durationMs)
 
     fun multiTouch(points: List<Map<String, Any?>>, timeoutMs: Long): Boolean =
-        hid.multiTouch(points, timeoutMs)
+        hid.multiTouch("ble", points, timeoutMs)
 
-    fun touchDown(x: Int, y: Int): Boolean = hid.touchDown(x, y)
-    fun touchMove(x: Int, y: Int): Boolean = hid.touchMove(x, y)
-    fun touchUp(x: Int, y: Int): Boolean = hid.touchUp(x, y)
-    fun home(): Boolean = hid.home()
-    fun back(): Boolean = hid.back()
-    fun recents(): Boolean = hid.recents()
-    fun openNotification(): Boolean = hid.openNotification()
-    fun keyPress(modifier: String, keyCode: Int): Boolean = hid.keyPress(modifier, keyCode)
-    fun keyPressChar(modifier: String, char: String): Boolean = hid.keyPressChar(modifier, char)
-    fun stopAll(): Boolean = hid.stopAll()
+    fun touchDown(x: Int, y: Int): Boolean = hid.touchDown("ble", x, y)
+    fun touchMove(x: Int, y: Int): Boolean = hid.touchMove("ble", x, y)
+    fun touchUp(x: Int, y: Int): Boolean = hid.touchUp("ble", x, y)
+    fun home(): Boolean = hid.home("ble")
+    fun back(): Boolean = hid.back("ble")
+    fun recents(): Boolean = hid.recents("ble")
+    fun openNotification(): Boolean = hid.openNotification("ble")
+    fun keyPress(modifier: String, keyCode: Int): Boolean = hid.keyPress("ble", modifier, keyCode)
+    fun keyPressChar(modifier: String, char: String): Boolean = hid.keyPressChar("ble", modifier, char)
+    fun stopAll(): Boolean = hid.stopAll("ble")
+    /** Offset applies to every connected channel (see HidBridge.setOffset). */
     fun setOffset(offsetX: Int, offsetY: Int): Boolean = hid.setOffset(offsetX, offsetY)
     fun setHidCenter(url: String): Boolean = hid.setHidCenter(url)
     fun initUsbDevice(): Boolean = hid.initUsbDevice()

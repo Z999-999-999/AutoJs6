@@ -18,7 +18,8 @@ import kotlin.concurrent.thread
 /**
  * App-side HID connection control for the settings page / drawer.
  * Uses the same transport implementations and the same process-wide
- * session slot as script `hidEvent` — no second connection stack.
+ * per-transport sessions as script `hidEvent` — USB / WS / BLE each
+ * connect, disconnect and reconnect independently and can coexist.
  *
  * A watchdog polls the shared session so cable drops / WS timeouts /
  * BLE disconnects surface immediately: status text, drawer subtitle,
@@ -32,22 +33,27 @@ object HidConnectionManager {
     val isIncluded: Boolean get() = BuildConfig.FEATURE_HID
 
     @Volatile private var appContext: Context? = null
-    @Volatile private var desiredSettings: HidConnectionSettings? = null
-    @Volatile private var manualDisconnect = false
-    @Volatile var reconnectAttempts: Int = 0
-        private set
-    @Volatile private var wasConnected = false
+    // Per-channel desired state: connecting USB must never block,
+    // replace or disconnect WS/BLE (and vice versa).
+    private val desiredSettings = java.util.concurrent.ConcurrentHashMap<String, HidConnectionSettings>()
+    private val manualDisconnects = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val reconnectAttemptsByTransport = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val wasConnectedByTransport = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    private val reconnectScheduled = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    val reconnectAttempts: Int get() = reconnectAttemptsByTransport.values.sum()
     @Volatile private var watchdogStarted = false
     /** "主控请求连接中/等待确认" while a host-triggered connect runs. */
     @Volatile var hostRequestState: String? = null
         private set
-    /** One connect attempt at a time (manual / auto / watchdog). */
-    private val connectInFlight =
-        java.util.concurrent.atomic.AtomicBoolean(false)
+    /** One connect attempt at a time per channel. */
+    private val connectInFlight = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicBoolean>()
+    private fun inFlight(t: String) = connectInFlight.getOrPut(t) { java.util.concurrent.atomic.AtomicBoolean(false) }
 
     fun status(): Map<String, Any?> = bridge.status()
 
-    fun isConnected(): Boolean = bridge.isConnected()
+    fun isConnected(): Boolean = bridge.isAnyConnected()
+    fun isConnected(transport: String): Boolean = bridge.isConnected(transport)
+    fun channelStatus(transport: String): Map<String, Any?> = bridge.statusFor(transport)
 
     /** Stable per-phone identity reported in hello (model + id suffix). */
     fun deviceIdentity(context: Context): String {
@@ -105,12 +111,12 @@ object HidConnectionManager {
     /** Blocking connect; call off the main thread. */
     fun connect(context: Context, settings: HidConnectionSettings): Boolean {
         appContext = context.applicationContext
-        desiredSettings = settings
-        manualDisconnect = false
-        reconnectAttempts = 0
+        desiredSettings[settings.transport] = settings
+        manualDisconnects.remove(settings.transport)
+        reconnectAttemptsByTransport[settings.transport] = 0
         HidConnectionSettingsStore.saveUser(context, settings)
         val ok = doConnect(context, settings)
-        wasConnected = ok
+        wasConnectedByTransport[settings.transport] = ok
         startWatchdog()
         return ok
     }
@@ -120,18 +126,16 @@ object HidConnectionManager {
         // session on a *different* transport must not short-circuit
         // an explicit switch (USB auto-connect used to swallow a
         // manual WS connect click this way).
-        val st = bridge.status()
-        if (st["connected"] == true && st["transport"] == settings.transport) return true
-        if (st["reconnecting"] == true && st["transport"] == settings.transport) return false
-        if (!connectInFlight.compareAndSet(false, true)) {
-            // Another attempt (auto-connect / manual / watchdog) is
-            // already opening the channel; do not race openAccessory.
-            return bridge.isConnected()
+        val st = bridge.statusFor(settings.transport)
+        if (st["connected"] == true) return true
+        if (st["reconnecting"] == true) return false
+        if (!inFlight(settings.transport).compareAndSet(false, true)) {
+            return bridge.isConnected(settings.transport)
         }
         try {
             return doConnectLocked(context, settings)
         } finally {
-            connectInFlight.set(false)
+            inFlight(settings.transport).set(false)
         }
     }
 
@@ -162,74 +166,85 @@ object HidConnectionManager {
      */
     fun onAccessoryAttached(context: Context) {
         if (!isIncluded || !autoConnectEnabled(context)) return
-        if (isConnected()) return
-        // Never hijack an explicit user choice: manual disconnect, or
-        // WS/BLE selected in settings, wins over accessory auto-connect.
-        // Re-enumeration used to overwrite desiredSettings with USB and
-        // resurrect connections the user had just switched away from.
-        if (manualDisconnect) return
-        val desired = desiredSettings
-        if (desired != null && desired.transport != "usb") return
+        if (isConnected("usb")) return
+        // USB auto-connect is independent: a live WS/BLE session is
+        // not a reason to skip it, and it must not replace them.
+        // Only an explicit manual USB disconnect wins.
+        if ("usb" in manualDisconnects) return
         appContext = context.applicationContext
         hostRequestState = "主控请求连接中（等待确认）"
         val settings = HidConnectionSettingsStore.loadEffective(context)
             .copy(transport = "usb")
-        desiredSettings = settings
-        manualDisconnect = false
+        desiredSettings["usb"] = settings
+        manualDisconnects.remove("usb")
         thread(isDaemon = true, name = "hid-accessory-connect") {
             val ok = runCatching { doConnect(context, settings) }.getOrDefault(false)
-            hostRequestState = if (ok) null else "主控请求连接失败：${status()["error"] ?: ""}"
-            wasConnected = ok
+            hostRequestState = if (ok) null else "主控请求连接失败：${channelStatus("usb")["error"] ?: ""}"
+            wasConnectedByTransport["usb"] = ok
             if (ok) notify(context, "HID 已连接", statusText())
             startWatchdog()
         }
     }
 
+    /** Disconnect one channel only; other channels stay connected. */
+    fun disconnect(transport: String): Boolean {
+        manualDisconnects.add(transport)
+        desiredSettings.remove(transport)
+        reconnectAttemptsByTransport[transport] = 0
+        wasConnectedByTransport[transport] = false
+        return bridge.closeTransport(transport)
+    }
+
+    /** Disconnect every channel (legacy callers). */
     fun disconnect(): Boolean {
-        manualDisconnect = true
-        desiredSettings = null
-        reconnectAttempts = 0
-        wasConnected = false
-        return bridge.close()
+        var ok = true
+        for (t in listOf("usb", "network", "ble")) {
+            if (isConnected(t) || desiredSettings.containsKey(t)) ok = disconnect(t) && ok
+        }
+        return ok
     }
 
     private fun startWatchdog() {
         if (watchdogStarted) return
         watchdogStarted = true
         thread(isDaemon = true, name = "hid-watchdog") {
-            var backoffMs = 2_000L
+            val backoffByTransport = mutableMapOf<String, Long>()
             while (true) {
                 Thread.sleep(2_000)
                 val context = appContext ?: continue
-                val settings = desiredSettings ?: continue
-                if (manualDisconnect) continue
-                if (bridge.status()["reconnecting"] == true) {
-                    // Transport-internal reconnect owns recovery; a
-                    // watchdog-created second session would orphan it.
-                    continue
-                }
-                val connected = bridge.isConnected()
-                if (connected) {
-                    if (!wasConnected) {
-                        notify(context, "HID 已连接", statusText())
+                // Each desired channel recovers on its own schedule;
+                // one channel reconnecting never blocks the others.
+                for ((transport, settings) in desiredSettings.entries.toList()) {
+                    if (transport in manualDisconnects) continue
+                    if (bridge.statusFor(transport)["reconnecting"] == true) continue
+                    if (bridge.isConnected(transport)) {
+                        if (wasConnectedByTransport[transport] != true) {
+                            notify(context, "HID 已连接", statusText())
+                        }
+                        wasConnectedByTransport[transport] = true
+                        reconnectAttemptsByTransport[transport] = 0
+                        backoffByTransport[transport] = 2_000
+                        continue
                     }
-                    wasConnected = true
-                    reconnectAttempts = 0
-                    backoffMs = 2_000
-                    continue
-                }
-                if (wasConnected) {
-                    wasConnected = false
-                    notify(context, "HID 已断开", disconnectText())
-                }
-                // Auto-reconnect with backoff: USB replug / WS drop / BLE.
-                reconnectAttempts++
-                Thread.sleep(backoffMs)
-                backoffMs = (backoffMs * 2).coerceAtMost(30_000)
-                if (manualDisconnect || desiredSettings == null) continue
-                if (runCatching { doConnect(context, settings) }.getOrDefault(false)) {
-                    wasConnected = true
-                    notify(context, "HID 已重连", statusText())
+                    if (wasConnectedByTransport[transport] == true) {
+                        wasConnectedByTransport[transport] = false
+                        notify(context, "HID 已断开", "${transportLabel(transport)} ${disconnectText(transport)}")
+                    }
+                    val attempts = (reconnectAttemptsByTransport[transport] ?: 0) + 1
+                    reconnectAttemptsByTransport[transport] = attempts
+                    val backoff = backoffByTransport[transport] ?: 2_000L
+                    backoffByTransport[transport] = (backoff * 2).coerceAtMost(30_000)
+                    if (!reconnectScheduled.add(transport)) continue
+                    thread(isDaemon = true, name = "hid-reconnect-$transport") {
+                      try {
+                        Thread.sleep(backoff)
+                        if (transport in manualDisconnects || !desiredSettings.containsKey(transport)) return@thread
+                        if (runCatching { doConnect(context, settings) }.getOrDefault(false)) {
+                            wasConnectedByTransport[transport] = true
+                            notify(context, "HID 已重连", statusText())
+                        }
+                      } finally { reconnectScheduled.remove(transport) }
+                    }
                 }
             }
         }
@@ -253,8 +268,8 @@ object HidConnectionManager {
         }
     }
 
-    fun disconnectText(): String {
-        val s = status()
+    fun disconnectText(transport: String? = null): String {
+        val s = if (transport != null) channelStatus(transport) else status()
         val at = (s["lastDisconnectAtMs"] as? Number)?.toLong() ?: 0
         val time = if (at > 0) {
             SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(at))
@@ -267,29 +282,29 @@ object HidConnectionManager {
 
     fun statusText(): String {
         if (!isIncluded) return "未包含 HID 功能"
-        val s = status()
-        return when {
-            hostRequestState != null && s["connected"] != true -> hostRequestState!!
-            s["connecting"] == true -> "连接中…"
-            s["reconnecting"] == true ->
-                "${transportLabel(s["transport"] as? String)} 重连中…"
-            s["connected"] == true -> {
-                val connectedAt = (s["connectedAtMs"] as? Number)?.toLong() ?: 0
-                val duration = if (connectedAt > 0) {
-                    val sec = (System.currentTimeMillis() - connectedAt) / 1000
-                    " · ${sec / 3600}h${sec % 3600 / 60}m${sec % 60}s"
-                } else {
-                    ""
+        val parts = listOf("usb", "network", "ble").mapNotNull { t ->
+            val s = channelStatus(t)
+            when {
+                s["connected"] == true -> {
+                    val connectedAt = (s["connectedAtMs"] as? Number)?.toLong() ?: 0
+                    val duration = if (connectedAt > 0) {
+                        val sec = (System.currentTimeMillis() - connectedAt) / 1000
+                        " · ${sec / 3600}h${sec % 3600 / 60}m${sec % 60}s"
+                    } else ""
+                    "${transportLabel(t)} 已连接$duration"
                 }
-                "${transportLabel(s["transport"] as? String)} 已连接 · ${s["peer"]}$duration"
+                s["connecting"] == true -> "${transportLabel(t)} 连接中…"
+                s["reconnecting"] == true -> "${transportLabel(t)} 重连中…"
+                else -> null
             }
-            reconnectAttempts > 0 && !manualDisconnect ->
-                "${disconnectText()} · 重连中（第 $reconnectAttempts 次）"
-            (s["lastDisconnectAtMs"] as? Number)?.toLong()?.let { it > 0 } == true ->
-                disconnectText()
-            s["error"] != null -> "未连接：${s["error"]}"
-            else -> "未连接"
         }
+        if (parts.isNotEmpty()) return parts.joinToString("；")
+        if (hostRequestState != null) return hostRequestState!!
+        val attempts = reconnectAttempts
+        if (attempts > 0 && desiredSettings.isNotEmpty()) {
+            return "已断开 · 重连中（第 $attempts 次）"
+        }
+        return "未连接"
     }
 
     fun transportLabel(transport: String?): String = when (transport) {
