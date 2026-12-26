@@ -77,6 +77,8 @@ class SwitchOptionEntryUi(
             setTextColor(scope.colors.keyTextColor)
         }
 
+    private lateinit var cardContent: View
+
     override val root =
         object : GestureFrame(ctx) {
             val content =
@@ -86,7 +88,7 @@ class SwitchOptionEntryUi(
                             "key_back_color",
                             "key_border_color",
                             dp(0),
-                            dp(16),
+                            dp(16f),
                         )
                     add(
                         icon,
@@ -112,6 +114,7 @@ class SwitchOptionEntryUi(
                 }
 
             init {
+                cardContent = content
                 setPadding(dp(5), dp(5), dp(5), dp(5))
                 add(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
                 layoutParams = ViewGroup.LayoutParams(LayoutParams.MATCH_PARENT, dp(92))
@@ -120,12 +123,12 @@ class SwitchOptionEntryUi(
 
     /** Restyles the row after a scheme switch; the icon/text-icon colors are live. */
     fun refreshColors() {
-        root.content.background =
+        cardContent.background =
             scope.decorDrawable(
                 "key_back_color",
                 "key_border_color",
                 ctx.dp(0),
-                ctx.dp(16),
+                ctx.dp(16f),
             )
         bkg.background =
             scope.decorDrawable(
