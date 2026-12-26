@@ -72,7 +72,7 @@ class SwitchOptionEntryUi(
 
     val label =
         textView {
-            textSize = 12f
+            textSize = 13f
             gravity = gravityCenter
             setTextColor(scope.colors.keyTextColor)
         }
@@ -81,43 +81,52 @@ class SwitchOptionEntryUi(
         object : GestureFrame(ctx) {
             val content =
                 constraintLayout {
-                    add(
-                        bkg,
-                        lParams(dp(48), dp(48)) {
-                            topOfParent(dp(4))
-                            centerHorizontally()
-                            above(label)
-                        },
-                    )
+                    background =
+                        scope.decorDrawable(
+                            "key_back_color",
+                            "key_border_color",
+                            dp(0),
+                            dp(16),
+                        )
                     add(
                         icon,
-                        lParams {
-                            centerOn(bkg)
+                        lParams(dp(28), dp(28)) {
+                            topOfParent(dp(14))
+                            centerHorizontally()
                         },
                     )
                     add(
                         textIcon,
                         lParams(wrapContent, wrapContent) {
-                            centerOn(bkg)
+                            topOfParent(dp(14))
+                            centerHorizontally()
                         },
                     )
                     add(
                         label,
                         lParams(wrapContent, wrapContent) {
-                            below(bkg, dp(6))
+                            below(icon, dp(8))
                             centerHorizontally()
                         },
                     )
                 }
 
             init {
+                setPadding(dp(5), dp(5), dp(5), dp(5))
                 add(content, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-                layoutParams = ViewGroup.LayoutParams(LayoutParams.MATCH_PARENT, dp(96))
+                layoutParams = ViewGroup.LayoutParams(LayoutParams.MATCH_PARENT, dp(92))
             }
         }
 
     /** Restyles the row after a scheme switch; the icon/text-icon colors are live. */
     fun refreshColors() {
+        root.content.background =
+            scope.decorDrawable(
+                "key_back_color",
+                "key_border_color",
+                ctx.dp(0),
+                ctx.dp(16),
+            )
         bkg.background =
             scope.decorDrawable(
                 "key_back_color",
@@ -139,7 +148,7 @@ class SwitchOptionEntryUi(
         } else {
             icon.visibility = View.GONE
             textIcon.visibility = View.VISIBLE
-            textIcon.text = getFirstCharacter(entry.label)
+            textIcon.text = entry.textIcon ?: getFirstCharacter(entry.label)
             textIcon.setTextColor(scope.colors.keyTextColor)
         }
         label.text = entry.label

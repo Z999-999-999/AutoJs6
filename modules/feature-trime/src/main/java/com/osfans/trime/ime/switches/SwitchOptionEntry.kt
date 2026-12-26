@@ -13,13 +13,27 @@ sealed class SwitchOptionEntry(
     val label: String,
     @param:DrawableRes
     val icon: Int,
+    val textIcon: String? = null,
 ) {
-    class Static(label: String, icon: Int, val type: Type) : SwitchOptionEntry(label, icon) {
+    class Static(
+        label: String,
+        icon: Int,
+        val type: Type,
+        textIcon: String? = null,
+    ) : SwitchOptionEntry(label, icon, textIcon) {
         enum class Type {
             SchemaList,
             UpdateConfig,
             Keyboard,
             ThemeList,
+            Clipboard,
+            Emoji,
+            Editor,
+            Symbols,
+            Number,
+            LayoutT9,
+            Layout26,
+            Settings,
         }
     }
 
@@ -37,7 +51,7 @@ sealed class SwitchOptionEntry(
                 if (labels.size != 2) return null
                 val (disabledText, enabledText) = labels
                 val value = rime.run { getRuntimeOption(it.name) }
-                val label = if (value) "$enabledText → $disabledText" else "$disabledText → $enabledText"
+                val label = if (value) enabledText else disabledText
                 Custom(it, label, 0)
             } else {
                 val options = it.options

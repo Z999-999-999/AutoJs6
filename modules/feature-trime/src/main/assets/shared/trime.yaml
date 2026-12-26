@@ -24,7 +24,7 @@ style:
   comment_vertical_bias: 0.0 #编码提示垂直偏移位置（仅 overlay 模式使用，需要间隙空间足够，范围 0.0~1.0，0.0=top，0.5=center，1.0=bottom）
   comment_text_size: 10 #編碼提示字號
   hanb_font: hanb.ttf #擴充字型
-  horizontal_gap: 1 #鍵水平間距
+  horizontal_gap: 3 #键水平间距
   keyboard_padding: 0 #竖屏模式下，屏幕左右两侧与键盘的距离（曲面屏减少误触）
   keyboard_padding_left: 0 #竖屏屏模式下，左手键盘布局，屏幕左侧与键盘的距离
   keyboard_padding_right: 40 #竖屏屏模式下，左手键盘布局，屏幕右侧与键盘的距离
@@ -46,12 +46,12 @@ style:
   preview_offset: -12 #按鍵提示縱向偏移
   preview_text_size: 40 #按鍵提示字號
   reset_ascii_mode_on_focus_change: false #焦点变更弹起输入法软键盘时，重置 ascii_mode
-  round_corner: 8 #按鍵圓角半徑
+  round_corner: 10 #按键圆角半径
   shadow_radius: 0.0 #按鍵陰影半徑
   symbol_font: symbol.ttf #符號字型
   symbol_text_size: 10 #符號字號
   text_font: latin.ttf #編碼字型
-  vertical_gap: 1 #鍵盤行距
+  vertical_gap: 4 #键盘行距
   #background_folder: #背景图保存在background目录下的哪个子目录
   enter_label_mode: 0  #是否使用App提供的ActionLabel内容作为Enter键的文本（由于多数App没有适配ActionLable，实际影响不大）。0不使用，1只使用actionlabel，2优先使用，3当其他方式没有获得label时才读取actionlabel
   enter_labels:  # 定义Enter键的文本
@@ -61,7 +61,7 @@ style:
     pre:  上个
     search: 搜索
     send: 发送
-    default: Enter   # 定义默认Enter键的文本
+    default: 换行   # 定义默认Enter键的文本
 
 preedit:                  # 预编辑文本视图参数
   horizontal_padding: 8     # 横向内边距（整数）
@@ -141,7 +141,7 @@ preset_color_schemes:
   default:
     name: 默认／default #方案名稱
     author: osfans #作者資訊
-    back_color: 0xe4e7e9 #候選區背景
+    back_color: 0xe9ebee #候选区背景
     border_color: 0xc1c7ca #邊框
     candidate_separator_color: 0xc1c7ca #候選分割背景
     candidate_text_color: 0x5a676e #候選文字
@@ -158,13 +158,13 @@ preset_color_schemes:
     hilited_on_key_back_color: 0xd3d7da #標明按鍵打開狀態背景
     hilited_on_key_text_color: 0x000000 #標明按鍵打開狀態文字
     hilited_text_color: 0x23948e #標明編碼
-    key_back_color: 0xeceff1 #按鍵背景
+    key_back_color: 0xffffff #按键背景
     #key_border_color: 0xeceff1 #按鍵邊框
     key_symbol_color: 0x5f6b73 #按鍵符號
     key_text_color: 0x37474f #按鍵文字
-    keyboard_back_color: 0xffffff #鍵盤背景
+    keyboard_back_color: 0xe9ebee #键盘背景
     label_color: 0x000000 #標籤
-    off_key_back_color: 0xd3d7da #按鍵關閉狀態背景
+    off_key_back_color: 0xd7dade #功能键背景
     off_key_text_color: 0x000000 #按鍵關閉狀態文字
     on_key_back_color: 0x23948e #按鍵打開狀態背景
     on_key_text_color: 0x37474f #按鍵打開狀態文字
@@ -875,13 +875,13 @@ preset_keys:
   VOLUME_UP: {label: 音量+, send: VOLUME_UP}
   VOLUME_MUTE: {label: 静音, send: VOLUME_MUTE}
   # 編輯
-  Shift_L: {label: Shift, send: Shift_L, shift_lock: ascii_long}
+  Shift_L: {label: ⇧, send: Shift_L, shift_lock: ascii_long}
   Return: {label: enter_labels, send: Return}
-  Return1: {label: Enter, send: Return }
+  Return1: {label: 换行, send: Return }
   Return2: {label: 回车, send: Return }
   Hide: {label: 隐藏, send: BACK}
-  BackSpace: {label: 退格, repeatable: true, send: BackSpace}
-  space: {repeatable: false, functional: false, send: space}
+  BackSpace: {label: ⌫, repeatable: true, send: BackSpace}
+  space: {label: ' ', repeatable: false, functional: false, send: space}
   space1: {label: 空格, repeatable: false, functional: false, send: space}
   Escape: {label: Esc, send: Escape}
   Home: {label: 行首, send: Home}
@@ -913,14 +913,14 @@ preset_keys:
   CommitComment: {label: 编码, send: Control+Shift+Return}
   DeleteCandidate: {label: 删词, send: Control+Delete}
   # rime狀態
-  Mode_switch: {toggle: ascii_mode, send: SWITCH_CHARSET, states: [ 中文, 西文 ]}
+  Mode_switch: {toggle: ascii_mode, send: SWITCH_CHARSET, states: [ 中, 英 ]}
   Zenkaku_Hankaku: {toggle: full_shape, send: SWITCH_CHARSET, states: [ 半角, 全角 ]}
   Henkan: {toggle: simplification, send: SWITCH_CHARSET, states: [ 漢字, 汉字 ]}
   Charset_switch: {toggle: extended_charset, send: SWITCH_CHARSET, states: [ 常用, 增廣 ]}
   Punct_switch: {toggle: ascii_punct, send: SWITCH_CHARSET, states: [ 。，, ．， ]}
   #切换键盘
-  Keyboard_symbols: {label: 符号, send: Eisu_toggle, select: symbols}
-  Keyboard_number: {label: 数字, send: Eisu_toggle, select: number}
+  Keyboard_symbols: {label: 符, send: Eisu_toggle, select: symbols}
+  Keyboard_number: {label: 123, send: Eisu_toggle, select: number}
   Keyboard_mini: {label: 迷你, send: Eisu_toggle, select: mini}
   Keyboard_letter: {label: 字母, send: Eisu_toggle, select: default}
   Keyboard_default: {label: 返回, send: Eisu_toggle, select: .default}
@@ -1001,7 +1001,7 @@ tool_bar:
       style: "ic@emoticon"
     action: liquid_keyboard_emoji
   clipboard_button: &clipboard_button
-    size: [72, 40]
+    size: [64, 40]
     foreground:
       style: "剪贴板"
       font_size: 16
@@ -1021,7 +1021,7 @@ tool_bar:
     foreground:
       option_styles: ["ic@moon_full", "ic@moon_new"]
     action: Zenkaku_Hankaku
-  buttons: [ *hide_button, *emoji_button, *clipboard_button, *edit_button, *ascii_mode_button, *full_shape_button ]
+  buttons: [ *hide_button, *clipboard_button, *emoji_button ]
 
 preset_keyboards:
   default:
@@ -1052,24 +1052,24 @@ preset_keyboards:
       - {click: 'i', long_click: ']'}
       - {click: 'o', long_click: '{'}
       - {click: 'p', long_click: '}'}
-      - {click: 'a', long_click: select_all }
-      - {click: 's', long_click: Home}
-      - {click: 'd', long_click: End}
-      - {click: 'f', long_click: Page_Up}
-      - {click: 'g', long_click: Page_Down}
-      - {click: 'h', long_click: Left}
-      - {click: 'j', long_click: Down}
-      - {click: 'k', long_click: Up}
-      - {click: 'l', long_click: Right}
-      - {click: ';', long_click: ':'}
-      - {click: 'z', long_click: '`'}
-      - {click: 'x', long_click: cut}
-      - {click: 'c', long_click: copy}
-      - {click: 'v', long_click: paste}
-      - {click: 'b', long_click: '~'}
-      - {click: 'n', long_click: Insert}
-      - {click: 'm', long_click: Delete}
-      - {click: ',', long_click: '<'}
+      - {click: 'a', long_click: select_all , label_symbol: ' '}
+      - {click: 's', long_click: Home, label_symbol: ' '}
+      - {click: 'd', long_click: End, label_symbol: ' '}
+      - {click: 'f', long_click: Page_Up, label_symbol: ' '}
+      - {click: 'g', long_click: Page_Down, label_symbol: ' '}
+      - {click: 'h', long_click: Left, label_symbol: ' '}
+      - {click: 'j', long_click: Down, label_symbol: ' '}
+      - {click: 'k', long_click: Up, label_symbol: ' '}
+      - {click: 'l', long_click: Right, label_symbol: ' '}
+      - {click: ';', long_click: ':', label_symbol: ' '}
+      - {click: 'z', long_click: '`', label_symbol: ' '}
+      - {click: 'x', long_click: cut, label_symbol: ' '}
+      - {click: 'c', long_click: copy, label_symbol: ' '}
+      - {click: 'v', long_click: paste, label_symbol: ' '}
+      - {click: 'b', long_click: '~', label_symbol: ' '}
+      - {click: 'n', long_click: Insert, label_symbol: ' '}
+      - {click: 'm', long_click: Delete, label_symbol: ' '}
+      - {click: ',', long_click: '<', label_symbol: ' '}
       - {click: '.', long_click: '>'}
       - {click: '/', long_click: '?'}
       - {click: Shift_L}
@@ -1078,7 +1078,7 @@ preset_keyboards:
       - {click: space, width: 30}
       - {click: "'", long_click: '"'}
       - {click: BackSpace, width: 15}
-      - {click: Return, composing: Return1, long_click: CommitComment, width: 15}
+      - {click: Return, composing: Return1, width: 15}
   mini:
     name: 精简键盘
     author: "tumuyan"
@@ -1143,32 +1143,31 @@ preset_keyboards:
     - {click: 'o', long_click: '{'}
     - {click: 'p', long_click: '}'}
     - {width: 5}
-    - {click: 'a', long_click: select_all }
-    - {click: 's', long_click: Home}
-    - {click: 'd', long_click: End}
-    - {click: 'f', long_click: Page_Up}
-    - {click: 'g', long_click: Page_Down}
-    - {click: 'h', long_click: Left}
-    - {click: 'j', long_click: Down}
-    - {click: 'k', long_click: ':'}
-    - {click: 'l', long_click: ';'}
+    - {click: 'a', long_click: select_all , label_symbol: ' '}
+    - {click: 's', long_click: Home, label_symbol: ' '}
+    - {click: 'd', long_click: End, label_symbol: ' '}
+    - {click: 'f', long_click: Page_Up, label_symbol: ' '}
+    - {click: 'g', long_click: Page_Down, label_symbol: ' '}
+    - {click: 'h', long_click: Left, label_symbol: ' '}
+    - {click: 'j', long_click: Down, label_symbol: ' '}
+    - {click: 'k', long_click: ':', label_symbol: ' '}
+    - {click: 'l', long_click: ';', label_symbol: ' '}
     - {width: 5}
     - {click: Shift_L, has_menu: "'", width: 15}
-    - {click: 'z', long_click: '`'}
-    - {click: 'x', long_click: cut}
-    - {click: 'c', long_click: copy}
-    - {click: 'v', long_click: paste}
-    - {click: 'b', long_click: '~'}
-    - {click: 'n', long_click: '"'}
-    - {click: 'm', long_click: "MoeDict"}
-    - {click: BackSpace, width: 15}
+    - {click: 'z', long_click: '`', label_symbol: ' '}
+    - {click: 'x', long_click: cut, label_symbol: ' '}
+    - {click: 'c', long_click: copy, label_symbol: ' '}
+    - {click: 'v', long_click: paste, label_symbol: ' '}
+    - {click: 'b', long_click: '~', label_symbol: ' '}
+    - {click: 'n', long_click: '"', label_symbol: ' '}
+    - {click: 'm', long_click: "MoeDict", label_symbol: ' '}
+    - {click: BackSpace, width: 15, label_symbol: ' '}
+    - {click: Keyboard_symbols, long_click: Keyboard_number, width: 12.5}
+    - {click: Keyboard_number, long_click: Keyboard_t9, width: 12.5}
+    - {click: ',', label: '，', long_click: '.', width: 10}
+    - {click: space, width: 35}
     - {click: Mode_switch, long_click: Menu, width: 15}
-    - {click: Keyboard_symbols, long_click: Keyboard_t9}
-    - {click: ',', long_click: '<'}
-    - {click: space, width: 30}
-    - {click: '.', label: '。', long_click: clipboard_window}
-    - {click: '/', long_click: '?'}
-    - {click: Return, composing: Return1, long_click: CommitComment, width: 15}
+    - {click: Return, composing: Return1, width: 15}
   t9:
     name: 九键拼音
     ascii_mode: 0
@@ -1185,7 +1184,7 @@ preset_keyboards:
     - {click: '4', label: GHI, long_click: '4'}
     - {click: '5', label: JKL, long_click: '5'}
     - {click: '6', label: MNO, long_click: '6'}
-    - {click: Menu, label: 方案}
+    - {click: clipboard_window, label: 剪贴板}
     - {click: Keyboard_symbols, label: 符号, long_click: Keyboard_number}
     - {click: '7', label: PQRS, long_click: '7'}
     - {click: '8', label: TUV, long_click: '8'}
@@ -1203,33 +1202,33 @@ preset_keyboards:
     height: 55
     lock: true
     keys:
-    - {click: 'q', long_click: '!', swipe_up: 1}
-    - {click: 'w', long_click: '@', swipe_up: 2}
-    - {click: 'e', long_click: '#', swipe_up: 3}
-    - {click: 'r', long_click: '$', swipe_up: 4}
-    - {click: 't', long_click: '%', swipe_up: 5}
-    - {click: 'y', long_click: '^', swipe_up: 6}
-    - {click: 'u', long_click: '&', swipe_up: 7}
-    - {click: 'i', long_click: '*', swipe_up: 8}
+    - {click: 'q', long_click: 1, swipe_up: '!'}
+    - {click: 'w', long_click: 2, swipe_up: '@'}
+    - {click: 'e', long_click: 3, swipe_up: '#'}
+    - {click: 'r', long_click: 4, swipe_up: '$'}
+    - {click: 't', long_click: 5, swipe_up: '%'}
+    - {click: 'y', long_click: 6, swipe_up: '^'}
+    - {click: 'u', long_click: 7, swipe_up: '&'}
+    - {click: 'i', long_click: 8, swipe_up: '*'}
     - {click: 'o', long_click: '(', swipe_up: 9}
     - {click: 'p', long_click: ')', swipe_up: 0}
-    - {click: 'a', long_click: select_all, swipe_left: Left, swipe_right: Right, swipe_up: Up, swipe_down: Down}
-    - {click: 's', long_click: '~', swipe_left: Home, swipe_right: End, swipe_up: Page_Up, swipe_down: Page_Down}
-    - {click: 'd', long_click: '-', swipe_down: '_'}
-    - {click: 'f', long_click: '+', swipe_down: '='}
-    - {click: 'g', long_click: '\', swipe_down: '|'}
-    - {click: 'h', long_click: '[]{Left}', swipe_left: '[', swipe_right: ']'}
-    - {click: 'j', long_click: '{}{Left}', swipe_left: '{', swipe_right: '}'}
+    - {click: 'a', long_click: select_all, swipe_left: Left, swipe_right: Right, swipe_up: Up, swipe_down: Down, label_symbol: ' '}
+    - {click: 's', long_click: '~', swipe_left: Home, swipe_right: End, swipe_up: Page_Up, swipe_down: Page_Down, label_symbol: ' '}
+    - {click: 'd', long_click: '-', swipe_down: '_', label_symbol: ' '}
+    - {click: 'f', long_click: '+', swipe_down: '=', label_symbol: ' '}
+    - {click: 'g', long_click: '\', swipe_down: '|', label_symbol: ' '}
+    - {click: 'h', long_click: '[]{Left}', swipe_left: '[', swipe_right: ']', label_symbol: ' '}
+    - {click: 'j', long_click: '{}{Left}', swipe_left: '{', swipe_right: '}', label_symbol: ' '}
     - {click: 'k', long_click: '"'}
-    - {click: 'l', long_click: "'"}
+    - {click: 'l', long_click: "'", label_symbol: ' '}
     - {click: ';', long_click: ':'}
-    - {click: 'z', long_click: '`'}
-    - {click: 'x', long_click: cut}
-    - {click: 'c', long_click: copy}
-    - {click: 'v', long_click: paste}
-    - {click: 'b', long_click: Time, swipe_up: Date}
+    - {click: 'z', long_click: '`', label_symbol: ' '}
+    - {click: 'x', long_click: cut, label_symbol: ' '}
+    - {click: 'c', long_click: copy, label_symbol: ' '}
+    - {click: 'v', long_click: paste, label_symbol: ' '}
+    - {click: 'b', long_click: Time, swipe_up: Date, label_symbol: ' '}
     - {click: 'n', long_click: Insert}
-    - {click: 'm', long_click: Delete}
+    - {click: 'm', long_click: Delete, label_symbol: ' '}
     - {click: ',', long_click: '<'}
     - {click: '.', long_click: '>'}
     - {click: '/', long_click: '?'}
@@ -1256,43 +1255,42 @@ preset_keyboards:
     key_press_offset_x: 2
     key_press_offset_y: 2
     keys:
-    - {click: 'q', long_click: '!', swipe_up: 1}
-    - {click: 'w', long_click: '@', swipe_up: 2}
-    - {click: 'e', long_click: '#', swipe_up: 3}
-    - {click: 'r', long_click: '$', swipe_up: 4}
-    - {click: 't', long_click: '%', swipe_up: 5}
-    - {click: 'y', long_click: '^', swipe_up: 6}
-    - {click: 'u', long_click: '&', swipe_up: 7}
-    - {click: 'i', long_click: '*', swipe_up: 8}
-    - {click: 'o', long_click: '(){Left}', swipe_up: 9}
-    - {click: 'p', long_click: 'Hide', swipe_up: 0}
+    - {click: 'q', long_click: 1, swipe_up: '!'}
+    - {click: 'w', long_click: 2, swipe_up: '@'}
+    - {click: 'e', long_click: 3, swipe_up: '#'}
+    - {click: 'r', long_click: 4, swipe_up: '$'}
+    - {click: 't', long_click: 5, swipe_up: '%'}
+    - {click: 'y', long_click: 6, swipe_up: '^'}
+    - {click: 'u', long_click: 7, swipe_up: '&'}
+    - {click: 'i', long_click: 8, swipe_up: '*'}
+    - {click: 'o', long_click: 9, swipe_up: '(){Left}'}
+    - {click: 'p', long_click: 0, swipe_up: 'Hide'}
     - {width: 5}
-    - {click: 'a', long_click: select_all, swipe_left: Left, swipe_right: Right, swipe_up: Up, swipe_down: Down}
-    - {click: 's', long_click: '~', swipe_left: Home, swipe_right: End, swipe_up: Page_Up, swipe_down: Page_Down}
-    - {click: 'd', long_click: '-', swipe_down: '_'}
-    - {click: 'f', long_click: '+', swipe_down: '='}
-    - {click: 'g', long_click: '\', swipe_down: '|'}
-    - {click: 'h', long_click: '[]{Left}', swipe_left: '[', swipe_right: ']'}
-    - {click: 'j', long_click: '{}{Left}', swipe_left: '{', swipe_right: '}'}
-    - {click: 'k', long_click: ':'}
-    - {click: 'l', long_click: ';'}
+    - {click: 'a', long_click: select_all, swipe_left: Left, swipe_right: Right, swipe_up: Up, swipe_down: Down, label_symbol: ' '}
+    - {click: 's', long_click: '~', swipe_left: Home, swipe_right: End, swipe_up: Page_Up, swipe_down: Page_Down, label_symbol: ' '}
+    - {click: 'd', long_click: '-', swipe_down: '_', label_symbol: ' '}
+    - {click: 'f', long_click: '+', swipe_down: '=', label_symbol: ' '}
+    - {click: 'g', long_click: '\', swipe_down: '|', label_symbol: ' '}
+    - {click: 'h', long_click: '[]{Left}', swipe_left: '[', swipe_right: ']', label_symbol: ' '}
+    - {click: 'j', long_click: '{}{Left}', swipe_left: '{', swipe_right: '}', label_symbol: ' '}
+    - {click: 'k', long_click: ':', label_symbol: ' '}
+    - {click: 'l', long_click: ';', label_symbol: ' '}
     - {width: 5}
     - {click: Shift_L, send_bindings: false, width: 15}
-    - {click: 'z', long_click: '`'}
-    - {click: 'x', long_click: cut}
-    - {click: 'c', long_click: copy}
-    - {click: 'v', long_click: paste}
-    - {click: 'b', long_click: Time, swipe_up: Date}
-    - {click: 'n', long_click: '"'}
-    - {click: 'm', long_click: "'"}
+    - {click: 'z', long_click: '`', label_symbol: ' '}
+    - {click: 'x', long_click: cut, label_symbol: ' '}
+    - {click: 'c', long_click: copy, label_symbol: ' '}
+    - {click: 'v', long_click: paste, label_symbol: ' '}
+    - {click: 'b', long_click: Time, swipe_up: Date, label_symbol: ' '}
+    - {click: 'n', long_click: '"', label_symbol: ' '}
+    - {click: 'm', long_click: "'", label_symbol: ' '}
     - {click: BackSpace, swipe_left: Escape, width: 15}
+    - {click: Keyboard_symbols, long_click: Keyboard_number, width: 12.5}
+    - {click: Keyboard_number, long_click: Keyboard_t9, width: 12.5}
+    - {click: ',', label: '，', long_click: '.', width: 10}
+    - {click: space, width: 35}
     - {click: Mode_switch, long_click: Menu, width: 15}
-    - {click: Keyboard_symbols, long_click: Keyboard_t9}
-    - {click: ',', long_click: '<'}
-    - {click: space, width: 30}
-    - {click: '.', label: '。', long_click: clipboard_window}
-    - {click: '/', long_click: '?'}
-    - {click: Return, composing: Return1, long_click: CommitComment, width: 15}
+    - {click: Return, composing: Return1, width: 15}
   us_intl:
     name: 美式国际
     author: "Terry Tsang <archerindigo@gmail.com>"
@@ -1321,23 +1319,23 @@ preset_keyboards:
     - {click: 'i', long_click: '{}{Left}', swipe_left: '{', swipe_right: '}', swipe_up: 'í'}
     - {click: 'o', long_click: '\', swipe_up: 'ó'}
     - {click: 'p', long_click: '|', swipe_up: 'ö', swipe_down: '¬', swipe_left: '¦'}
-    - {click: 'a', long_click: '`', swipe_up: 'á'}
+    - {click: 'a', long_click: '`', swipe_up: 'á', label_symbol: ' '}
     - {click: 's', swipe_up: 'ß', swipe_down: '§'}
     - {click: 'd', swipe_up: 'ð'}
-    - {click: 'f', long_click: Left, swipe_left: Home, swipe_right: End, swipe_up: Page_Up, swipe_down: Page_Down}
-    - {click: 'g', long_click: Up, swipe_left: Home, swipe_right: End, swipe_up: Page_Up, swipe_down: Page_Down}
-    - {click: 'h', long_click: Down, swipe_left: Home, swipe_right: End, swipe_up: Page_Up, swipe_down: Page_Down}
-    - {click: 'j', long_click: Right, swipe_left: Home, swipe_right: End, swipe_up: Page_Up, swipe_down: Page_Down}
+    - {click: 'f', long_click: Left, swipe_left: Home, swipe_right: End, swipe_up: Page_Up, swipe_down: Page_Down, label_symbol: ' '}
+    - {click: 'g', long_click: Up, swipe_left: Home, swipe_right: End, swipe_up: Page_Up, swipe_down: Page_Down, label_symbol: ' '}
+    - {click: 'h', long_click: Down, swipe_left: Home, swipe_right: End, swipe_up: Page_Up, swipe_down: Page_Down, label_symbol: ' '}
+    - {click: 'j', long_click: Right, swipe_left: Home, swipe_right: End, swipe_up: Page_Up, swipe_down: Page_Down, label_symbol: ' '}
     - {click: 'k'}
     - {click: 'l', swipe_up: 'ø'}
     - {click: ';', long_click: ':', swipe_up: '¶', swipe_down: '°'}
-    - {click: 'z', long_click: select_all, swipe_up: 'æ'}
+    - {click: 'z', long_click: select_all, swipe_up: 'æ', label_symbol: ' '}
     - {click: 'x', long_click: cut}
-    - {click: 'c', long_click: copy, swipe_up: '©', swipe_down: '¢'}
+    - {click: 'c', long_click: copy, swipe_up: '©', swipe_down: '¢', label_symbol: ' '}
     - {click: 'v', long_click: paste}
-    - {click: 'b', long_click: Insert}
-    - {click: 'n', long_click: undo, swipe_up: 'ñ'}
-    - {click: 'm', long_click: redo, swipe_up: 'µ'}
+    - {click: 'b', long_click: Insert, label_symbol: ' '}
+    - {click: 'n', long_click: undo, swipe_up: 'ñ', label_symbol: ' '}
+    - {click: 'm', long_click: redo, swipe_up: 'µ', label_symbol: ' '}
     - {click: ',', long_click: '<', swipe_up: 'ç'}
     - {click: '.', long_click: '>'}
     - {click: '/', long_click: '?', swipe_up: '¿'}
@@ -1663,23 +1661,23 @@ preset_keyboards:
     - {click: 'o', long_click: '{'}
     - {click: 'p', long_click: '}'}
     - {click: 'a', long_click: '`' }
-    - {click: 's', long_click: Time, swipe_up: Date}
+    - {click: 's', long_click: Time, swipe_up: Date, label_symbol: ' '}
     - {click: 'd', long_click: '~'}
-    - {click: 'f', long_click: '!'}
+    - {click: 'f', long_click: '!', label_symbol: ' '}
     - {click: 'g', long_click: '@'}
-    - {click: 'h', long_click: '#'}
+    - {click: 'h', long_click: '#', label_symbol: ' '}
     - {click: 'j', long_click: '$'}
-    - {click: 'k', long_click: '%'}
+    - {click: 'k', long_click: '%', label_symbol: ' '}
     - {click: 'l', long_click: '>'}
-    - {click: ';', long_click: ':', composing: 'ˉ', send_bindings: false}  #一聲
+    - {click: ';', long_click: ':', composing: 'ˉ', send_bindings: false, label_symbol: ' '}  #一聲
     - {click: 'z', long_click: cut}
-    - {click: 'x', long_click: copy}
+    - {click: 'x', long_click: copy, label_symbol: ' '}
     - {click: 'c', long_click: paste}
-    - {click: 'v', long_click: '&'}
+    - {click: 'v', long_click: '&', label_symbol: ' '}
     - {click: 'b', long_click: '*'}
-    - {click: 'n', long_click: '('}
+    - {click: 'n', long_click: '(', label_symbol: ' '}
     - {click: 'm', long_click: ')'}
-    - {click: '/', long_click: '?', composing: 'ˊ', send_bindings: false}  #二聲
+    - {click: '/', long_click: '?', composing: 'ˊ', send_bindings: false, label_symbol: ' '}  #二聲
     - {click: ',', long_click: '<', composing: 'ˇ', send_bindings: false}  #三聲
     - {click: BackSpace, long_click: Escape}
     - {click: Mode_switch, long_click: Menu}
