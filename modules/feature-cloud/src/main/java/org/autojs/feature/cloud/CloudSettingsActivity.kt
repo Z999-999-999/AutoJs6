@@ -20,6 +20,8 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -61,7 +63,8 @@ class CloudSettingsActivity : Activity() {
     private lateinit var settingsDrawerView: LinearLayout
     private var settingsDialog: Dialog? = null
     private var lastListSignature: String = ""
-    private val statusChips = mutableMapOf<String, TextView>()
+    private val statusDots = mutableMapOf<String, View>()
+    private val statusSuffixes = mutableMapOf<String, TextView>()
     private val chipLastTapMs = mutableMapOf<String, Long>()
 
     private val handler = Handler(Looper.getMainLooper())
@@ -132,14 +135,22 @@ class CloudSettingsActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4), 0, 0, dp(6))
         }
-        headerBar.addView(TextView(this).apply {
-            text = "云控"
-            textSize = 20f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(COLOR_PRIMARY)
+        headerBar.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
             )
+            addView(TextView(this@CloudSettingsActivity).apply {
+                text = "云控"
+                textSize = 20f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(COLOR_PRIMARY)
+            })
+            addView(TextView(this@CloudSettingsActivity).apply {
+                text = "双击顶部状态区进入设置"
+                textSize = 11.5f
+                setTextColor(COLOR_SECONDARY)
+            })
         })
         headerBar.addView(Button(this).apply {
             text = "⚙ 设置"
@@ -154,11 +165,10 @@ class CloudSettingsActivity : Activity() {
         })
         root.addView(headerBar)
         root.addView(buildStatusChipsBar())
-        root.addView(TextView(this).apply {
-            text = "绿=正常 黄=待命/重连 红=未开启 · 双击图标跳转设置 · 长按看说明"
-            textSize = 11f
-            setTextColor(COLOR_SECONDARY)
-            setPadding(dp(4), dp(3), 0, dp(6))
+        root.addView(View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(8),
+            )
         })
 
         // ---- status card ----
@@ -534,32 +544,38 @@ class CloudSettingsActivity : Activity() {
 
 
 
-    // ---- top status chips: must-on features, red/green, double-tap jumps ----
+    // ---- top status strip: design draft p2 .statstrip, exact ----
+    // White radius18 card, 1dp #DDE5E0 border, padding 11/18dp, five
+    // 23dp line icons (vector drawables from design ICONS paths,
+    // stroke 1.8, #2C3A35) evenly spaced, no labels, no filled
+    // circles. Status dot: 10dp, 2dp white border, absolute at icon
+    // bottom-right outside (right:-4, bottom:-2). Double-tap jumps,
+    // long-press explains. HID USB/WS suffix small below the icon.
     private fun buildStatusChipsBar(): LinearLayout {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            background = rounded(COLOR_CARD, dp(18))
-            setPadding(dp(6), dp(6), dp(6), dp(6))
-            elevation = dp(2).toFloat()
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                setColor(COLOR_CARD)
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), COLOR_OUTLINE)
+            }
+            setPadding(dp(18), dp(11), dp(18), dp(11))
         }
-        // Icon-only chips (no Chinese labels: uneven lengths crowd the
-        // bar). Meaning: ☁ cloud, 🖱 HID, ⌨ IME, 📷 capture, 🔋 battery.
-        // Long-press explains, double-tap jumps to the setting.
         val items = listOf(
-            "cloud" to "☁", "hid" to "🖱", "ime" to "⌨",
-            "capture" to "📷", "battery" to "🔋",
+            "cloud" to "ic_stat_cloud", "hid" to "ic_stat_usb",
+            "ime" to "ic_stat_kb", "capture" to "ic_stat_shot",
+            "battery" to "ic_stat_batt",
         )
-        for ((key, name) in items) {
-            val chip = TextView(this).apply {
-                text = "● $name"
-                textSize = 16f
-                typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER
-                setSingleLine(true)
-                setPadding(dp(2), dp(4), dp(2), dp(4))
+        for ((key, drawableName) in items) {
+            val cell = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(
                     0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
-                ).apply { marginEnd = dp(4) }
+                )
+                isClickable = true
+                isFocusable = true
                 setOnClickListener {
                     val now = System.currentTimeMillis()
                     val last = chipLastTapMs[key] ?: 0L
@@ -576,14 +592,14 @@ class CloudSettingsActivity : Activity() {
                     }
                 }
             }
-            chip.contentDescription = when (key) {
+            cell.contentDescription = when (key) {
                 "cloud" -> "云控连接状态，双击跳转云控设置"
                 "hid" -> "HID 连接状态，双击跳转 HID 连接页"
                 "ime" -> "输入法状态，双击跳转输入法页"
                 "capture" -> "截图权限状态，双击申请截图权限"
                 else -> "电池白名单状态，双击去设置"
             }
-            chip.setOnLongClickListener {
+            cell.setOnLongClickListener {
                 val label = when (key) {
                     "cloud" -> "云控连接"; "hid" -> "HID 连接（USB/WS/蓝牙）"
                     "ime" -> "输入法（需设为默认）"; "capture" -> "截图权限"
@@ -591,16 +607,59 @@ class CloudSettingsActivity : Activity() {
                 }
                 Toast.makeText(
                     this@CloudSettingsActivity,
-                    "$label：绿点已开启，红点未开启，双击跳转设置",
+                    "$label：绿点正常，黄点待命/重连，红点未开启，双击跳转设置",
                     Toast.LENGTH_LONG,
                 ).show()
                 true
             }
-            statusChips[key] = chip
-            bar.addView(chip)
+            // Icon frame 27x25dp: 23dp icon at top-left, 10dp dot
+            // overlapping its bottom-right corner, extending 4dp
+            // right and 2dp below the icon (design right:-4,bottom:-2).
+            val frame = FrameLayout(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(27), dp(25))
+            }
+            val iconRes = resources.getIdentifier(
+                drawableName, "drawable", packageName,
+            )
+            frame.addView(ImageView(this).apply {
+                if (iconRes != 0) setImageResource(iconRes)
+                if (night) setColorFilter(Color.parseColor("#E6EFEB"))
+                layoutParams = FrameLayout.LayoutParams(dp(23), dp(23)).apply {
+                    gravity = Gravity.TOP or Gravity.START
+                }
+            })
+            val dot = View(this).apply {
+                background = statusDotDrawable(Color.parseColor("#C94A42"))
+                layoutParams = FrameLayout.LayoutParams(dp(10), dp(10)).apply {
+                    gravity = Gravity.BOTTOM or Gravity.END
+                }
+            }
+            frame.addView(dot)
+            statusDots[key] = dot
+            cell.addView(frame)
+            // Reserved 12dp row: HID suffix (USB/WS/蓝牙) sits below
+            // the icon without shifting icon/dot; empty for others.
+            val suffix = TextView(this).apply {
+                textSize = 9f
+                setTextColor(COLOR_SECONDARY)
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(12),
+                )
+            }
+            statusSuffixes[key] = suffix
+            cell.addView(suffix)
+            bar.addView(cell)
         }
         return bar
     }
+
+    private fun statusDotDrawable(color: Int): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(color)
+            setStroke(dp(2), COLOR_CARD)
+        }
 
     private fun jumpToSetting(key: String) {
         when (key) {
@@ -617,26 +676,15 @@ class CloudSettingsActivity : Activity() {
     }
 
     private fun setChip(key: String, ok: Boolean, warn: Boolean = false, suffix: String = "") {
-        val chip = statusChips[key] ?: return
-        val name = when (key) {
-            "cloud" -> "☁"; "hid" -> "🖱"; "ime" -> "⌨"
-            "capture" -> "📷"; else -> "🔋"
+        val dot = statusDots[key] ?: return
+        // Design dot colors: green #2E9E5B, yellow #E0A81E, red #C94A42.
+        val color = when {
+            ok -> Color.parseColor("#2E9E5B")
+            warn -> Color.parseColor("#E0A81E")
+            else -> Color.parseColor("#C94A42")
         }
-        chip.text = "● " + name + suffix
-        when {
-            ok -> {
-                chip.setTextColor(COLOR_GREEN)
-                chip.background = rounded(COLOR_GREEN_BG, dp(999))
-            }
-            warn -> {
-                chip.setTextColor(COLOR_AMBER)
-                chip.background = rounded(COLOR_AMBER_BG, dp(999))
-            }
-            else -> {
-                chip.setTextColor(COLOR_RED)
-                chip.background = rounded(COLOR_RED_BG, dp(999))
-            }
-        }
+        dot.background = statusDotDrawable(color)
+        statusSuffixes[key]?.text = suffix.removePrefix("·")
     }
 
     private fun refreshStatusChips(cloudConnected: Boolean) {
