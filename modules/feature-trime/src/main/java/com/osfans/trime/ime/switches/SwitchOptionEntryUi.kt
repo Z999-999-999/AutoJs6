@@ -107,7 +107,7 @@ class SwitchOptionEntryUi(
                     add(
                         label,
                         lParams(wrapContent, wrapContent) {
-                            below(icon, dp(8))
+                            topOfParent(dp(56))
                             centerHorizontally()
                         },
                     )
