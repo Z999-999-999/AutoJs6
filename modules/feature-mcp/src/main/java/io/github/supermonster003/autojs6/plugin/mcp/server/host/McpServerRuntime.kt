@@ -456,8 +456,8 @@ class McpServerRuntime private constructor(context: Context) : PairingCoordinato
     fun applySettingsFromUi(
         stopRequested: Boolean,
         applyConfiguration: Boolean,
-        complete: () -> Unit,
         startRequested: Boolean = false,
+        complete: () -> Unit,
     ) {
         lifecycle.execute {
             try {
