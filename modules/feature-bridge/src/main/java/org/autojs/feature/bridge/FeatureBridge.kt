@@ -408,7 +408,7 @@ class ImeBridge(private val config: FeatureBridgeConfig) {
 }
 
 /** One independent HID session per transport (usb / network / ble). */
-private class ChannelSession(val transport: String) {
+internal class ChannelSession(val transport: String) {
     @Volatile var handle: HidTransportHandle? = null
     /** "app" when connected from the settings page, "script" otherwise. */
     @Volatile var owner: String? = null
