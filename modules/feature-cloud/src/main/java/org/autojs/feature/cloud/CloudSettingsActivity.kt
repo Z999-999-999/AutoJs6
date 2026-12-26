@@ -18,7 +18,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
-import android.widget.CheckBox
+import android.widget.Switch
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -51,14 +51,15 @@ class CloudSettingsActivity : Activity() {
     private lateinit var deviceNameInput: EditText
     private lateinit var groupInput: EditText
     private lateinit var heartbeatInput: EditText
-    private lateinit var autoStartCheck: CheckBox
-    private lateinit var bootStartCheck: CheckBox
-    private lateinit var foregroundCheck: CheckBox
+    private lateinit var autoStartCheck: Switch
+    private lateinit var bootStartCheck: Switch
+    private lateinit var foregroundCheck: Switch
     private lateinit var connectButton: Button
     private lateinit var taskListView: LinearLayout
     private lateinit var headerView: TextView
     private lateinit var headerSubView: TextView
     private lateinit var connBadge: TextView
+    private var drawerConnTag: TextView? = null
     private lateinit var taskCountView: TextView
     private lateinit var settingsDrawerView: LinearLayout
     private var settingsDialog: Dialog? = null
@@ -105,30 +106,6 @@ class CloudSettingsActivity : Activity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             )
         }
-        fun check(text: String) = CheckBox(this).apply {
-            this.text = text
-            textSize = 15f
-            setTextColor(COLOR_PRIMARY)
-            setPadding(dp(4), dp(8), 0, dp(8))
-        }
-        fun sectionTitle(text: String, summary: String = "") = TextView(this).apply {
-            tag = "section:$text"
-            this.text = text
-            // summary shown on the folded header (design p3): 不展开
-            // 也知道配了什么. Stored in contentDescription, rendered
-            // by the fold logic below.
-            contentDescription = summary
-            textSize = 15f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(COLOR_PRIMARY)
-            background = rounded(COLOR_CARD, dp(16))
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(8) }
-        }
-
         // ---- header: title + overflow (⋮) to app settings / log ----
         val headerBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -252,23 +229,28 @@ class CloudSettingsActivity : Activity() {
             addView(taskListView)
         })
 
-        // ---- settings live in a bottom drawer, off the main page ----
+        // ---- settings drawer: design draft p3 sheet, exact ----
+        // Sheet #F7FAF8, top radius28, handle 42x5, title 18 +
+        // close ✕, cloud page peeks above (dialog height 88%).
+        // Groups are independent white cards; 连接与配对 expanded by
+        // default, others folded with right-side status summary.
+        val sheetColor = c("#F7FAF8", "#18211D")
         val settingsRoot = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedTop(COLOR_BG, dp(28))
-            setPadding(pad, dp(10), pad, pad * 2)
+            background = roundedTop(sheetColor, dp(28))
+            setPadding(dp(14), dp(10), dp(14), dp(14))
         }
-        // grab handle
         settingsRoot.addView(View(this).apply {
-            background = rounded(COLOR_GRAY_BG, dp(999))
-            layoutParams = LinearLayout.LayoutParams(dp(40), dp(4)).apply {
+            background = rounded(c("#C3CFC9", "#2B3A34"), dp(999))
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(5)).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
-                bottomMargin = dp(6)
+                bottomMargin = dp(8)
             }
         })
         val drawerHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), 0, 0, dp(8))
         }
         drawerHeader.addView(TextView(this).apply {
             text = "云控设置"
@@ -280,205 +262,347 @@ class CloudSettingsActivity : Activity() {
             )
         })
         drawerHeader.addView(Button(this).apply {
-            text = "关闭"
-            textSize = 14f
+            text = "✕"
+            textSize = 16f
+            contentDescription = "关闭云控设置"
             setTextColor(COLOR_SECONDARY)
-            background = rounded(COLOR_INPUT_BG, dp(999))
-            setPadding(dp(16), dp(6), dp(16), dp(6))
-            minHeight = 0
-            minimumHeight = 0
+            background = null
+            setPadding(dp(12), dp(4), dp(4), dp(4))
+            minHeight = dp(40)
+            minimumHeight = dp(40)
             setOnClickListener { settingsDialog?.dismiss() }
         })
         settingsRoot.addView(drawerHeader)
-        // From here on, "root" additions for settings go to the drawer.
 
         val settings = CloudSettings.loadEffective(this)
         val preset = CloudSettings.loadPreset(this)
         val user = CloudSettings.loadUser(this)
-        settingsRoot.addView(label(
-            when {
-                user != null -> "当前设置来源：本机保存（覆盖打包预设）"
-                preset != null -> "当前设置来源：打包预设（修改保存后以本机为准）"
-                else -> "尚未配置：填写中控地址后连接"
-            } + "\n设备唯一编号：" + CloudSettings.hardwareId(this) + "\n应用连接 ID：" + CloudSettings.deviceId(this),
-        ))
 
-        settingsRoot.addView(sectionTitle("连接与配对", "地址 + 配对码"))
-        settingsRoot.addView(label("中控地址（手机端发起连接）"))
-        serverUrlInput = input("ws://172.16.100.211:8766").apply {
-            setText(settings.serverUrl)
-        }
-        settingsRoot.addView(serverUrlInput)
-
-        val pairedOwner = CloudSettings.pairedOwner(this)
-        val hasDeviceToken = CloudSettings.loadDeviceToken(this).isNotEmpty()
-        settingsRoot.addView(label(
-            if (hasDeviceToken) {
-                "已配对" + (if (pairedOwner.isNotEmpty()) "（用户 $pairedOwner）" else "") +
-                    "，设备 token 自动续期，无需再填配对码"
-            } else {
-                "未配对：在中控面板生成配对码后填入"
-            },
-        ))
-        settingsRoot.addView(label("配对码（首次配对/换用户后台时填）"))
-        pairingInput = input("如 AB3K9XYZ").apply { setText(settings.pairingCode) }
-        settingsRoot.addView(pairingInput)
-        settingsRoot.addView(Button(this).apply {
-            text = "重新配对（清除本机设备 token）"
-            background = rounded(COLOR_INPUT_BG, dp(14))
-            setTextColor(COLOR_PRIMARY)
-            setOnClickListener {
-                CloudSettings.clearDeviceToken(this@CloudSettingsActivity)
-                pairingInput.setText("")
-                Toast.makeText(
-                    this@CloudSettingsActivity,
-                    "已清除，填新地址+配对码后保存并连接",
-                    Toast.LENGTH_SHORT,
-                ).show()
-            }
-        })
-
-        settingsRoot.addView(label("高级：旧共享 Token（可空，兼容旧方式）"))
-        tokenInput = input("token").apply { setText(settings.token) }
-        settingsRoot.addView(tokenInput)
-
-        settingsRoot.addView(sectionTitle("设备标识", "名称 · 分组 · 编号"))
-        settingsRoot.addView(label("设备名（可空，默认型号+后缀）"))
-        deviceNameInput = input(CloudSettings.defaultDeviceName(this)).apply {
-            setText(settings.deviceName)
-        }
-        settingsRoot.addView(deviceNameInput)
-
-        settingsRoot.addView(label("分组（可空，如 douyin-a）"))
-        groupInput = input("group").apply { setText(settings.group) }
-        settingsRoot.addView(groupInput)
-
-        settingsRoot.addView(sectionTitle("自动连接与保活", "心跳 5 秒 · 前台保活"))
-        settingsRoot.addView(label("心跳间隔 ms（5000–120000，默认 5000）"))
-        heartbeatInput = input("5000").apply {
-            setText(settings.heartbeatMs.toString())
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER
-        }
-        settingsRoot.addView(heartbeatInput)
-
-        autoStartCheck = check("应用启动自动连接").apply { isChecked = settings.autoStart }
-        settingsRoot.addView(autoStartCheck)
-        bootStartCheck = check("开机自动连接（首次安装需手动打开一次应用）").apply {
-            isChecked = settings.bootStart
-        }
-        settingsRoot.addView(bootStartCheck)
-        foregroundCheck = check("前台服务保活（常驻通知，推荐）").apply {
-            isChecked = settings.foregroundService
-        }
-        settingsRoot.addView(foregroundCheck)
-
-        settingsRoot.addView(sectionTitle("权限", "截图 · 电池白名单"))
-        settingsRoot.addView(Button(this).apply {
-            text = "申请截图权限（下发截图脚本前预授权）"
-            background = rounded(COLOR_INPUT_BG, dp(14))
-            setTextColor(COLOR_PRIMARY)
-            setOnClickListener { requestScreenCapturePermission() }
-        })
-
-        settingsRoot.addView(Button(this).apply {
-            text = "忽略电池优化（长驻推荐）"
-            background = rounded(COLOR_INPUT_BG, dp(14))
-            setTextColor(COLOR_PRIMARY)
-            setOnClickListener { requestIgnoreBatteryOptimizations() }
-        })
-
-        settingsRoot.addView(sectionTitle("HID 连接", "USB / WS / 蓝牙"))
-        settingsRoot.addView(label("USB App 通道 / WS 远程 / 蓝牙 BLE 三种模式，同一时刻一条通道；脚本可双通道故障转移"))
-        settingsRoot.addView(Button(this).apply {
-            text = "HID 连接设置"
-            background = rounded(COLOR_INPUT_BG, dp(14))
-            setTextColor(COLOR_PRIMARY)
-            setOnClickListener {
-                settingsDialog?.dismiss()
-                openInrtPage("org.autojs.autojs.runtime.api.modules.feature.HidConnectionActivity")
-            }
-        })
-
-        settingsRoot.addView(sectionTitle("输入法", "26 / 9 键 · 剪贴板 · 脚本模式"))
-        settingsRoot.addView(label("双模式输入法需开启并设为默认，脚本模式不弹键盘"))
-        settingsRoot.addView(Button(this).apply {
-            text = "输入法设置"
-            background = rounded(COLOR_INPUT_BG, dp(14))
-            setTextColor(COLOR_PRIMARY)
-            setOnClickListener {
-                settingsDialog?.dismiss()
-                openInrtPage("org.autojs.autojs.runtime.api.modules.feature.ImeSettingsActivity")
-            }
-        })
-
-        settingsRoot.addView(sectionTitle("其他", "应用设置 · 日志"))
-        settingsRoot.addView(Button(this).apply {
-            text = "应用设置"
-            background = rounded(COLOR_INPUT_BG, dp(14))
-            setTextColor(COLOR_PRIMARY)
-            setOnClickListener {
-                settingsDialog?.dismiss()
-                openInrtPage("org.autojs.autojs.inrt.SettingsActivity")
-            }
-        })
-        settingsRoot.addView(Button(this).apply {
-            text = "日志"
-            background = rounded(COLOR_INPUT_BG, dp(14))
-            setTextColor(COLOR_PRIMARY)
-            setOnClickListener {
-                settingsDialog?.dismiss()
-                openInrtPage("org.autojs.autojs.inrt.LogActivity")
-            }
-        })
-
-        settingsRoot.addView(label(
-            "说明：连接后中控可下发 JS 任务在本机串行执行；" +
-                "手动断开后自动/开机连接暂停，直到再次手动连接。",
-        ))
-
-        // 一级菜单(类型)默认折叠: 点标题展开/收起二级内容;
-        // 连接与配对默认展开(最常用), 其余默认折叠不全部展开.
-        run {
-            var currentTitle: TextView? = null
-            var currentGroup = mutableListOf<View>()
-            fun flush() {
-                val title = currentTitle ?: return
-                val group = currentGroup.toList()
-                val expandedDefault = (title.tag as? String)?.contains("连接与配对") == true
-                var expanded = expandedDefault
-                fun render() {
-                    val base = (title.tag as String).removePrefix("section:")
-                    val summary = title.contentDescription?.toString().orEmpty()
-                    title.text = (if (expanded) "▾ " else "▸ ") + base +
-                        if (!expanded && summary.isNotEmpty()) "    $summary" else ""
-                    group.forEach { it.visibility = if (expanded) View.VISIBLE else View.GONE }
+        // Field (design .field): white, 1.5dp #CCD8D2 border,
+        // radius14, padding 9/13, 11px teal bold label above value.
+        fun field(labelText: String, edit: EditText, mono: Boolean = false) =
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    setColor(COLOR_CARD)
+                    cornerRadius = dp(14).toFloat()
+                    setStroke((dp(3) / 2).coerceAtLeast(1), c("#CCD8D2", "#2B3A34"))
                 }
-                title.setOnClickListener { expanded = !expanded; render() }
-                render()
+                setPadding(dp(13), dp(9), dp(13), dp(9))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dp(8) }
+                addView(TextView(this@CloudSettingsActivity).apply {
+                    text = labelText
+                    textSize = 11f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(COLOR_ACCENT)
+                })
+                edit.apply {
+                    background = null
+                    setPadding(0, dp(2), 0, 0)
+                    textSize = if (mono) 13f else 14.5f
+                    typeface = if (mono) Typeface.MONOSPACE else Typeface.DEFAULT_BOLD
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    )
+                }
+                addView(edit)
             }
-            for (i in 0 until settingsRoot.childCount) {
-                val child = settingsRoot.getChildAt(i)
-                val tag = child.tag as? String
-                if (tag != null && tag.startsWith("section:")) {
-                    flush()
-                    currentTitle = child as TextView
-                    currentGroup = mutableListOf()
-                } else if (currentTitle != null) {
-                    currentGroup.add(child)
+        fun switchRow(title: String, desc: String, sw: Switch) =
+            LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(2), dp(9), dp(2), dp(9))
+                addView(LinearLayout(this@CloudSettingsActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
+                    )
+                    addView(TextView(this@CloudSettingsActivity).apply {
+                        text = title; textSize = 14.5f
+                        setTextColor(COLOR_PRIMARY)
+                    })
+                    addView(TextView(this@CloudSettingsActivity).apply {
+                        text = desc; textSize = 11.5f
+                        setTextColor(COLOR_HINT)
+                        setPadding(0, dp(2), 0, 0)
+                    })
+                })
+                sw.apply {
+                    // Teal switch #14746A (design .switch.on).
+                    thumbTintList = android.content.res.ColorStateList.valueOf(
+                        Color.WHITE)
+                    trackTintList = android.content.res.ColorStateList(
+                        arrayOf(
+                            intArrayOf(android.R.attr.state_checked),
+                            intArrayOf(),
+                        ),
+                        intArrayOf(
+                            Color.parseColor("#14746A"),
+                            Color.parseColor("#C3CFC9"),
+                        ),
+                    )
+                }
+                addView(sw)
+            }
+        fun drawerButton(text: String) = Button(this).apply {
+            this.text = text
+            textSize = 14f
+            background = rounded(COLOR_INPUT_BG, dp(14))
+            setTextColor(COLOR_PRIMARY)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) }
+        }
+
+        // Group card builder: header (title + summary/tag + chevron)
+        // + collapsible body. First group radius18, others radius16,
+        // border #DDE5E0, header padding 11/14 (design .group/.fold).
+        fun group(
+            title: String,
+            summary: String,
+            summaryColor: Int = COLOR_SECONDARY,
+            expandedDefault: Boolean = false,
+            tag: Boolean = false,
+            body: LinearLayout.() -> Unit,
+        ) {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    setColor(COLOR_CARD)
+                    cornerRadius = dp(if (expandedDefault) 18 else 16).toFloat()
+                    setStroke(dp(1), COLOR_OUTLINE)
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { bottomMargin = dp(8) }
+            }
+            val bodyView = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), 0, dp(14), dp(12))
+                visibility = if (expandedDefault) View.VISIBLE else View.GONE
+            }
+            bodyView.body()
+            val chevron = TextView(this).apply {
+                text = if (expandedDefault) "▾" else "›"
+                textSize = 16f
+                setTextColor(COLOR_HINT)
+                setPadding(dp(8), 0, 0, 0)
+            }
+            val summaryView = TextView(this).apply {
+                text = summary
+                textSize = 12f
+                if (tag) {
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(COLOR_GREEN)
+                    background = rounded(COLOR_GREEN_BG, dp(999))
+                    setPadding(dp(8), dp(2), dp(8), dp(2))
+                    drawerConnTag = this
+                } else {
+                    setTextColor(summaryColor)
                 }
             }
-            flush()
+            var expanded = expandedDefault
+            val header = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(14), dp(11), dp(14), dp(11))
+                isClickable = true
+                isFocusable = true
+                contentDescription = "$title，$summary"
+                addView(TextView(this@CloudSettingsActivity).apply {
+                    text = title
+                    textSize = 14.5f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(COLOR_PRIMARY)
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
+                    )
+                })
+                addView(summaryView)
+                addView(chevron)
+                setOnClickListener {
+                    expanded = !expanded
+                    bodyView.visibility = if (expanded) View.VISIBLE else View.GONE
+                    chevron.text = if (expanded) "▾" else "›"
+                }
+            }
+            card.addView(header)
+            card.addView(bodyView)
+            settingsRoot.addView(card)
         }
 
-        // 常驻底部操作栏: 保存并连接/断开不进折叠分组、不随滚动,
-        // 键盘弹起时抽屉 resize 后仍贴底可见, 填完配对码直接点.
+        // ---- 连接与配对 (default expanded, design p3 first group) ----
+        group(
+            "连接与配对",
+            if (CloudRuntime.isConnected) "已连接" else "未连接",
+            expandedDefault = true, tag = true,
+        ) {
+            serverUrlInput = input("ws://172.16.100.211:8766").apply {
+                setText(settings.serverUrl)
+            }
+            addView(field("服务器地址", serverUrlInput, mono = true))
+            val pairedOwner = CloudSettings.pairedOwner(this@CloudSettingsActivity)
+            val hasDeviceToken =
+                CloudSettings.loadDeviceToken(this@CloudSettingsActivity).isNotEmpty()
+            addView(label(
+                if (hasDeviceToken) {
+                    "已配对" + (if (pairedOwner.isNotEmpty()) "（用户 $pairedOwner）" else "") +
+                        "，设备 token 自动续期，无需再填配对码"
+                } else {
+                    "未配对：在中控面板生成配对码后填入"
+                },
+            ))
+            // grid2: 配对码 + 设备名称双列
+            pairingInput = input("如 AB3K9XYZ").apply { setText(settings.pairingCode) }
+            deviceNameInput = input(
+                CloudSettings.defaultDeviceName(this@CloudSettingsActivity),
+            ).apply { setText(settings.deviceName) }
+            addView(LinearLayout(this@CloudSettingsActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(field("配对码", pairingInput, mono = true).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
+                    ).apply { topMargin = dp(8); marginEnd = dp(8) }
+                })
+                addView(field("设备名称", deviceNameInput).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
+                    ).apply { topMargin = dp(8) }
+                })
+            })
+            autoStartCheck = Switch(this@CloudSettingsActivity).apply {
+                isChecked = settings.autoStart
+            }
+            addView(switchRow("自动连接", "打开应用 / 断线后自动重连", autoStartCheck))
+            bootStartCheck = Switch(this@CloudSettingsActivity).apply {
+                isChecked = settings.bootStart
+            }
+            addView(switchRow(
+                "开机自启", "重启后自动上线（需自启动权限，首次需手动打开一次应用）",
+                bootStartCheck,
+            ))
+            addView(drawerButton("重新配对（清除本机设备 token）").apply {
+                setOnClickListener {
+                    CloudSettings.clearDeviceToken(this@CloudSettingsActivity)
+                    pairingInput.setText("")
+                    Toast.makeText(
+                        this@CloudSettingsActivity,
+                        "已清除，填新地址+配对码后保存并连接",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            })
+            tokenInput = input("token").apply { setText(settings.token) }
+            addView(field("高级：旧共享 Token（可空）", tokenInput, mono = true))
+        }
+
+        group("任务与下发", "任务列表 · 远程停止开") {
+            addView(label(
+                "连接后中控可下发 JS 任务在本机串行执行，任务列表在云控页，" +
+                    "面板可远程停止；手动断开后自动/开机连接暂停，直到再次手动连接。",
+            ))
+        }
+
+        group("HID 控制通道", "USB 优先 · WS 备用") {
+            addView(label(
+                "USB App 通道 / WS 远程 / 蓝牙 BLE 三种模式，同一时刻一条通道；" +
+                    "脚本可双通道故障转移（USB 优先、WS 备用）。",
+            ))
+            addView(drawerButton("HID 连接设置").apply {
+                setOnClickListener {
+                    settingsDialog?.dismiss()
+                    openInrtPage(
+                        "org.autojs.autojs.runtime.api.modules.feature.HidConnectionActivity",
+                    )
+                }
+            })
+        }
+
+        val captureGranted = ScreenCapturePreauth.isGranted()
+        group(
+            "截图与权限",
+            if (captureGranted) "截图已授权" else "截图待授权",
+            summaryColor = if (captureGranted) COLOR_GREEN
+                else Color.parseColor("#B7791F"),
+        ) {
+            addView(drawerButton("申请截图权限（下发截图脚本前预授权）").apply {
+                setOnClickListener { requestScreenCapturePermission() }
+            })
+            addView(drawerButton("忽略电池优化（长驻推荐）").apply {
+                setOnClickListener { requestIgnoreBatteryOptimizations() }
+            })
+            foregroundCheck = Switch(this@CloudSettingsActivity).apply {
+                isChecked = settings.foregroundService
+            }
+            addView(switchRow("前台服务保活", "常驻通知，推荐开启", foregroundCheck))
+        }
+
+        group(
+            "日志与心跳",
+            "心跳 ${settings.heartbeatMs / 1000} 秒 · 中文日志",
+        ) {
+            heartbeatInput = input("5000").apply {
+                setText(settings.heartbeatMs.toString())
+                inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            }
+            addView(field("心跳间隔 ms（5000–120000）", heartbeatInput, mono = true))
+            addView(drawerButton("日志").apply {
+                setOnClickListener {
+                    settingsDialog?.dismiss()
+                    openInrtPage("org.autojs.autojs.inrt.LogActivity")
+                }
+            })
+        }
+
+        group(
+            "高级",
+            "设备编号 …" + CloudSettings.hardwareId(this).takeLast(4),
+        ) {
+            addView(label(
+                when {
+                    user != null -> "当前设置来源：本机保存（覆盖打包预设）"
+                    preset != null -> "当前设置来源：打包预设（修改保存后以本机为准）"
+                    else -> "尚未配置：填写中控地址后连接"
+                } + "\n设备唯一编号：" + CloudSettings.hardwareId(this@CloudSettingsActivity) +
+                    "\n应用连接 ID：" + CloudSettings.deviceId(this@CloudSettingsActivity),
+            ))
+            groupInput = input("group").apply { setText(settings.group) }
+            addView(field("分组（可空，如 douyin-a）", groupInput))
+            addView(label("双模式输入法需开启并设为默认，脚本模式不弹键盘"))
+            addView(drawerButton("输入法设置").apply {
+                setOnClickListener {
+                    settingsDialog?.dismiss()
+                    openInrtPage(
+                        "org.autojs.autojs.runtime.api.modules.feature.ImeSettingsActivity",
+                    )
+                }
+            })
+            addView(drawerButton("应用设置").apply {
+                setOnClickListener {
+                    settingsDialog?.dismiss()
+                    openInrtPage("org.autojs.autojs.inrt.SettingsActivity")
+                }
+            })
+        }
+
+        // 常驻底部按钮行 (design p3): 左断开连接白底红字红边
+        // flex .62, 右保存并连接青绿实心 flex 1, 间距 9. 不进折叠,
+        // 键盘弹起 resize 后仍贴底可见.
         connectButton = Button(this).apply {
             text = "保存并连接"
-            textSize = 16f
+            textSize = 14.5f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
-            background = rounded(COLOR_ACCENT, dp(999))
-            setPadding(0, dp(14), 0, dp(14))
+            background = rounded(Color.parseColor("#14746A"), dp(999))
+            setPadding(0, dp(12), 0, dp(12))
             layoutParams = LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f,
             )
@@ -487,23 +611,30 @@ class CloudSettingsActivity : Activity() {
         val drawerFooter = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(COLOR_CARD)
-            setPadding(pad, dp(10), pad, dp(14))
-            addView(connectButton)
+            setBackgroundColor(c("#F7FAF8", "#18211D"))
+            setPadding(dp(14), dp(8), dp(14), dp(14))
             addView(Button(this@CloudSettingsActivity).apply {
                 text = "断开连接"
-                background = rounded(COLOR_RED_BG, dp(999))
-                setTextColor(COLOR_RED)
-                setPadding(dp(18), dp(14), dp(18), dp(14))
+                textSize = 14.5f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.parseColor("#B3403A"))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    setColor(COLOR_CARD)
+                    cornerRadius = dp(999).toFloat()
+                    setStroke((dp(3) / 2).coerceAtLeast(1),
+                        Color.parseColor("#E3B8B4"))
+                }
+                setPadding(0, dp(12), 0, dp(12))
                 layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                ).apply { leftMargin = dp(10) }
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.62f,
+                ).apply { marginEnd = dp(9) }
                 setOnClickListener {
                     CloudRuntime.disconnect(this@CloudSettingsActivity)
                     refreshStatus()
                 }
             })
+            addView(connectButton)
         }
         settingsDrawerView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -911,6 +1042,7 @@ class CloudSettingsActivity : Activity() {
     }
 
     private fun showSettingsDrawer() {
+        drawerConnTag?.text = if (CloudRuntime.isConnected) "已连接" else "未连接"
         val dialog = settingsDialog ?: Dialog(this).also {
             it.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
             settingsDialog = it
