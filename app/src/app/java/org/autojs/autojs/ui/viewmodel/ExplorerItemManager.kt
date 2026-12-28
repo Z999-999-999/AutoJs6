@@ -6,6 +6,7 @@ import org.autojs.autojs.core.pref.store.SettingsStores
 import org.autojs.autojs.core.pref.store.set
 import org.autojs.autojs.model.explorer.ExplorerItem
 import org.autojs.autojs.model.explorer.ExplorerPage
+import org.autojs.autojs.model.explorer.ExplorerSamplePage
 import org.autojs.autojs.model.explorer.ExplorerSorter
 import org.autojs.autojs6.R
 
@@ -75,7 +76,11 @@ class ExplorerItemManager(private val mContext: Context) {
 
     fun insertAtFront(item: ExplorerItem) {
         if (item is ExplorerPage) {
-            mDirItems.add(0, item)
+            // New folders/projects go right below the pinned sample folder (示例代码),
+            // never above it. zh-CN: 新建文件夹/项目插在置顶的示例代码下方, 不越过它.
+            val pinnedAtFront = mDirItems.firstOrNull().let { it is ExplorerSamplePage && it.isRoot }
+            val itemIsPinned = item is ExplorerSamplePage && item.isRoot
+            mDirItems.add(if (pinnedAtFront && !itemIsPinned) 1 else 0, item)
         } else {
             mFileItems.add(0, item)
         }
