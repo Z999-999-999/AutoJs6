@@ -1,5 +1,6 @@
 @file:Suppress("SpellCheckingInspection", "AvoidApplyPluginMethod")
 
+import com.android.build.api.artifact.ArtifactTransformationRequest
 import com.android.build.api.artifact.SingleArtifact
 import com.android.build.api.variant.FilterConfiguration
 import org.autojs.build.alignment.ElfLoadAlignment
@@ -757,14 +758,18 @@ abstract class PackageBuiltInRuntimeKitTask : DefaultTask() {
 // builder instead of silently shipping without native libraries.
 abstract class SlimBuiltInTemplateAbiTask : DefaultTask() {
 
-    // SingleArtifact.APK is a ContainsMany artifact: the transform
-    // receives every split APK file and writes the transformed set.
-    @get:InputFiles
+    // SingleArtifact.APK is a ContainsMany artifact: wired with
+    // toTransformMany, the transformation request submits each split
+    // APK for rewriting and maintains the output metadata.
+    @get:InputDirectory
     @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val inputApks: ListProperty<RegularFile>
+    abstract val inputApkDirectory: DirectoryProperty
 
     @get:OutputDirectory
     abstract val outputApkDirectory: DirectoryProperty
+
+    @get:Internal
+    abstract val transformationRequest: Property<ArtifactTransformationRequest>
 
     @get:Internal
     abstract val sdkDirectory: DirectoryProperty
@@ -787,11 +792,9 @@ abstract class SlimBuiltInTemplateAbiTask : DefaultTask() {
     @TaskAction
     fun slim() {
         val outputDir = outputApkDirectory.get().asFile
-        outputDir.deleteRecursively()
         outputDir.mkdirs()
-        val files = inputApks.get().map { it.asFile }
-        require(files.isNotEmpty()) { "No APKs to slim" }
-        files.forEach { file ->
+        transformationRequest.get().submit(this) { builtArtifact ->
+            val file = File(builtArtifact.outputFile)
             val target = outputDir.resolve(file.name)
             val abi = knownAbis.firstOrNull {
                 file.name.contains("-$it.") || file.name.contains("-$it-")
@@ -801,6 +804,7 @@ abstract class SlimBuiltInTemplateAbiTask : DefaultTask() {
             } else {
                 slimSplitApk(file, target, abi)
             }
+            target
         }
     }
 
@@ -1142,12 +1146,15 @@ androidComponents {
                 hostSigningKeyPassword?.let { signingKeyPassword.set(it) }
                 description = "Slims the embedded Runtime Kit templates of each ABI split APK to that ABI"
             }
-            variant.artifacts.use(slimBuiltInTemplateAbi)
-                .wiredWithFiles(
-                    SlimBuiltInTemplateAbiTask::inputApks,
+            val slimTransformationRequest = variant.artifacts.use(slimBuiltInTemplateAbi)
+                .wiredWithDirectories(
+                    SlimBuiltInTemplateAbiTask::inputApkDirectory,
                     SlimBuiltInTemplateAbiTask::outputApkDirectory,
                 )
-                .toTransform(SingleArtifact.APK)
+                .toTransformMany(SingleArtifact.APK)
+            slimBuiltInTemplateAbi.configure {
+                transformationRequest.set(slimTransformationRequest)
+            }
         }
     }
 }
