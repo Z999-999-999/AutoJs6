@@ -757,9 +757,11 @@ abstract class PackageBuiltInRuntimeKitTask : DefaultTask() {
 // builder instead of silently shipping without native libraries.
 abstract class SlimBuiltInTemplateAbiTask : DefaultTask() {
 
-    @get:InputDirectory
+    // SingleArtifact.APK is a ContainsMany artifact: the transform
+    // receives every split APK file and writes the transformed set.
+    @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val inputApkDirectory: DirectoryProperty
+    abstract val inputApks: ListProperty<RegularFile>
 
     @get:OutputDirectory
     abstract val outputApkDirectory: DirectoryProperty
@@ -784,22 +786,15 @@ abstract class SlimBuiltInTemplateAbiTask : DefaultTask() {
 
     @TaskAction
     fun slim() {
-        val inputDir = inputApkDirectory.get().asFile
         val outputDir = outputApkDirectory.get().asFile
         outputDir.deleteRecursively()
         outputDir.mkdirs()
-        val files = inputDir.walkTopDown().filter { it.isFile }.toList()
-        require(files.any { it.extension.equals("apk", ignoreCase = true) }) {
-            "No APKs to slim under $inputDir"
-        }
+        val files = inputApks.get().map { it.asFile }
+        require(files.isNotEmpty()) { "No APKs to slim" }
         files.forEach { file ->
-            val relative = file.relativeTo(inputDir).path
-            val target = outputDir.resolve(relative)
-            target.parentFile.mkdirs()
-            val abi = if (file.extension.equals("apk", ignoreCase = true)) {
-                knownAbis.firstOrNull { file.name.contains("-$it.") || file.name.contains("-$it-") }
-            } else {
-                null
+            val target = outputDir.resolve(file.name)
+            val abi = knownAbis.firstOrNull {
+                file.name.contains("-$it.") || file.name.contains("-$it-")
             }
             if (abi == null) {
                 file.copyTo(target, overwrite = true)
@@ -1148,8 +1143,8 @@ androidComponents {
                 description = "Slims the embedded Runtime Kit templates of each ABI split APK to that ABI"
             }
             variant.artifacts.use(slimBuiltInTemplateAbi)
-                .wiredWithDirectories(
-                    SlimBuiltInTemplateAbiTask::inputApkDirectory,
+                .wiredWithFiles(
+                    SlimBuiltInTemplateAbiTask::inputApks,
                     SlimBuiltInTemplateAbiTask::outputApkDirectory,
                 )
                 .toTransform(SingleArtifact.APK)
