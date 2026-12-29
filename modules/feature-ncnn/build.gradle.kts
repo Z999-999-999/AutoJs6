@@ -11,10 +11,11 @@ plugins {
 // NCNN headers / static library are NOT vendored in this repository (no
 // binaries in git). The pinned official release below is fetched at build
 // time into the Gradle user home (never into the repo), SHA256-verified,
-// and only its arm64-v8a subtree is unpacked; see
+// and its four shipped-ABI subtrees are unpacked; see
 // modules/feature-ncnn/README.md and NCNN.lock.
 //
-// Pinned: ncnn-20261020-android-vulkan.zip (arm64-v8a, static, Vulkan)
+// Pinned: ncnn-20261020-android-vulkan.zip (static, Vulkan; the zip also
+// carries riscv64, which the app splits do not ship)
 // URL: https://github.com/Tencent/ncnn/releases/download/20261020/ncnn-20261020-android-vulkan.zip
 // SHA256 (recorded 2026-12-20 at first download; upstream publishes none):
 //   6e0c5f9b397faf32b923de2ef6210af9bf375851869dceff06a8005331981086
@@ -44,9 +45,13 @@ val ncnnSha256 =
 val ncnnCacheDir = File(gradle.gradleUserHomeDir, "autojs-ncnn/$ncnnVersion")
 val ncnnFetchedRoot = File(ncnnCacheDir, ncnnPackage)
 
+// ABIs the app splits ship (app/build.gradle.kts splits.abi); NCNN must
+// cover all of them so OCR/YOLO work in every split, not only arm64.
+val ncnnAbis = listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+
 fun ncnnRootHasLib(root: String?): Boolean =
     !root.isNullOrBlank() && (
-        File(root, "arm64-v8a/lib/libncnn.a").isFile ||
+        ncnnAbis.all { File(root, "$it/lib/libncnn.a").isFile } ||
             File(root, "lib/libncnn.a").isFile
         )
 
@@ -93,7 +98,7 @@ if (ncnnRequired && ncnnExplicitRoot != null && !ncnnRootHasLib(ncnnExplicitRoot
 // already-fetched root exists, and is a no-op once libncnn.a is in place.
 val fetchNcnn by tasks.registering {
     group = "build"
-    description = "Fetch pinned NCNN $ncnnVersion (arm64-v8a) with SHA256 verification"
+    description = "Fetch pinned NCNN $ncnnVersion ($ncnnAbis) with SHA256 verification"
     onlyIf {
         ncnnFetchEnabled && ncnnExplicitRoot == null &&
             !ncnnRootHasLib(ncnnFetchedRoot.path)
@@ -129,12 +134,12 @@ val fetchNcnn by tasks.registering {
             "NCNN zip SHA256 mismatch: expected $ncnnSha256, got " +
                 "$actualSha256 for $zipFile (delete it and rebuild to retry)"
         }
-        // Unpack only the arm64-v8a subtree; guard against zip-slip.
-        val prefix = "$ncnnPackage/arm64-v8a/"
+        // Unpack the shipped-ABI subtrees; guard against zip-slip.
+        val prefixes = ncnnAbis.map { "$ncnnPackage/$it/" }
         ZipInputStream(zipFile.inputStream()).use { zip ->
             var entry = zip.nextEntry
             while (entry != null) {
-                if (entry.name.startsWith(prefix) && !entry.isDirectory) {
+                if (prefixes.any { entry.name.startsWith(it) } && !entry.isDirectory) {
                     val target = File(ncnnCacheDir, entry.name)
                     check(
                         target.canonicalPath.startsWith(
@@ -147,17 +152,19 @@ val fetchNcnn by tasks.registering {
                 entry = zip.nextEntry
             }
         }
-        val platformH = File(ncnnFetchedRoot, "arm64-v8a/include/ncnn/platform.h")
-        check(File(ncnnFetchedRoot, "arm64-v8a/include/ncnn/net.h").isFile) {
-            "NCNN fetch incomplete: net.h missing under $ncnnFetchedRoot"
+        ncnnAbis.forEach { abi ->
+            val platformH = File(ncnnFetchedRoot, "$abi/include/ncnn/platform.h")
+            check(File(ncnnFetchedRoot, "$abi/include/ncnn/net.h").isFile) {
+                "NCNN fetch incomplete: $abi net.h missing under $ncnnFetchedRoot"
+            }
+            check(File(ncnnFetchedRoot, "$abi/lib/libncnn.a").isFile) {
+                "NCNN fetch incomplete: $abi libncnn.a missing under $ncnnFetchedRoot"
+            }
+            check(
+                platformH.isFile &&
+                    platformH.readText().contains("#define NCNN_VULKAN 1")
+            ) { "Fetched NCNN is not Vulkan-enabled: $platformH" }
         }
-        check(ncnnRootHasLib(ncnnFetchedRoot.path)) {
-            "NCNN fetch incomplete: libncnn.a missing under $ncnnFetchedRoot"
-        }
-        check(
-            platformH.isFile &&
-                platformH.readText().contains("#define NCNN_VULKAN 1")
-        ) { "Fetched NCNN is not Vulkan-enabled: $platformH" }
         logger.lifecycle("NCNN $ncnnVersion ready at $ncnnFetchedRoot")
     }
 }
@@ -171,9 +178,9 @@ val fetchNcnn by tasks.registering {
 // libautojs_ncnn.so from a pre-NCNN build and the fetched library was
 // never linked, even though fetchNcnn itself ran.
 val ncnnLibCandidates: List<File> = listOfNotNull(
-    ncnnRoot?.let { File(it, "arm64-v8a/lib/libncnn.a") },
-    ncnnRoot?.let { File(it, "lib/libncnn.a") },
-)
+    ncnnRoot?.let { root -> ncnnAbis.map { File(root, "$it/lib/libncnn.a") } },
+    ncnnRoot?.let { listOf(File(it, "lib/libncnn.a")) },
+).flatten()
 // externalNativeBuildClean* must be excluded everywhere below: AGP gives
 // those tasks destroyables, and Gradle rejects a task that defines both
 // inputs and destroyables ("has both inputs and destroyables defined"),
@@ -274,12 +281,11 @@ android {
     defaultConfig {
         minSdk = versions.sdkVersionMin
 
-        // NCNN is only shipped for arm64-v8a: it keeps the single-APK size
-        // down and matches the Auto CPU/Vulkan performance target. Devices
-        // without arm64 get the graceful "native library unavailable" error
-        // from NcnnRuntime instead of a crash.
+        // NCNN ships for every ABI the app splits ship, so OCR/YOLO work
+        // in the armeabi-v7a/x86/x86_64 splits and the universal APK too,
+        // not only arm64-v8a (maintainer decision 2026-12-29).
         ndk {
-            abiFilters += "arm64-v8a"
+            abiFilters += ncnnAbis
         }
 
         externalNativeBuild {

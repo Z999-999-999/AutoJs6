@@ -6,8 +6,8 @@ selected at development/packaging time; scripts always see the same API
 surface and get a clear `FEATURE_NOT_INCLUDED` / "NCNN native library
 unavailable" error instead of a missing-symbol crash.
 
-- ABI: `arm64-v8a` only (keeps APK size down; matches the Auto CPU/Vulkan
-  performance target).
+- ABI: all four the app splits ship (`arm64-v8a`, `armeabi-v7a`, `x86`,
+  `x86_64`), so OCR/YOLO work in every split and the universal APK.
 - Kotlin API: `org.autojs.feature.ncnn.NcnnRuntime`
   (`load(param, bin, options)` / `forward(...)` / `release()` /
   `lastError()`), implemented by `NativeNcnnRuntime` over JNI.
@@ -28,7 +28,7 @@ and checksum stay auditable and the repository stays small.
 | --- | --- |
 | Source | https://github.com/Tencent/ncnn/releases |
 | Package | `ncnn-20261020-android-vulkan.zip` |
-| Version | `20261020` (latest stable release as of 2026-12-20; built with android-ndk-r30, includes arm64-v8a) |
+| Version | `20261020` (latest stable release as of 2026-12-20; built with android-ndk-r30, includes arm64-v8a/armeabi-v7a/x86/x86_64/riscv64) |
 | SHA256 of zip | `6e0c5f9b397faf32b923de2ef6210af9bf375851869dceff06a8005331981086` (recorded 2026-12-20 at first download; upstream does not publish one — see `NCNN.lock`) |
 | License | BSD-3-Clause (keep the upstream `LICENSE.txt` with the unpacked release) |
 
@@ -42,7 +42,7 @@ same commit that first builds against it.
 
 Normally nothing to do: `build.gradle.kts` auto-fetches the pinned zip
 into `<gradle user home>/autojs-ncnn/20261020/` the first time the native
-build runs, verifies the SHA256 above, and unpacks only `arm64-v8a/`.
+build runs, verifies the SHA256 above, and unpacks the four shipped-ABI subtrees.
 Disable with `-Pautojs.ncnn.fetch=false` (offline/stub builds), or fetch
 manually with `scripts/fetch-ncnn.sh` (same pin, same checksum).
 

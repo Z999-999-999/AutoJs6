@@ -9,11 +9,14 @@ DEST="${1:-${GRADLE_USER_HOME:-$HOME/.gradle}/autojs-ncnn/${VERSION}}"
 mkdir -p "$DEST"; cd "$DEST"
 if [ ! -f "$PKG" ]; then curl -fL --retry 3 -o "$PKG.part" "$URL"; mv "$PKG.part" "$PKG"; fi
 echo "$SHA256  $PKG" | sha256sum -c -
-# Only arm64-v8a is shipped; keep zip for audit, unpack just that ABI.
-unzip -q -o "$PKG" "ncnn-${VERSION}-android-vulkan/arm64-v8a/*"
-test -f "ncnn-${VERSION}-android-vulkan/arm64-v8a/include/ncnn/net.h"
-test -f "ncnn-${VERSION}-android-vulkan/arm64-v8a/lib/libncnn.a"
-test -f "ncnn-${VERSION}-android-vulkan/arm64-v8a/lib/cmake/ncnn/ncnnConfig.cmake"
-grep -q '#define NCNN_VULKAN 1' "ncnn-${VERSION}-android-vulkan/arm64-v8a/include/ncnn/platform.h"
+# The app splits ship four ABIs; keep zip for audit, unpack those four
+# (the zip also carries riscv64, which is not shipped).
+for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+  unzip -q -o "$PKG" "ncnn-${VERSION}-android-vulkan/$abi/*"
+  test -f "ncnn-${VERSION}-android-vulkan/$abi/include/ncnn/net.h"
+  test -f "ncnn-${VERSION}-android-vulkan/$abi/lib/libncnn.a"
+  test -f "ncnn-${VERSION}-android-vulkan/$abi/lib/cmake/ncnn/ncnnConfig.cmake"
+  grep -q '#define NCNN_VULKAN 1' "ncnn-${VERSION}-android-vulkan/$abi/include/ncnn/platform.h"
+done
 echo "NCNN_ROOT=$DEST/ncnn-${VERSION}-android-vulkan"
 echo "Build: ./gradlew :app:assembleRelease -Pautojs.ncnn.root=$DEST/ncnn-${VERSION}-android-vulkan -Pautojs.ncnn.required=true"

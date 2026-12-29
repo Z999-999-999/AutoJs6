@@ -21,7 +21,7 @@
 #
 # Expected NCNN provenance (README.md has the full table):
 #   Source : https://github.com/Tencent/ncnn/releases
-#   Package: ncnn-20261020-android-vulkan.zip   (arm64-v8a, static lib)
+#   Package: ncnn-20261020-android-vulkan.zip   (static lib, per-ABI subtrees)
 #   SHA256 : 6e0c5f9b397faf32b923de2ef6210af9bf375851869dceff06a8005331981086
 #            (recorded 2026-12-20 at first download; upstream publishes none)
 

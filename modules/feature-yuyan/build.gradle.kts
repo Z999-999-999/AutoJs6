@@ -26,9 +26,10 @@ plugins {
 //                        regenerated with native/tools/prune_pinyin_dict.cc
 //   rime-assets.zip      remaining rime assets (final .xz/yaml form)
 //                        + res/raw keypress sounds
-//   libyuyanime.so.gz    self-built arm64-v8a librime JNI (the upstream
-//                        prebuilt .so has a package-name check and cannot
-//                        run under the host applicationId)
+//   libyuyanime-<abi>.so.gz  self-built librime JNI for every ABI the app
+//                        splits ship (arm64-v8a, armeabi-v7a, x86, x86_64;
+//                        the upstream prebuilt .so has a package-name check
+//                        and cannot run under the host applicationId)
 // Regeneration steps and hashes: payload/README.md.
 val payloadDir = layout.projectDirectory.dir("payload")
 val generatedAssets = layout.buildDirectory.dir("generated/yuyanAssets")
@@ -38,7 +39,12 @@ val generatedJniLibs = layout.buildDirectory.dir("generated/yuyanJniLibs")
 // SHA256 of the decoded payload artifacts (see payload/README.md).
 val pinyinTableXzSha256 = "d8131b3b30c21d60d7eabd084f5eee156db4e4fda29a893d28ef4f8938548fc1"
 val rimeAssetsZipSha256 = "13f7f2636d704e751537ea4249fce68474f25bf865422162558e8742b4e6f29e"
-val yuyanSoSha256 = "b3dde3de1fc07d3afee032854dc67cfe00630bdc93171c217b8ebf20bd8190f1"
+val yuyanSoSha256 = mapOf(
+    "arm64-v8a" to "b3dde3de1fc07d3afee032854dc67cfe00630bdc93171c217b8ebf20bd8190f1",
+    "armeabi-v7a" to "5c1a869f284e556f7b05541247cf53ec7a4e14d15777ae49823ee723d7be9b0e",
+    "x86" to "4a2ae4dc5548881d1b16eb822da4ce2fe3878e7b7fc4a822f129ee83664113df",
+    "x86_64" to "9c2063d5766b1a9518e41247ff449d74b64d0729b3a0fd1e654e1b6d47606e3e",
+)
 
 fun sha256Hex(bytes: ByteArray): String =
     MessageDigest.getInstance("SHA-256").digest(bytes)
@@ -100,18 +106,22 @@ val prepareYuyanPayload by tasks.registering {
             }
         }
 
-        // Self-built arm64 librime JNI.
-        val soGz = decodePayloadParts("libyuyanime-arm64-v8a.so.gz")
-        val soBytes = GZIPInputStream(soGz.inputStream()).use { it.readBytes() }
-        check(sha256Hex(soBytes) == yuyanSoSha256) {
-            "libyuyanime.so SHA256 mismatch (payload corrupted or stale)"
+        // Self-built librime JNI for every shipped ABI, so the keyboard
+        // works in the armeabi-v7a/x86/x86_64 splits and universal too.
+        val soSizes = yuyanSoSha256.map { (abi, expectedSha256) ->
+            val soGz = decodePayloadParts("libyuyanime-$abi.so.gz")
+            val soBytes = GZIPInputStream(soGz.inputStream()).use { it.readBytes() }
+            check(sha256Hex(soBytes) == expectedSha256) {
+                "libyuyanime.so ($abi) SHA256 mismatch (payload corrupted or stale)"
+            }
+            val soDest = File(jniDir, "$abi/libyuyanime.so")
+            soDest.parentFile.mkdirs()
+            soDest.writeBytes(soBytes)
+            "$abi=${soBytes.size} B"
         }
-        val soDest = File(jniDir, "arm64-v8a/libyuyanime.so")
-        soDest.parentFile.mkdirs()
-        soDest.writeBytes(soBytes)
         logger.lifecycle(
             "Yuyan payload ready: pinyin.table.bin.xz ${pinyinXz.size} B, " +
-                "libyuyanime.so ${soBytes.size} B"
+                "libyuyanime.so ${soSizes.joinToString()}"
         )
     }
 }

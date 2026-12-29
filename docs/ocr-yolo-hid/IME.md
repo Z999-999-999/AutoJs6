@@ -79,7 +79,7 @@ ime.setScriptMode(false);       // 恢复正常模式（脚本停止也会自动
 正常模式键盘 vendor 自语燕输入法（`Z999-999-999/YuyanIme-android`
 `feat/slim-apk`，`modules/feature-yuyan`，包名保持 `com.yuyan.*`，
 宿主包名不变；原 Trime 内置键盘已于 2026-12-29 移除）。librime
-1.11.2 自编译 arm64 .so（上游预编译 .so 有包名校验不能用），
+1.11.2 自编译四 ABI（arm64-v8a/armeabi-v7a/x86/x86_64）.so（上游预编译 .so 有包名校验不能用），
 词库词频剪枝后 XZ 打包、首次安装解压。细节与再生步骤见
 `modules/feature-yuyan/README.md` 与 `payload/README.md`。
 剪贴板历史由输入法记录，公开发行前需在宿主隐私政策声明；
