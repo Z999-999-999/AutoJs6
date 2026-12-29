@@ -1675,11 +1675,12 @@ dependencies /* Feature packs (ocr / yolo / hid) */ {
     // FEATURE_NOT_INCLUDED instead of a missing-symbol crash.
     implementation(project(":modules:feature-api"))
     implementation(project(":modules:feature-bridge"))
-    // Built-in dual-mode IME (normal pinyin keyboard / script mode with
-    // no keyboard popup): always packaged, not a ticked feature pack,
-    // so packaged script apps can ime.inputText() too. ~0.2 MiB with
-    // the generated pinyin dictionary asset.
+    // Built-in dual-mode IME (Yuyan keyboard / script mode with no
+    // keyboard popup): always packaged, not a ticked feature pack, so
+    // packaged script apps can ime.inputText() too. feature-yuyan is a
+    // direct dependency because App.onCreate calls Launcher.initData.
     implementation(project(":modules:feature-ime"))
+    implementation(project(":modules:feature-yuyan"))
     // The engine/transport flavor dependencies live in the "Flavored"
     // dependencies block after the android block: the flavor
     // configurations (appImplementation / inrtImplementation /
