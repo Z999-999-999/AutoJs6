@@ -152,9 +152,11 @@ android {
 
     sourceSets {
         getByName("main") {
-            assets.srcDirs(generatedAssets)
-            res.srcDirs("src/main/res", generatedRes)
-            jniLibs.srcDirs(generatedJniLibs)
+            // Plain Files, not Providers: AGP disallows Provider instances
+            // in the SourceSet API. Task wiring is explicit below.
+            assets.srcDirs(generatedAssets.get().asFile)
+            res.srcDirs("src/main/res", generatedRes.get().asFile)
+            jniLibs.srcDirs(generatedJniLibs.get().asFile)
         }
     }
 
