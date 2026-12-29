@@ -250,6 +250,14 @@ object InputModeSwitcher {
                 newInputMode = if (v == EditorInfo.TYPE_TEXT_VARIATION_EMAIL_ADDRESS || v == EditorInfo.TYPE_TEXT_VARIATION_PASSWORD
                     || v == EditorInfo.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD || v == EditorInfo.TYPE_TEXT_VARIATION_WEB_PASSWORD) {
                     MODE_SKB_ENGLISH_LOWER
+                } else if (isChinese || isEnglish) {
+                    // 保留用户当前中英模式：清空搜索框、输入连接重建等会重新走
+                    // onStartInput，不能因此把英文重置回中文默认。仅数字/密码等
+                    // 输入框类型明确要求的场景才覆盖（见上与 TYPE_CLASS_NUMBER）。
+                    mInputMode
+                } else if (mRecentLauageInputMode != MODE_UNSET) {
+                    // 从数字/编辑键盘回到文本框：恢复最近的语言模式
+                    mRecentLauageInputMode
                 } else if(getInstance().keyboardSetting.keyboardLockEnglish.getValue()){
                     getInstance().internal.inputDefaultMode.getValue()
                 } else{
@@ -358,7 +366,14 @@ object InputModeSwitcher {
      * 保存新的输入法模式
      */
     fun saveInputMode(newInputMode: Int) {
+        val oldInputMode = mInputMode
         mInputMode = sanitizeInputMode(newInputMode) // 设置新的输入法模式为当前的输入法模式
+        if (mInputMode != oldInputMode && mInputMode != MODE_UNSET) {
+            // 模式切换（中英互切、进出数字/编辑键盘、设置里换布局）时清空上一
+            // 模式的候选/联想与引擎组词，否则候选栏会残留旧候选，按第一个键才刷新。
+            // DictDecoder.reset 经 LiveData 通知候选栏立即重绘为空。
+            InputDispatcher.reset()
+        }
         if (isEnglish) {
             InputDispatcher.initImeSchema(CustomConstant.SCHEMA_EN)
         } else {
