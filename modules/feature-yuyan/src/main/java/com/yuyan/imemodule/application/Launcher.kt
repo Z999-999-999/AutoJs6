@@ -28,6 +28,12 @@ class Launcher {
 
     private fun currentInit() {
         AppPrefs.init(PreferenceManager.getDefaultSharedPreferences(context))
+        // 宿主 AutoJs6 内置形态：隐私同意状态由宿主预置，首次打开不再弹语燕
+        // 隐私同意页、引擎直接工作（biao 已定）；隐私声明文本仍保留在设置/文档可查看。
+        runCatching {
+            val privacy = AppPrefs.getInstance().internal.privacyPolicySure
+            if (!privacy.getValue()) privacy.setValue(true)
+        }
         // 旧版本保存的已移除键盘模式与方案先回退，避免键盘恢复时切到不存在的布局/方案
         InputModeSwitcher.sanitizeSavedPrefs()
         ThemeManager.init(context.resources.configuration)

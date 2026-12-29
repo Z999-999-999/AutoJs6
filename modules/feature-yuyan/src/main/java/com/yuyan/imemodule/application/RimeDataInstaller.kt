@@ -96,33 +96,38 @@ object RimeDataInstaller {
     fun ensureInstalled(context: Context): Boolean {
         if (isReady()) return true
         val destDir = File(CustomConstant.RIME_DICT_PATH)
-        if (verify(context, destDir)) {
+        // 快速路径：版本已是当前值且文件完整，不必重拷。
+        // 版本判定与文件完整性判定必须拆开：首次安装时标记与偏好版本都不存在，
+        // 若把版本判定混进复制后的校验，复制完仍会被判未就绪、标记永远写不上，
+        // 引擎永远不启动（真机已复现）。
+        if (isVersionCurrent(destDir) && verifyFiles(context, destDir)) {
             markReady(destDir)
             return true
         }
         // 数据不完整/版本过期：先删标记，避免复制中途被杀后误判就绪
         File(destDir, MARKER_FILE).delete()
         val copied = AssetUtils.copyFileOrDir(context, "rime", "", CustomConstant.RIME_DICT_PATH, true)
-        if (!copied || !verify(context, destDir)) {
+        // 复制后只校验文件完整性，通过后才写标记与偏好版本
+        if (!copied || !verifyFiles(context, destDir)) {
             return false
         }
         markReady(destDir)
         return true
     }
 
-    private fun verify(context: Context, destDir: File): Boolean {
+    /** 标记文件或偏好版本任一为当前值即视为版本已更新（旧版本无标记靠偏好兜底）。 */
+    private fun isVersionCurrent(destDir: File): Boolean {
         val marker = File(destDir, MARKER_FILE)
         val markerVersion = runCatching { marker.readText().trim().toIntOrNull() }.getOrNull()
-        // 旧版本没有标记文件但偏好版本已是当前值时，靠下面的逐文件长度校验兜底，
-        // 校验通过后补写标记，不必重拷 72MB；任一文件截断都会触发重拷。
+        if (markerVersion == CustomConstant.CURRENT_RIME_DICT_DATA_VERSIOM) return true
         val prefVersion = runCatching {
             AppPrefs.getInstance().internal.dataDictVersion.getValue()
         }.getOrDefault(0)
-        if (marker.exists()) {
-            if (markerVersion != CustomConstant.CURRENT_RIME_DICT_DATA_VERSIOM) return false
-        } else if (prefVersion < CustomConstant.CURRENT_RIME_DICT_DATA_VERSIOM) {
-            return false
-        }
+        return prefVersion >= CustomConstant.CURRENT_RIME_DICT_DATA_VERSIOM
+    }
+
+    /** 只校验必需文件存在且长度与期望一致，不看版本标记/偏好。 */
+    private fun verifyFiles(context: Context, destDir: File): Boolean {
         for (relative in REQUIRED_FILES) {
             val file = File(destDir, relative)
             if (!file.isFile || file.length() <= 0L) return false
