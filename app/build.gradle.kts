@@ -769,7 +769,7 @@ abstract class SlimBuiltInTemplateAbiTask : DefaultTask() {
     abstract val outputApkDirectory: DirectoryProperty
 
     @get:Internal
-    abstract val transformationRequest: Property<ArtifactTransformationRequest>
+    abstract val transformationRequest: Property<ArtifactTransformationRequest<SlimBuiltInTemplateAbiTask>>
 
     @get:Internal
     abstract val sdkDirectory: DirectoryProperty
