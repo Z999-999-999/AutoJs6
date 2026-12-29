@@ -19,9 +19,9 @@ android {
 }
 
 dependencies {
-    // No third-party dependencies: the keyboard is programmatic views and
-    // the pinyin dictionary is a generated asset (see PinyinEngine).
-    implementation(project(":modules:feature-trime"))
+    // Normal-mode keyboard is the vendored Yuyan IME (modules/feature-yuyan);
+    // this module is only the script bridge (ImeController) + service shell.
+    implementation(project(":modules:feature-yuyan"))
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.4")
     testImplementation(libs.junit)
 }

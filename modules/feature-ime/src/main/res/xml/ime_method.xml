@@ -9,5 +9,7 @@
     <subtype
         android:label="中文拼音"
         android:imeSubtypeLocale="zh_CN"
-        android:imeSubtypeMode="keyboard" />
+        android:imeSubtypeMode="keyboard"
+        android:imeSubtypeExtraValue="AsciiCapable,EmojiCapable"
+        android:overridesImplicitlyEnabledSubtype="true" />
 </input-method>

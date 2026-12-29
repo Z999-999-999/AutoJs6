@@ -81,8 +81,7 @@ private val modules = listOf(
     "feature-mcp",
     "feature-docs",
     "feature-ime",
-    "feature-trime",
-    "feature-trime-codegen",
+    "feature-yuyan",
     "feature-cloud",
 )
 

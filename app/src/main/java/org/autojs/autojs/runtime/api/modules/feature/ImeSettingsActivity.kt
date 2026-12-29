@@ -30,7 +30,7 @@ import org.autojs.feature.ime.ImeController
  *
  * 首页一屏：紧凑状态卡（已启用/默认/脚本模式，红绿点）+ 常用功能
  * 宫格（键盘布局 26/9 键、主题皮肤、剪贴板、候选与联想、声音振动、
- * 用户词库，深链直达 Trime 二级页）+ 分类列表（键盘/输入/外观/
+ * 用户词库，深链直达语燕设置页）+ 分类列表（键盘/输入/外观/
  * 剪贴板/声音与振动/词库/高级/关于）+ 脚本模式开关；底部常驻
  * 测试输入框，点开即弹键盘试打。开关即时生效，无保存按钮。
  * 逻辑不变：启用+设默认只需一次，脚本 ime.setScriptMode 控制脚本
@@ -205,7 +205,7 @@ class ImeSettingsActivity : AppCompatActivity() {
                         LinearLayout.LayoutParams.WRAP_CONTENT,
                         1f,
                     )
-                    setOnClickListener { openTrimeSettings(route) }
+                    setOnClickListener { openYuyanSettings() }
                 }
                 cell.addView(TextView(this).apply {
                     text = label.take(1)
@@ -253,7 +253,7 @@ class ImeSettingsActivity : AppCompatActivity() {
                 isClickable = true
                 isFocusable = true
                 contentDescription = titleText
-                setOnClickListener { openTrimeSettings(route) }
+                setOnClickListener { openYuyanSettings() }
             }
             val texts = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -391,17 +391,15 @@ class ImeSettingsActivity : AppCompatActivity() {
         setContentView(root)
     }
 
-    private fun openTrimeSettings(route: String? = null) {
+    // All entries open the Yuyan settings home; Yuyan has no per-route
+    // deep links, its own navigation covers keyboard/theme/clipboard/etc.
+    private fun openYuyanSettings() {
         runCatching {
             startActivity(
                 Intent().setClassName(
                     packageName,
-                    "com.osfans.trime.ui.main.MainActivity",
-                ).apply {
-                    if (route != null) {
-                        putExtra("org.autojs.trime.EXTRA_ROUTE_NAME", route)
-                    }
-                },
+                    "com.yuyan.imemodule.ui.activity.SettingsActivity",
+                ),
             )
         }.onFailure {
             Toast.makeText(

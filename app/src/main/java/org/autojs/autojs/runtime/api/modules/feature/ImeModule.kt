@@ -9,7 +9,7 @@ import org.autojs.autojs.runtime.api.modules.ScriptModule
  * (modules/feature-bridge) backed by the built-in dual-mode IME
  * (modules/feature-ime, always packaged).
  *
- * Normal mode is the built-in Trime keyboard; script mode pops up no
+ * Normal mode is the built-in Yuyan keyboard; script mode pops up no
  * keyboard and the script injects text directly. Script stop restores
  * normal mode automatically (FeatureBridge.Globals.onScriptStop).
  *
@@ -20,7 +20,7 @@ class ImeModule(private val runtime: ScriptRuntime) {
 
     private val bridge get() = runtime.featureGlobals.ime
 
-    /** true = script mode (no keyboard popup), false = normal Trime keyboard. */
+    /** true = script mode (no keyboard popup), false = normal Yuyan keyboard. */
     @ScriptFunction
     fun setScriptMode(enabled: Boolean): Boolean = bridge.setScriptMode(enabled)
 

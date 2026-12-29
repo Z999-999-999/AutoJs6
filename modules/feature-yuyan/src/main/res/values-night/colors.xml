@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="settings_accent">#4C8DFF</color>
+    <color name="settings_track">#48484A</color>
+    <color name="settings_track_off">#39393D</color>
+    <color name="settings_field">#2C2C2E</color>
+    <color name="settings_card">#1C1C1E</color>
+    <color name="settings_page">#000000</color>
+    <color name="settings_label">#8E8E93</color>
+    <color name="settings_body">#D1D1D6</color>
+    <color name="settings_title">#F2F2F7</color>
+    <color name="settings_separator">#3A3A3C</color>
+
+    <color name="phrase_editor_accent">#4C8DFF</color>
+    <color name="phrase_editor_border">#3A3A3C</color>
+    <color name="phrase_editor_placeholder">#8E8E93</color>
+    <color name="phrase_editor_cancel">#A7A7AD</color>
+</resources>

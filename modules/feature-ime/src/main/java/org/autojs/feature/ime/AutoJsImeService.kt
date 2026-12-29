@@ -1,28 +1,24 @@
 package org.autojs.feature.ime
 
-import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
-import com.osfans.trime.TrimeApplication
-import com.osfans.trime.ime.core.TrimeInputMethodService
+import com.yuyan.imemodule.service.ImeService
 
 /**
- * Built-in dual-mode IME: normal mode is vendored Trime (Rime, 26-key +
- * T9, tongwenfeng theme preset); script mode shows no keyboard and
- * scripts inject via [ImeController]. Single APK, no external IME.
+ * Built-in dual-mode IME: normal mode is the vendored Yuyan keyboard
+ * (语燕输入法, librime, 26-key + T9 + double pinyin, clipboard history);
+ * script mode shows no keyboard and scripts inject via [ImeController].
+ * Single APK, no external IME. The service class name is unchanged from
+ * the former Trime-based IME so the system default-IME setting and the
+ * cross-package bridge keep working across the swap.
  */
-class AutoJsImeService : TrimeInputMethodService(), ImeInputTarget {
+class AutoJsImeService : ImeService(), ImeInputTarget {
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    override fun attachBaseContext(base: Context) {
-        TrimeApplication.init(base)
-        super.attachBaseContext(base)
-    }
-
     override fun onCreate() {
-        TrimeApplication.init(this)
         super.onCreate()
+        // Restore script mode if the service was recreated mid-script.
         setScriptMode(ImeController.scriptMode)
         ImeController.registerTarget(this)
     }
@@ -35,14 +31,10 @@ class AutoJsImeService : TrimeInputMethodService(), ImeInputTarget {
     override fun onScriptModeChanged(scriptMode: Boolean) {
         // Scripts call ime.setScriptMode from the script thread; all
         // View/window operations must run on the main thread.
-        mainHandler.post {
-            setScriptMode(scriptMode)
-            if (scriptMode) requestHideSelf(0)
-        }
+        mainHandler.post { setScriptMode(scriptMode) }
     }
 
-    override fun commitTextDirect(text: String): Boolean =
-        currentInputConnection?.commitText(text, 1) == true
+    override fun commitTextDirect(text: String): Boolean = commitTextRaw(text)
 
     override fun pressEnter(): Boolean {
         val ic = currentInputConnection ?: return false
@@ -70,5 +62,4 @@ class AutoJsImeService : TrimeInputMethodService(), ImeInputTarget {
         val up = ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
         return down && up
     }
-
 }

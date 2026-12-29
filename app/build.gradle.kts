@@ -185,8 +185,8 @@ val supportedResourceLocales = setOf(
     "ko",
     "ru",
     "zh",
-    // Trime ships Simplified Chinese as values-zh-rCN; without this entry
-    // localeFilters strips it and the IME settings fall back to English.
+    // Some vendored libraries ship Simplified Chinese as values-zh-rCN;
+    // without this entry localeFilters would strip it.
     "zh-rCN",
     "zh-rHK",
     "zh-rTW",

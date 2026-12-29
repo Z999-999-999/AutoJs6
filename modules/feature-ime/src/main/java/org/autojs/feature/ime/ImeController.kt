@@ -32,7 +32,7 @@ interface ImeInputTarget {
  * another AutoJs package's IME is the default (host vs packaged cloud
  * client on one phone), calls bridge to that package's
  * [ImeBridgeProvider], so ime.inputText works either way. Normal mode
- * shows the Trime keyboard (26-key / T9);
+ * shows the Yuyan keyboard (26-key / T9 / double pinyin);
  * script mode shows no keyboard at all (tapping an input field does not
  * pop anything up) and scripts inject text via [inputText] etc.
  *

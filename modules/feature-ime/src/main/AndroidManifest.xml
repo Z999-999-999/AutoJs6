@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Built-in dual-mode IME: always packaged (host + inrt), not a ticked
-     feature pack. Normal mode is the vendored Trime keyboard; script mode
+     feature pack. Normal mode is the vendored Yuyan keyboard; script mode
      shows no keyboard and lets scripts commitText directly. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 

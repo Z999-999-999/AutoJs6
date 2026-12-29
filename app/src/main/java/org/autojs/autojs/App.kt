@@ -103,6 +103,14 @@ class App : Application(), WorkManagerConfiguration.Provider {
         // Flavor registrations first, in every process, before any script can run (docs/inrt-slim/ROADMAP.md S2).
         // zh-CN: 先做风味注册, 每个进程都做, 早于任何脚本运行 (docs/inrt-slim/ROADMAP.md S2).
         FlavorRegistrations.install(this)
+        // Built-in Yuyan IME: prefs/theme/clipboard-history init + dictionary
+        // warm-up on a child thread. Main process only (the IME service runs
+        // there); guarded so an IME init failure can never block app start.
+        if (getProcessNameCompat() == applicationInfo.processName) {
+            runCatching {
+                com.yuyan.imemodule.application.Launcher.instance.initData(this)
+            }.onFailure { Log.w(TAG, "Yuyan IME init failed", it) }
+        }
         // Cloud control （云控）: register the script executor / device
         // info host and auto-connect when the effective settings say
         // so. No-op when the cloud feature is not packaged/ticked.

@@ -2828,6 +2828,6 @@
     <string name="text_cloud_control">云控</string>
     <string name="description_cloud_control">连接中控（WS 长连接），接收并串行执行云端下发的 JS 任务；前台服务保活、断线自动重连，当前任务与日志实时回传。</string>
     <string name="text_ime">输入法</string>
-    <string name="description_ime">双模式输入法：正常模式为内置 Trime 键盘（26键/九键、剪贴板），脚本模式不弹键盘、脚本直接输入，脚本结束自动恢复。开关表示脚本模式；任一 AutoJs 输入法为默认时脚本直输可用。首次需开启并设为默认一次。</string>
+    <string name="description_ime">双模式输入法：正常模式为内置语燕键盘（26键/九键/双拼、剪贴板），脚本模式不弹键盘、脚本直接输入，脚本结束自动恢复。开关表示脚本模式；任一 AutoJs 输入法为默认时脚本直输可用。首次需开启并设为默认一次。</string>
     <string name="description_hid_connection">HID 三通道（USB App 通道 / WS 远程 / 蓝牙 BLE）独立连接、可同时在线，由手机端发起；WS 地址留空自动按云控服务器同主机 8765 推导。脚本 hidEvent.init() 不传参时使用此设置。</string>
 </resources>
