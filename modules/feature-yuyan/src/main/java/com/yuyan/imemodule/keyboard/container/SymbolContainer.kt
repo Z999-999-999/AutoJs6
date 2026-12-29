@@ -93,7 +93,7 @@ class SymbolContainer(context: Context) : BaseContainer(context) {
             pressKeyBackground.setCornerRadius(keyRadius.toFloat()) // 设置圆角半径
         }
         val mLLSymbolType = LayoutInflater.from(getContext()).inflate(R.layout.sdk_view_symbols_emoji_type, this, false) as LinearLayout
-        tabLayout = mLLSymbolType.findViewById<TabLayout?>(R.id.tab_symbols_emoji_type).apply {
+        tabLayout = mLLSymbolType.findViewById<TabLayout>(R.id.tab_symbols_emoji_type).apply {
             addOnTabSelectedListener(object :TabLayout.OnTabSelectedListener{
                 override fun onTabSelected(tab: TabLayout.Tab?) {
                     tab?.view?.background = pressKeyBackground
