@@ -488,7 +488,7 @@ private fun zipEntrySha256(zipFile: ZipFile, entry: ZipEntry): String {
     return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
 }
 
-private fun collectSourceDigestEntries(rootDir: File, relativePaths: List<String>): List<RuntimeKitDigestEntry> {
+private fun collectSourceDigestEntries(rootDir: File, relativePaths: List<String>): List<DigestEntry> {
     return relativePaths
         .flatMap { relativePath ->
             val source = rootDir.resolve(relativePath)
@@ -509,7 +509,7 @@ private fun collectSourceDigestEntries(rootDir: File, relativePaths: List<String
         .sortedBy { it.path }
 }
 
-private fun collectZipDigestEntries(apkFile: File, accept: (String) -> Boolean): List<RuntimeKitDigestEntry> {
+private fun collectZipDigestEntries(apkFile: File, accept: (String) -> Boolean): List<DigestEntry> {
     return ZipFile(apkFile).use { zip ->
         zip.entries().asSequence()
             .filterNot { it.isDirectory }
@@ -529,7 +529,7 @@ private fun collectZipDigestEntries(apkFile: File, accept: (String) -> Boolean):
     }
 }
 
-private fun combinedDigest(entries: List<RuntimeKitDigestEntry>): String {
+private fun combinedDigest(entries: List<DigestEntry>): String {
     val digest = MessageDigest.getInstance("SHA-256")
     entries.forEach { entry ->
         digest.update(entry.path.toByteArray(Charsets.UTF_8))
@@ -545,7 +545,7 @@ private fun combinedDigest(entries: List<RuntimeKitDigestEntry>): String {
 private fun writeDigestManifestJson(
     output: File,
     kind: String,
-    entries: List<RuntimeKitDigestEntry>,
+    entries: List<DigestEntry>,
 ) {
     output.writeText(
         buildString {
@@ -571,7 +571,7 @@ private fun writeDigestManifestJson(
     )
 }
 
-private fun writePublicApiText(output: File, entries: List<RuntimeKitDigestEntry>) {
+private fun writePublicApiText(output: File, entries: List<DigestEntry>) {
     output.writeText(
         buildString {
             appendLine("AutoJs6 Runtime Kit public API manifest")
@@ -961,14 +961,14 @@ abstract class SlimBuiltInTemplateAbiTask : DefaultTask() {
         zipOut.closeEntry()
     }
 
-    private fun nativeLibDigestEntries(templateBytes: ByteArray): List<RuntimeKitDigestEntry> {
+    private fun nativeLibDigestEntries(templateBytes: ByteArray): List<DigestEntry> {
         val entries = mutableListOf<RuntimeKitDigestEntry>()
         ZipInputStream(templateBytes.inputStream()).use { zipIn ->
             while (true) {
                 val entry = zipIn.nextEntry ?: break
                 if (!entry.isDirectory && entry.name.startsWith("lib/") && entry.name.endsWith(".so")) {
                     val bytes = zipIn.readBytes()
-                    entries += RuntimeKitDigestEntry(
+                    entries += DigestEntry(
                         path = entry.name,
                         sizeBytes = bytes.size.toLong(),
                         sha256 = sha256Hex(bytes),
@@ -1027,6 +1027,57 @@ abstract class SlimBuiltInTemplateAbiTask : DefaultTask() {
         val output = process.inputStream.readBytes().toString(Charsets.UTF_8)
         val exit = process.waitFor()
         require(exit == 0) { "${tool.name} ${args.firstOrNull()} failed with exit $exit: $output" }
+    }
+
+    // Local copies of the Runtime Kit digest helpers: referencing the
+    // script-level private functions would make this task class a
+    // non-static inner class of the build script, which Gradle cannot
+    // instantiate.
+    private data class DigestEntry(
+        val path: String,
+        val sizeBytes: Long,
+        val sha256: String,
+        val minLoadAlign: Long? = null,
+    )
+
+    private fun combinedDigest(entries: List<DigestEntry>): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        entries.forEach { entry ->
+            digest.update(entry.path.toByteArray(Charsets.UTF_8))
+            digest.update(0.toByte())
+            digest.update(entry.sizeBytes.toString().toByteArray(Charsets.UTF_8))
+            digest.update(0.toByte())
+            digest.update(entry.sha256.toByteArray(Charsets.UTF_8))
+            digest.update('\n'.code.toByte())
+        }
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+
+    private fun writeDigestManifestJson(output: File, kind: String, entries: List<DigestEntry>) {
+        fun jsonLiteral(value: String): String =
+            "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+        output.writeText(
+            buildString {
+                appendLine("{")
+                appendLine("  \"schemaVersion\": 1,")
+                appendLine("  \"kind\": ${jsonLiteral(kind)},")
+                appendLine("  \"hash\": ${jsonLiteral(combinedDigest(entries))},")
+                appendLine("  \"entries\": [")
+                entries.forEachIndexed { index, entry ->
+                    append("    {")
+                    append("\"path\": ${jsonLiteral(entry.path)}, ")
+                    append("\"sizeBytes\": ${entry.sizeBytes}, ")
+                    append("\"sha256\": ${jsonLiteral(entry.sha256)}")
+                    entry.minLoadAlign?.let { append(", \"minLoadAlign\": $it") }
+                    append("}")
+                    if (index != entries.lastIndex) append(",")
+                    appendLine()
+                }
+                appendLine("  ]")
+                appendLine("}")
+            },
+            Charsets.UTF_8,
+        )
     }
 
     private companion object {
@@ -3115,7 +3166,7 @@ tasks.register("generateRuntimeKit") {
                 val copied = addonOutDir.resolve(path)
                 RuntimeKitDigestEntry(path, copied.length(), copied.sha256String())
             }
-            fun StringBuilder.appendAddonEntries(name: String, entries: List<RuntimeKitDigestEntry>, last: Boolean) {
+            fun StringBuilder.appendAddonEntries(name: String, entries: List<DigestEntry>, last: Boolean) {
                 appendLine("      \"$name\": [")
                 entries.forEachIndexed { index, entry ->
                     append("        {\"path\": ${entry.path.toJsonLiteral()}, \"sizeBytes\": ${entry.sizeBytes}, ")
