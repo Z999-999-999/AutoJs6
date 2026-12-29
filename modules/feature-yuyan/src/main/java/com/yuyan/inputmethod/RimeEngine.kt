@@ -53,8 +53,14 @@ object RimeEngine {
 
     fun onNormalKey(event: KeyEvent) {
         val keyCode = event.keyCode
-        val keyChar = if(keyCode == KeyEvent.KEYCODE_APOSTROPHE) if(isFinish()) '/'.code else '\''.code
+        var keyChar = if(keyCode == KeyEvent.KEYCODE_APOSTROPHE) if(isFinish()) '/'.code else '\''.code
             else event.unicodeChar
+        // english 方案字母表只有小写，大写字母直接下发会被引擎吞掉（无候选无上屏）。
+        // 英文模式统一按小写下发，大小写由 toCandidateCase 按 charCase 还原；
+        // 其他方案（如 ls17 大写辅音、九键大写键位）字母大小写有实际含义，不能动。
+        if (isEnglishSchema && keyChar in 'A'.code..'Z'.code) {
+            keyChar += 'a'.code - 'A'.code
+        }
         Rime.processKey(keyChar, event.action)
         updateCandidatesOrCommitText()
     }
