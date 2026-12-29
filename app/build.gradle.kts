@@ -488,7 +488,7 @@ private fun zipEntrySha256(zipFile: ZipFile, entry: ZipEntry): String {
     return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
 }
 
-private fun collectSourceDigestEntries(rootDir: File, relativePaths: List<String>): List<DigestEntry> {
+private fun collectSourceDigestEntries(rootDir: File, relativePaths: List<String>): List<RuntimeKitDigestEntry> {
     return relativePaths
         .flatMap { relativePath ->
             val source = rootDir.resolve(relativePath)
@@ -509,7 +509,7 @@ private fun collectSourceDigestEntries(rootDir: File, relativePaths: List<String
         .sortedBy { it.path }
 }
 
-private fun collectZipDigestEntries(apkFile: File, accept: (String) -> Boolean): List<DigestEntry> {
+private fun collectZipDigestEntries(apkFile: File, accept: (String) -> Boolean): List<RuntimeKitDigestEntry> {
     return ZipFile(apkFile).use { zip ->
         zip.entries().asSequence()
             .filterNot { it.isDirectory }
@@ -529,7 +529,7 @@ private fun collectZipDigestEntries(apkFile: File, accept: (String) -> Boolean):
     }
 }
 
-private fun combinedDigest(entries: List<DigestEntry>): String {
+private fun combinedDigest(entries: List<RuntimeKitDigestEntry>): String {
     val digest = MessageDigest.getInstance("SHA-256")
     entries.forEach { entry ->
         digest.update(entry.path.toByteArray(Charsets.UTF_8))
@@ -545,7 +545,7 @@ private fun combinedDigest(entries: List<DigestEntry>): String {
 private fun writeDigestManifestJson(
     output: File,
     kind: String,
-    entries: List<DigestEntry>,
+    entries: List<RuntimeKitDigestEntry>,
 ) {
     output.writeText(
         buildString {
@@ -571,7 +571,7 @@ private fun writeDigestManifestJson(
     )
 }
 
-private fun writePublicApiText(output: File, entries: List<DigestEntry>) {
+private fun writePublicApiText(output: File, entries: List<RuntimeKitDigestEntry>) {
     output.writeText(
         buildString {
             appendLine("AutoJs6 Runtime Kit public API manifest")
@@ -962,7 +962,7 @@ abstract class SlimBuiltInTemplateAbiTask : DefaultTask() {
     }
 
     private fun nativeLibDigestEntries(templateBytes: ByteArray): List<DigestEntry> {
-        val entries = mutableListOf<RuntimeKitDigestEntry>()
+        val entries = mutableListOf<DigestEntry>()
         ZipInputStream(templateBytes.inputStream()).use { zipIn ->
             while (true) {
                 val entry = zipIn.nextEntry ?: break
@@ -3166,7 +3166,7 @@ tasks.register("generateRuntimeKit") {
                 val copied = addonOutDir.resolve(path)
                 RuntimeKitDigestEntry(path, copied.length(), copied.sha256String())
             }
-            fun StringBuilder.appendAddonEntries(name: String, entries: List<DigestEntry>, last: Boolean) {
+            fun StringBuilder.appendAddonEntries(name: String, entries: List<RuntimeKitDigestEntry>, last: Boolean) {
                 appendLine("      \"$name\": [")
                 entries.forEachIndexed { index, entry ->
                     append("        {\"path\": ${entry.path.toJsonLiteral()}, \"sizeBytes\": ${entry.sizeBytes}, ")
