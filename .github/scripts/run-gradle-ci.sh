@@ -71,6 +71,10 @@ print_failure_tail() {
             echo "::error title=Gradle CI diag::${text}"
         }
         emit_diag "tasks-before-fail: $(grep -aE '^> Task ' "$log_file" 2>/dev/null | tail -n 15 | tr '\n' ';')"
+        # Configuration failures (build-script compile errors, missing
+        # modules) match none of the error patterns below; the decisive
+        # text is the "* What went wrong:" block. Surface it as one diag.
+        emit_diag "what-went-wrong: $(awk '/^\* What went wrong:/{f=1;next} /^\* Try:/{f=0} f' "$log_file" 2>/dev/null | head -n 12 | tr '\n' ';')"
         # Compiler/linker lines first: they are the root cause, and the
         # old head-of-log grep filled all slots with early Gradle/NCNN
         # progress lines, hiding e.g. the clang fatal error behind a
