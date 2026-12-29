@@ -5,6 +5,7 @@ import com.android.build.api.variant.FilterConfiguration
 import org.autojs.build.alignment.ElfLoadAlignment
 import org.autojs.build.alignment.VerifyNativePageAlignment
 import org.gradle.kotlin.dsl.support.uppercaseFirstChar
+import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.file.FileAlreadyExistsException
@@ -903,7 +904,7 @@ abstract class SlimBuiltInTemplateAbiTask : DefaultTask() {
 
     /** Drops lib/<other-abi>/ entries and stale signature files from a template APK. */
     private fun stripTemplateAbis(templateBytes: ByteArray, abi: String): ByteArray {
-        val out = java.io.ByteArrayOutputStream()
+        val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { zipOut ->
             ZipInputStream(templateBytes.inputStream()).use { zipIn ->
                 while (true) {
@@ -3458,7 +3459,7 @@ tasks.register("verifyAppReleaseBuiltInTemplate") {
                         "$apk embedded ${embedded.name} native ABIs $embeddedAbis != expected $expectedAbis"
                     }
                 }
-                val declaredAbis = Regex("\"supportedAbis\": \[([^]]*)]")
+                val declaredAbis = Regex("\"supportedAbis\": \\[([^]]*)\\]")
                     .find(kitText)?.groupValues?.get(1)
                     ?.let { Regex("\"([^\"]+)\"").findAll(it).map { match -> match.groupValues[1] }.toSet() }
                 require(declaredAbis == expectedAbis) {
