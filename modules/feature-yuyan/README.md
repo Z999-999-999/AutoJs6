@@ -40,7 +40,9 @@ unchanged so the system default-IME setting survives the swap);
 5. Binaries ship as base64 text in `payload/` (this repo's push path is
    text-only), decoded + SHA256-verified at build time. See
    `payload/README.md` for regeneration.
-6. SDK levels follow the host (`versions.sdkVersion*`); dependency
+6. `SymbolContainer`: non-null `findViewById<TabLayout>` (host Kotlin/
+   core nullability rejects the upstream nullable generic).
+7. SDK levels follow the host (`versions.sdkVersion*`); dependency
    versions are Yuyan's pins.
 
 ## Host wiring
