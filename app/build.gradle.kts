@@ -3436,6 +3436,8 @@ tasks.register("verifyAppReleaseBuiltInTemplate") {
     group = "verification"
     description = "Verifies host release APKs embed the built-in inrt Runtime Kit template"
     dependsOn("packageAppRelease")
+    // The APKs under outputs/ are the per-ABI slimming transform output.
+    dependsOn(tasks.matching { it.name == "slimAppReleaseBuiltInTemplateAbi" })
     val apkDirectory = layout.buildDirectory.dir("outputs/apk/app/release")
     inputs.dir(apkDirectory)
     inputs.property(apkBuilderIncludeBuiltInTemplateProperty, apkBuilderIncludeBuiltInTemplate.get())
