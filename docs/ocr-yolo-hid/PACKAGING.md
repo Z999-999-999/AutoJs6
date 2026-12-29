@@ -20,7 +20,7 @@
 - **预勾选**：打包界面扫描脚本 `ocr.` / `yolov8Api.` / `hidEvent.` /
   `bleEvent.` 自动预勾选（`FeatureScanner`，忽略注释与字符串字面量）；
   扫描只能**打开**开关、不能关掉用户已勾选的功能，用户可手动改。
-- **ABI**：含 NCNN 的模板仅 `arm64-v8a`；都不勾的模板沿用上游 ABI 策略。
+- **ABI**：NCNN 与语燕引擎 so 已补齐 `arm64-v8a` / `armeabi-v7a` / `x86` / `x86_64` 四 ABI；本体 ABI split 包内置模板只带本 ABI 的 native 库（§8），universal 本体带四 ABI。
 
 ## 2. 配置（project.json）
 
@@ -99,7 +99,8 @@ CI 见 `.github/workflows/feature-templates.yml`：PR 与手动触发时
 debug 包体用于模板间相对比较，release 包体仍以正式构建实测为准。
 
 本体内置模板（已落地，见 §8）：本体 APK 的 `assets/runtime-kit/` 内置
-**单个全功能 `ocr-yolo-hid` universal 模板**（含 dex-compiler 附加件与
+**单个全功能 `ocr-yolo-hid` 模板**（ABI split 本体只带本 ABI 的
+native 库、universal 本体带四 ABI；含 dex-compiler 附加件与
 默认 keystore，与外置插件的 Runtime Kit 同布局），打包在本体进程内完成，
 不依赖外置插件。单模板覆盖全部 8 种勾选：勾选子集时打包器按勾选
 **裁剪**全功能模板（§9，删未勾选的 native 库、模型 assets 与 HID
@@ -296,6 +297,15 @@ YOLO 降档/量化 > NCNN 算子裁剪与关 Vulkan > 代码裁剪。
    `generateRuntimeKit`、8 模板矩阵显式传参）默认仍为 `none` 模板，
    inrt-slim 包体预算只量 `none` 模板：全功能模板被 size gate 显式
    SKIP 并打印原因，`--update` 拒绝用全功能模板改写基线。
+   模板按 ABI 分包瘦身：AGP ABI split 共用同一份 assets，构建用
+   APK artifact transform（`SlimBuiltInTemplateAbiTask`）把每个 split
+   本体内嵌的普通/混淆模板裁到本 ABI 的 native 库（NCNN、语燕等），
+   同步 runtime-kit 元数据（模板哈希/体积、supportedAbis、native
+   清单哈希），zipalign 后按原签名配置重签；universal 本体保留四
+   ABI 模板。split 本体打包出的独立 APK 只带宿主 ABI，`project.json`
+   选了模板没有的目标 ABI 时 builder 明确报错（改用 universal 本体
+   或对应 ABI 本体），不静默产出缺 native 库的包。AAB bundle 内仍是
+   universal 模板（单 base module 无法按 ABI 分 assets）。
 4. 注入脚本；`embedModel` 时注入模型并写校验清单；改包名/应用名/图标；
    按 §4 校验最终 Manifest 权限与勾选一致（多权限即失败）。
 5. 签名输出单个 APK；记录模板 id、勾选、模型哈希到打包日志，

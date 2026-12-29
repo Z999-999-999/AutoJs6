@@ -520,6 +520,24 @@ class RemoteApkLightweightBuilder(
             return
         }
         val allowedAbis = abis.toSet()
+        // A per-ABI host embeds a template slimmed to the host ABI
+        // (docs/ocr-yolo-hid/PACKAGING.md section 8); selecting a target
+        // ABI the template does not carry must fail loudly instead of
+        // silently shipping a packaged app without native libraries.
+        val templateAbis = libRoot.listFiles()
+            ?.filter { it.isDirectory }
+            ?.map { it.name }
+            ?.toSet()
+            .orEmpty()
+        val missingAbis = allowedAbis - templateAbis
+        if (missingAbis.isNotEmpty()) {
+            throw RemoteApkBuildUnsupportedException(
+                "The built-in template only contains native libraries for " +
+                    "${templateAbis.sorted().joinToString(", ")}, but the project selects " +
+                    "${missingAbis.sorted().joinToString(", ")}. Package with the universal " +
+                    "AutoJs6 host or the host build matching the target ABI."
+            )
+        }
         libRoot.listFiles()?.forEach { abiDir ->
             ensureActive()
             if (!abiDir.isDirectory || abiDir.name in allowedAbis) {

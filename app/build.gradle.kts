@@ -12,6 +12,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.nio.ByteOrder
 import java.security.MessageDigest
+import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
@@ -740,6 +741,306 @@ abstract class PackageBuiltInRuntimeKitTask : DefaultTask() {
     }
 }
 
+
+// Per-ABI built-in template slimming (docs/ocr-yolo-hid/PACKAGING.md
+// section 8): AGP ABI splits share one assets set, so every host split
+// would embed the universal Runtime Kit whose plain + obfuscated
+// templates each carry the NCNN and Yuyan native libraries of all four
+// ABIs. This APK artifact transform rewrites each split APK so its
+// embedded templates keep only that split's ABI native libraries (the
+// universal APK is copied unchanged), patches the Runtime Kit metadata
+// (template sha256/size, supportedAbis, native-lib manifest) to match,
+// re-aligns with zipalign and re-signs when the build is signed. A
+// packaged app built from a split host therefore carries the host ABI;
+// selecting another target ABI in project.json fails loudly in the
+// builder instead of silently shipping without native libraries.
+abstract class SlimBuiltInTemplateAbiTask : DefaultTask() {
+
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val inputApkDirectory: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val outputApkDirectory: DirectoryProperty
+
+    @get:Internal
+    abstract val sdkDirectory: DirectoryProperty
+
+    @get:Input
+    abstract val signingEnabled: Property<Boolean>
+
+    @get:Internal
+    abstract val signingStoreFile: RegularFileProperty
+
+    @get:Internal
+    abstract val signingStorePassword: Property<String>
+
+    @get:Internal
+    abstract val signingKeyAlias: Property<String>
+
+    @get:Internal
+    abstract val signingKeyPassword: Property<String>
+
+    @TaskAction
+    fun slim() {
+        val inputDir = inputApkDirectory.get().asFile
+        val outputDir = outputApkDirectory.get().asFile
+        outputDir.deleteRecursively()
+        outputDir.mkdirs()
+        val files = inputDir.walkTopDown().filter { it.isFile }.toList()
+        require(files.any { it.extension.equals("apk", ignoreCase = true) }) {
+            "No APKs to slim under $inputDir"
+        }
+        files.forEach { file ->
+            val relative = file.relativeTo(inputDir).path
+            val target = outputDir.resolve(relative)
+            target.parentFile.mkdirs()
+            val abi = if (file.extension.equals("apk", ignoreCase = true)) {
+                knownAbis.firstOrNull { file.name.contains("-$it.") || file.name.contains("-$it-") }
+            } else {
+                null
+            }
+            if (abi == null) {
+                file.copyTo(target, overwrite = true)
+            } else {
+                slimSplitApk(file, target, abi)
+            }
+        }
+    }
+
+    private fun slimSplitApk(source: File, target: File, abi: String) {
+        val replacements = HashMap<String, ByteArray>()
+        ZipFile(source).use { zip ->
+            fun readEntry(name: String): ByteArray? =
+                zip.getEntry(name)?.let { entry -> zip.getInputStream(entry).use { it.readBytes() } }
+
+            val template = readEntry(TEMPLATE_ENTRY)
+                ?: throw GradleException("$source does not embed $TEMPLATE_ENTRY; cannot slim per ABI")
+            val slimTemplate = stripTemplateAbis(template, abi)
+            replacements[TEMPLATE_ENTRY] = slimTemplate
+            val templateSha = sha256Hex(slimTemplate)
+
+            var obfuscatedSha: String? = null
+            var obfuscatedSize = 0
+            readEntry(OBFUSCATED_TEMPLATE_ENTRY)?.let { obfuscated ->
+                val slimObfuscated = stripTemplateAbis(obfuscated, abi)
+                replacements[OBFUSCATED_TEMPLATE_ENTRY] = slimObfuscated
+                obfuscatedSha = sha256Hex(slimObfuscated)
+                obfuscatedSize = slimObfuscated.size
+            }
+
+            val nativeEntries = nativeLibDigestEntries(slimTemplate)
+            val nativeHash = combinedDigest(nativeEntries)
+
+            readEntry(RUNTIME_KIT_JSON_ENTRY)?.let { jsonBytes ->
+                var json = jsonBytes.toString(Charsets.UTF_8)
+                json = json.replace(Regex("(\"runtimeKitId\": \"[^\"]*)-universal\""), "$1-$abi\"")
+                json = json.replace("\"variant\": \"inrt-universal\"", "\"variant\": \"inrt-$abi\"")
+                json = json.replace(
+                    Regex("\"supportedAbis\": \\[[^]]*]"),
+                    "\"supportedAbis\": [\"$abi\"]",
+                )
+                json = replaceNth(json, Regex("\"sha256\": \"[0-9a-f]{64}\""), 0, "\"sha256\": \"$templateSha\"")
+                json = replaceNth(json, Regex("\"sizeBytes\": \\d+"), 0, "\"sizeBytes\": ${slimTemplate.size}")
+                if (obfuscatedSha != null) {
+                    json = replaceNth(json, Regex("\"sha256\": \"[0-9a-f]{64}\""), 1, "\"sha256\": \"$obfuscatedSha\"")
+                    json = replaceNth(json, Regex("\"sizeBytes\": \\d+"), 1, "\"sizeBytes\": $obfuscatedSize")
+                }
+                json = json.replace(
+                    Regex("\"nativeLibManifestHash\": \"[0-9a-f]{64}\""),
+                    "\"nativeLibManifestHash\": \"$nativeHash\"",
+                )
+                replacements[RUNTIME_KIT_JSON_ENTRY] = json.toByteArray(Charsets.UTF_8)
+            }
+            readEntry(BUILD_CONTRACT_ENTRY)?.let { contractBytes ->
+                val contract = contractBytes.toString(Charsets.UTF_8).replace(
+                    Regex("\"nativeLibManifestHash\": \"[0-9a-f]{64}\""),
+                    "\"nativeLibManifestHash\": \"$nativeHash\"",
+                )
+                replacements[BUILD_CONTRACT_ENTRY] = contract.toByteArray(Charsets.UTF_8)
+            }
+            if (readEntry(NATIVE_LIBS_ENTRY) != null) {
+                val manifestFile = temporaryDir.resolve("native-libs-$abi.json")
+                writeDigestManifestJson(manifestFile, "template-native-libs", nativeEntries)
+                replacements[NATIVE_LIBS_ENTRY] = manifestFile.readBytes()
+            }
+            if (readEntry(TEMPLATE_SHA_ENTRY) != null) {
+                replacements[TEMPLATE_SHA_ENTRY] = "$templateSha\n".toByteArray(Charsets.UTF_8)
+            }
+            if (obfuscatedSha != null && readEntry(OBFUSCATED_TEMPLATE_SHA_ENTRY) != null) {
+                replacements[OBFUSCATED_TEMPLATE_SHA_ENTRY] = "$obfuscatedSha\n".toByteArray(Charsets.UTF_8)
+            }
+        }
+
+        val rewritten = temporaryDir.resolve("${target.name}.rewritten")
+        rewriteZip(source, rewritten, replacements, dropSignatureEntries = signingEnabled.get())
+        val aligned = temporaryDir.resolve("${target.name}.aligned")
+        runTool(
+            buildTool("zipalign"),
+            listOf("-f", "-P", "16", "4", rewritten.absolutePath, aligned.absolutePath),
+        )
+        if (signingEnabled.get()) {
+            runTool(
+                buildTool("apksigner"),
+                listOf(
+                    "sign",
+                    "--ks", signingStoreFile.get().asFile.absolutePath,
+                    "--ks-pass", "pass:${signingStorePassword.get()}",
+                    "--ks-key-alias", signingKeyAlias.get(),
+                    "--key-pass", "pass:${signingKeyPassword.get()}",
+                    "--out", target.absolutePath,
+                    aligned.absolutePath,
+                ),
+            )
+        } else {
+            aligned.copyTo(target, overwrite = true)
+        }
+        logger.lifecycle(
+            "Slimmed built-in template of ${source.name} to $abi: " +
+                "${source.length()} -> ${target.length()} bytes",
+        )
+    }
+
+    /** Drops lib/<other-abi>/ entries and stale signature files from a template APK. */
+    private fun stripTemplateAbis(templateBytes: ByteArray, abi: String): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        ZipOutputStream(out).use { zipOut ->
+            ZipInputStream(templateBytes.inputStream()).use { zipIn ->
+                while (true) {
+                    val entry = zipIn.nextEntry ?: break
+                    val name = entry.name
+                    val libAbi = name.removePrefix("lib/").substringBefore('/', "")
+                    val drop = (name.startsWith("lib/") && libAbi.isNotEmpty() && libAbi != abi) ||
+                        isSignatureEntry(name)
+                    if (!drop && !entry.isDirectory) {
+                        writeEntry(zipOut, name, entry.method, zipIn.readBytes(), entry.time)
+                    }
+                    zipIn.closeEntry()
+                }
+            }
+        }
+        return out.toByteArray()
+    }
+
+    private fun rewriteZip(
+        source: File,
+        target: File,
+        replacements: Map<String, ByteArray>,
+        dropSignatureEntries: Boolean,
+    ) {
+        ZipFile(source).use { zip ->
+            ZipOutputStream(target.outputStream().buffered()).use { zipOut ->
+                zip.entries().asSequence().forEach { entry ->
+                    if (entry.isDirectory) return@forEach
+                    if (dropSignatureEntries && isSignatureEntry(entry.name)) return@forEach
+                    val replacement = replacements[entry.name]
+                    if (replacement != null) {
+                        writeEntry(zipOut, entry.name, entry.method, replacement, entry.time)
+                    } else {
+                        val bytes = zip.getInputStream(entry).use { it.readBytes() }
+                        writeEntry(zipOut, entry.name, entry.method, bytes, entry.time)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun writeEntry(zipOut: ZipOutputStream, name: String, method: Int, bytes: ByteArray, time: Long) {
+        val entry = ZipEntry(name)
+        entry.method = if (method == ZipEntry.STORED) ZipEntry.STORED else ZipEntry.DEFLATED
+        if (entry.method == ZipEntry.STORED) {
+            val crc = CRC32()
+            crc.update(bytes)
+            entry.size = bytes.size.toLong()
+            entry.compressedSize = bytes.size.toLong()
+            entry.crc = crc.value
+        }
+        if (time > 0) entry.time = time
+        zipOut.putNextEntry(entry)
+        zipOut.write(bytes)
+        zipOut.closeEntry()
+    }
+
+    private fun nativeLibDigestEntries(templateBytes: ByteArray): List<RuntimeKitDigestEntry> {
+        val entries = mutableListOf<RuntimeKitDigestEntry>()
+        ZipInputStream(templateBytes.inputStream()).use { zipIn ->
+            while (true) {
+                val entry = zipIn.nextEntry ?: break
+                if (!entry.isDirectory && entry.name.startsWith("lib/") && entry.name.endsWith(".so")) {
+                    val bytes = zipIn.readBytes()
+                    entries += RuntimeKitDigestEntry(
+                        path = entry.name,
+                        sizeBytes = bytes.size.toLong(),
+                        sha256 = sha256Hex(bytes),
+                        minLoadAlign = ElfLoadAlignment.parse(
+                            bytes.copyOf(minOf(bytes.size, ElfLoadAlignment.PREFIX_SIZE)),
+                        ).minLoadAlign,
+                    )
+                }
+                zipIn.closeEntry()
+            }
+        }
+        return entries.sortedBy { it.path }
+    }
+
+    private fun replaceNth(text: String, regex: Regex, index: Int, replacement: String): String {
+        var seen = -1
+        return regex.replace(text) { match ->
+            seen++
+            if (seen == index) replacement else match.value
+        }
+    }
+
+    private fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+    private fun isSignatureEntry(name: String): Boolean {
+        if (!name.startsWith("META-INF/")) return false
+        val fileName = name.removePrefix("META-INF/")
+        return fileName == "MANIFEST.MF" ||
+            fileName.endsWith(".SF") || fileName.endsWith(".RSA") ||
+            fileName.endsWith(".DSA") || fileName.endsWith(".EC")
+    }
+
+    private fun buildTool(name: String): File {
+        val buildTools = sdkDirectory.get().asFile.resolve("build-tools")
+        val candidates = buildTools.listFiles()
+            ?.filter { it.isDirectory }
+            ?.sortedByDescending { it.name }
+            .orEmpty()
+        for (dir in candidates) {
+            for (candidateName in listOf(name, "$name.exe", "$name.bat")) {
+                val tool = dir.resolve(candidateName)
+                if (tool.isFile) return tool
+            }
+        }
+        throw GradleException(
+            "Cannot slim the built-in template per ABI: $name not found under $buildTools",
+        )
+    }
+
+    private fun runTool(tool: File, args: List<String>) {
+        val process = ProcessBuilder(listOf(tool.absolutePath) + args)
+            .redirectErrorStream(true)
+            .start()
+        val output = process.inputStream.readBytes().toString(Charsets.UTF_8)
+        val exit = process.waitFor()
+        require(exit == 0) { "${tool.name} ${args.firstOrNull()} failed with exit $exit: $output" }
+    }
+
+    private companion object {
+        val knownAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+        const val TEMPLATE_ENTRY = "assets/runtime-kit/template.apk"
+        const val OBFUSCATED_TEMPLATE_ENTRY = "assets/runtime-kit/template-obfuscated.apk"
+        const val RUNTIME_KIT_JSON_ENTRY = "assets/runtime-kit/runtime-kit.json"
+        const val BUILD_CONTRACT_ENTRY = "assets/runtime-kit/build-contract.json"
+        const val NATIVE_LIBS_ENTRY = "assets/runtime-kit/native-libs.json"
+        const val TEMPLATE_SHA_ENTRY = "assets/runtime-kit/template.apk.sha256"
+        const val OBFUSCATED_TEMPLATE_SHA_ENTRY = "assets/runtime-kit/template-obfuscated.apk.sha256"
+    }
+}
+
 // In-process APK builder (docs/ocr-yolo-hid/PACKAGING.md section 8): the
 // host compiles the APK Builder template plugin's builder implementation
 // directly, so packaging needs no external plugin. Only the
@@ -786,6 +1087,15 @@ abstract class CopyBuiltInBuilderSourcesTask : DefaultTask() {
     }
 }
 
+// Signing identity for re-signing split APKs after the per-ABI template
+// slimming transform rewrites them (same keystore the release/debug
+// signing config uses; absent in CI, where the APKs stay unsigned).
+val hostSigningEnabled = signs.isValid
+val hostSigningStoreFile = if (hostSigningEnabled) file(signs.properties["storeFile"] as String) else null
+val hostSigningStorePassword = if (hostSigningEnabled) signs.properties["storePassword"] as String else null
+val hostSigningKeyAlias = if (hostSigningEnabled) signs.properties["keyAlias"] as String else null
+val hostSigningKeyPassword = if (hostSigningEnabled) signs.properties["keyPassword"] as String else null
+
 androidComponents {
     onVariants { variant ->
         if (variant.flavorName == flavorNameApp) {
@@ -823,6 +1133,25 @@ androidComponents {
                 packageBuiltInRuntimeKit,
                 PackageBuiltInRuntimeKitTask::outputDirectory,
             )
+            // Each ABI split keeps only its own ABI in the embedded
+            // templates; the universal APK keeps all four.
+            val slimBuiltInTemplateAbi = tasks.register<SlimBuiltInTemplateAbiTask>(
+                "slim${variant.name.asGradleTaskNamePart()}BuiltInTemplateAbi",
+            ) {
+                sdkDirectory.set(androidComponents.sdkComponents.sdkDirectory)
+                signingEnabled.set(hostSigningEnabled)
+                hostSigningStoreFile?.let { signingStoreFile.set(it) }
+                hostSigningStorePassword?.let { signingStorePassword.set(it) }
+                hostSigningKeyAlias?.let { signingKeyAlias.set(it) }
+                hostSigningKeyPassword?.let { signingKeyPassword.set(it) }
+                description = "Slims the embedded Runtime Kit templates of each ABI split APK to that ABI"
+            }
+            variant.artifacts.use(slimBuiltInTemplateAbi)
+                .wiredWithDirectories(
+                    SlimBuiltInTemplateAbiTask::inputApkDirectory,
+                    SlimBuiltInTemplateAbiTask::outputApkDirectory,
+                )
+                .toTransform(SingleArtifact.APK)
         }
     }
 }
@@ -3106,6 +3435,34 @@ tasks.register("verifyAppReleaseBuiltInTemplate") {
                             "$apk built-in template $featureTemplateId is missing OCR model assets"
                         }
                     }
+                }
+                // Per-ABI template slimming: a split host embeds templates
+                // carrying only its own ABI native libraries, the universal
+                // host all four; runtime-kit.json must declare the same.
+                val hostAbi = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+                    .firstOrNull { apk.name.contains("-$it.") || apk.name.contains("-$it-") }
+                val expectedAbis = if (hostAbi != null) {
+                    setOf(hostAbi)
+                } else {
+                    setOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+                }
+                listOf(template, obfuscatedTemplate).forEach { embedded ->
+                    val embeddedBytes = zip.getInputStream(embedded).use { it.readBytes() }
+                    val embeddedAbis = ZipInputStream(embeddedBytes.inputStream()).use { inner ->
+                        generateSequence { inner.nextEntry?.name }
+                            .filter { it.startsWith("lib/") && it.endsWith(".so") }
+                            .map { it.removePrefix("lib/").substringBefore('/') }
+                            .toSet()
+                    }
+                    require(embeddedAbis == expectedAbis) {
+                        "$apk embedded ${embedded.name} native ABIs $embeddedAbis != expected $expectedAbis"
+                    }
+                }
+                val declaredAbis = Regex("\"supportedAbis\": \[([^]]*)]")
+                    .find(kitText)?.groupValues?.get(1)
+                    ?.let { Regex("\"([^\"]+)\"").findAll(it).map { match -> match.groupValues[1] }.toSet() }
+                require(declaredAbis == expectedAbis) {
+                    "$apk runtime-kit.json supportedAbis $declaredAbis != expected $expectedAbis"
                 }
                 logger.lifecycle(
                     "verifyAppReleaseBuiltInTemplate: ${apk.name} embeds runtime-kit/template.apk " +
