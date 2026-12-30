@@ -29,7 +29,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="center_horizontal"
-        android:paddingVertical="2dp"
+        android:paddingVertical="8dp"
         android:baselineAligned="false">
 
         <LinearLayout

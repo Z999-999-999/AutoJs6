@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Injected into inrt template variants that do NOT package the HID ble
+     transport (HID unticked, or ticked with usb/network only): the base
+     manifest declares the Bluetooth permissions unconditionally, and
+     docs/ocr-yolo-hid/PACKAGING.md section 4 requires a template without
+     ble to ship without any of them. ACCESS_FINE_LOCATION stays: it is a
+     baseline permission with non-Bluetooth uses. -->
+<manifest
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_ADMIN"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_CONNECT"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_SCAN"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_ADVERTISE"
+        tools:node="remove" />
+</manifest>

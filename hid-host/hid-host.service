@@ -1,0 +1,18 @@
+[Unit]
+Description=AutoJs6 HID host panel (USB + WS channels)
+After=network.target
+
+[Service]
+# Put the hid-host/ directory here, or adjust WorkingDirectory.
+WorkingDirectory=/opt/hid-host
+# Fixed state file: WS token and auto switches survive restarts.
+# Create the directory first: mkdir -p /var/lib/hid-host
+Environment=HID_HOST_STATE_FILE=/var/lib/hid-host/panel-state.json
+# Panel has no authentication (test-stage decision): trusted LAN only,
+# never expose 8770/8765 to the public internet.
+ExecStart=/usr/bin/python3 cli.py serve-backend --host 0.0.0.0 --port 8770
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

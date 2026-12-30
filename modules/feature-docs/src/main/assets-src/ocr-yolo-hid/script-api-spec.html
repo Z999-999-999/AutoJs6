@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>脚本 API 规范 | AutoJs6 离线文档</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body{font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;
+margin:0;padding:16px;line-height:1.65;color:#1a1a1a;background:#fff;font-size:15px}
+h1{font-size:22px;border-bottom:2px solid #e5e5e5;padding-bottom:8px}
+h2{font-size:18px;margin-top:28px;border-bottom:1px solid #eee;padding-bottom:4px}
+h3{font-size:16px;margin-top:22px}h4{font-size:15px}
+code{background:#f3f3f3;padding:1px 5px;border-radius:4px;font-size:13px;word-break:break-all}
+pre{background:#f6f8fa;padding:12px;border-radius:6px;overflow-x:auto}
+pre code{background:none;padding:0;word-break:normal}
+table{border-collapse:collapse;display:block;overflow-x:auto;margin:12px 0}
+th,td{border:1px solid #ddd;padding:6px 10px;font-size:13px;vertical-align:top}
+th{background:#f6f8fa}
+blockquote{border-left:4px solid #ddd;margin:12px 0;padding:4px 12px;color:#555}
+a{color:#0366d6;text-decoration:none}
+.nav{margin-bottom:16px;font-size:13px}
+@media (prefers-color-scheme:dark){
+body{background:#121212;color:#e0e0e0}code{background:#2a2a2a}pre{background:#1e1e1e}
+th{background:#1e1e1e}th,td{border-color:#333}h1,h2{border-color:#333}
+blockquote{border-color:#444;color:#aaa}a{color:#58a6ff}}
+</style>
+</head>
+<body>
+<div class="nav"><a href="../index.html">离线文档首页</a> · <a href="index.html">新增功能文档</a></div>
+<h1>脚本 API 规范（OCR / YOLO / HID / IME / features）</h1>
+<blockquote>状态：正式版。2026-12-23 按分支 <code>feature/ocr-yolo-hid</code> 的实现逐方法核对 （参数名/类型/默认值/返回值/错误码），与实现不一致处在文末「已知不一致」 列明，不以文档掩盖实现现状。 示例见 <code>examples/ocr-yolo-hid/</code>，类型声明见 <code>types/autojs6-extensions.d.ts</code>， 输入法专题见 <a href="ime.html">IME.md</a>，打包勾选见 <a href="packaging.html">PACKAGING.md</a>。 验证状态：OCR、YOLO、HID <code>network</code>/<code>usb</code>、IME 已真机验证； HID <code>ble</code> 代码+单测完成，真机配对/注入待人在场验证。</blockquote>
+<h2>1. 总体规范</h2>
+<h3>1.1 模块对象</h3>
+<table><thead><tr><th>功能</th><th>全局对象</th><th>形态</th><th>打包勾选</th></tr></thead><tbody>
+<tr><td>OCR（新增）</td><td><code>ocr.newOcr()</code></td><td>多实例</td><td>OCR</td></tr>
+<tr><td>OCR（上游既有）</td><td><code>ocr(...)</code> / <code>ocr.recognizeText</code> 等</td><td>见 §2.4</td><td>无（插件引擎另行）</td></tr>
+<tr><td>YOLO</td><td><code>yolov8Api</code></td><td><code>newYolov8()</code> 多实例</td><td>YOLO</td></tr>
+<tr><td>HID（统一）</td><td><code>hidEvent</code></td><td>单例连接（与设置页共享会话）</td><td>HID</td></tr>
+<tr><td>蓝牙 HID（兼容别名）</td><td><code>bleEvent</code></td><td>单例，强制 BLE transport</td><td>HID</td></tr>
+<tr><td>功能预检</td><td><code>features</code></td><td><code>isAvailable()</code> / <code>hidTransports()</code></td><td>无</td></tr>
+<tr><td>输入法</td><td><code>ime</code></td><td>单例，脚本模式不弹键盘直输</td><td>无（默认内置）</td></tr>
+</tbody></table>
+<ul>
+<li>全局对象永远存在。未勾选对应功能时，<strong>入口调用</strong>抛 <code>FEATURE_NOT_INCLUDED</code>（<code>ocr.newOcr()</code>、<code>yolov8Api.newYolov8()</code> / <code>yolov8Api.getDefaultConfig()</code>、<code>hidEvent.init(...)</code> 及 <code>initUsbDevice*</code>、<code>bleEvent.startConnect(...)</code>）；已连接后的动作方法 不抛此错，未连接时返回 <code>false</code> + <code>HID_NOT_CONNECTED</code>。</li>
+<li>本体开发与打包独立 APK 使用同一套 API；区别只在功能是否被打进包体 （含超集模板按勾选裁剪，见 PACKAGING.md §9）。</li>
+<li>所有配置都在脚本端传参；<code>model.json</code> 只作打包校验与默认值，不替代脚本参数。</li>
+<li>坐标均为屏幕/图片像素坐标（原图坐标系，region 偏移已计入）。</li>
+</ul>
+<h3>1.2 生命周期与返回约定</h3>
+<pre><code>let instance = ocr.newOcr();          // 1. 创建实例（HID 为单例连接）
+let ok = instance.initOcr(config);    // 2. 初始化，返回 boolean
+if (!ok) { log(instance.getErrorMsg()); }
+let result = instance.ocrImage(img);  // 3. 调用
+instance.releaseAll();                // 4. 释放；脚本退出时自动兜底</code></pre>
+<table><thead><tr><th>场景</th><th>返回</th></tr></thead><tbody>
+<tr><td>初始化 / 动作执行</td><td><code>boolean</code>，失败原因用 <code>getErrorMsg()</code> 查询</td></tr>
+<tr><td>OCR / YOLO 识别</td><td>结构化数组 <code>Array&lt;Object&gt;</code>，失败/无结果均返回 <code>[]</code>（靠 <code>getErrorMsg()</code> 区分）</td></tr>
+<tr><td>错误查询</td><td>`string \</td><td>null<code>，</code>null` 表示最近一次调用无错误（个别保留情形见文末清单）</td></tr>
+</tbody></table>
+<ul>
+<li>初始化只在脚本开头做一次；重复 <code>initOcr</code> / <code>initYoloModel</code> 会先释放旧模型， 新初始化失败时实例处于未初始化状态（不会半加载）。</li>
+<li>脚本停止时运行时自动释放 OCR/YOLO 实例、HID <code>stopAll</code> 并关闭脚本自有连接 （设置页发起的连接保留）、恢复 IME 正常模式；文档仍要求显式释放。</li>
+<li>错误信息以稳定前缀开头（如 <code>OCR_MODEL_NOT_FOUND: ...</code>），脚本可按前缀判断， 不要匹配完整文案。</li>
+</ul>
+<h3>1.3 功能预检：<code>features</code></h3>
+<table><thead><tr><th>方法</th><th>参数</th><th>返回</th><th>说明</th></tr></thead><tbody>
+<tr><td><code>features.isAvailable(feature)</code></td><td><code>feature: string</code>，`&quot;ocr&quot; \</td><td>&quot;yolo&quot; \</td><td>&quot;hid&quot;`（小写，大小写敏感）</td><td><code>boolean</code></td><td>未知字符串返回 <code>false</code>，不抛错。打包未勾选或被裁剪时为 <code>false</code></td></tr>
+<tr><td><code>features.hidTransports()</code></td><td>无</td><td><code>string[]</code></td><td>本包实际打包的 HID 通道，固定顺序 <code>[&quot;ble&quot;,&quot;usb&quot;,&quot;network&quot;]</code> 的子集；HID 未打包时 <code>[]</code>。<code>init</code> 用未打包通道返回 <code>false</code> + <code>HID_TRANSPORT_NOT_INCLUDED</code></td></tr>
+</tbody></table>
+<h2>2. OCR：<code>ocr.newOcr()</code></h2>
+<p>默认引擎 PP-OCRv6 small + NCNN（与 YOLO 共用一份 NCNN 运行时），模型已打包进 assets，脚本不用传模型路径；自备模型用 <code>modelsDir</code> 覆盖。</p>
+<h3>2.1 实例方法</h3>
+<table><thead><tr><th>方法</th><th>参数</th><th>返回</th><th>说明</th></tr></thead><tbody>
+<tr><td><code>ocr.newOcr()</code></td><td>无</td><td>实例</td><td>未勾选 OCR 抛 <code>FEATURE_NOT_INCLUDED</code></td></tr>
+<tr><td><code>initOcr()</code> / <code>initOcr(config)</code></td><td><code>config?: object</code>，见 §2.2；不传/<code>null</code> 用默认配置</td><td><code>boolean</code></td><td>配置类型不对返回 <code>false</code> + <code>OCR_INVALID_CONFIG</code></td></tr>
+<tr><td><code>ocrBitmap(image, timeout?, extra?)</code></td><td><code>image</code>：Bitmap 或 <code>images.captureScreen()</code>/<code>images.read()</code> 结果；<code>timeout?: number</code> 毫秒，默认 <code>20000</code>，<code>&lt;=0</code> 不限时；<code>extra?: object</code> 见 §2.3</td><td>结果数组</td><td>超时返回已识别的部分结果 + <code>OCR_TIMEOUT</code></td></tr>
+<tr><td><code>ocrImage(image, timeout?, extra?)</code></td><td>同上</td><td>结果数组</td><td><code>ocrBitmap</code> 别名，两者入参完全一致</td></tr>
+<tr><td><code>isInitialized()</code></td><td>无</td><td><code>boolean</code></td><td>det+rec 均已加载为 <code>true</code></td></tr>
+<tr><td><code>getErrorMsg()</code></td><td>无</td><td>`string \</td><td>null`</td><td>最近一次错误</td></tr>
+<tr><td><code>releaseAll()</code></td><td>无</td><td><code>boolean</code>（恒 <code>true</code>）</td><td>释放 det+rec，可重复调用</td></tr>
+<tr><td><code>release()</code></td><td>无</td><td><code>boolean</code>（恒 <code>true</code>）</td><td><code>releaseAll</code> 别名（与 YOLO 拼写对称）</td></tr>
+</tbody></table>
+<p>结果项：<code>{ label: string, confidence: number, x, y, width, height, center: {x, y} }</code>， <code>x/y</code> 为左上角（原图像素），<code>center</code> 可直接用于点击。低于 <code>dropScore</code> （或 <code>extra.minConfidence</code>）的结果被丢弃，空文本不返回。</p>
+<h3>2.2 <code>initOcr</code> 配置字段</h3>
+<p>未知字段忽略；snake_case 别名（如 <code>num_thread</code>、<code>models_dir</code>）亦可。</p>
+<table><thead><tr><th>字段</th><th>类型</th><th>默认</th><th>说明</th></tr></thead><tbody>
+<tr><td><code>type</code></td><td>string</td><td><code>&quot;paddleOcrNcnnV6&quot;</code></td><td>仅支持此值，其余 <code>OCR_INVALID_CONFIG</code></td></tr>
+<tr><td><code>modelTier</code></td><td>`&quot;tiny&quot;\</td><td>&quot;small&quot;\</td><td>&quot;medium&quot;`</td><td><code>&quot;small&quot;</code></td><td>内置模型档位（<code>assets/models/ocr/&lt;tier&gt;/</code>）；非法值静默回退 <code>small</code></td></tr>
+<tr><td><code>numThread</code></td><td>number</td><td><code>2</code></td><td>NCNN CPU 线程数，须 1..16</td></tr>
+<tr><td><code>padding</code></td><td>number</td><td><code>32</code></td><td>图像外接白框像素，须 0..256；结果坐标已还原</td></tr>
+<tr><td><code>maxSideLen</code></td><td>number</td><td><code>768</code></td><td>长边缩放上限，<code>0</code> 不缩放，非 0 须 ≥32</td></tr>
+<tr><td><code>backend</code></td><td>`&quot;auto&quot;\</td><td>&quot;cpu&quot;\</td><td>&quot;vulkan&quot;`</td><td>见注</td><td>默认 cpu；auto 安全回退 cpu，Vulkan 须显式 opt-in</td></tr>
+<tr><td><code>useFp16</code></td><td>boolean</td><td><code>false</code></td><td>FP16 默认关（部分设备乱码/NaN），真机验证后再开</td></tr>
+<tr><td><code>modelsDir</code></td><td>string</td><td>无</td><td>外部模型目录，内含 <code>&lt;detName&gt;.ncnn.param/.bin</code>、<code>&lt;recName&gt;.ncnn.param/.bin</code>、keys 文件；给了就不用内置模型</td></tr>
+<tr><td><code>detName</code> / <code>recName</code> / <code>keysName</code></td><td>string</td><td><code>&quot;det&quot;</code> / <code>&quot;rec&quot;</code> / <code>&quot;keys.txt&quot;</code></td><td>模型基名/字典文件名；keys 缺失时回退找 <code>keys.txt</code>、<code>dict.txt</code></td></tr>
+<tr><td><code>detThreshold</code></td><td>number</td><td><code>0.2</code></td><td>DBNet 二值化阈值，0..1</td></tr>
+<tr><td><code>boxThreshold</code></td><td>number</td><td><code>0.45</code></td><td>框内平均概率下限，0..1</td></tr>
+<tr><td><code>unclipRatio</code></td><td>number</td><td><code>1.4</code></td><td>扩框比，1..3</td></tr>
+<tr><td><code>dropScore</code></td><td>number</td><td><code>0.5</code></td><td>结果置信度下限，0..1，可被 <code>extra.minConfidence</code> 覆盖</td></tr>
+<tr><td><code>recHeight</code> / <code>recMaxWidth</code></td><td>number</td><td><code>48</code> / <code>1600</code></td><td>识别输入高/宽上限</td></tr>
+<tr><td><code>recOutputIsProbability</code></td><td>boolean</td><td><code>false</code></td><td>rec 模型末层已带 softmax 时设 <code>true</code>（只影响置信度）</td></tr>
+<tr><td><code>detInputName</code>/<code>detOutputName</code>/<code>recInputName</code>/<code>recOutputName</code></td><td>string</td><td><code>&quot;in0&quot;</code>/<code>&quot;out0&quot;</code></td><td>NCNN blob 名，自备转换模型不同时覆盖</td></tr>
+</tbody></table>
+<blockquote>注（backend）：默认 <code>&quot;cpu&quot;</code>；<code>&quot;auto&quot;</code> 安全回退 cpu（Vulkan 路径真机乱码），只有显式 <code>&quot;vulkan&quot;</code> 才走 Vulkan。</blockquote>
+<h3>2.3 <code>extra</code> 字段</h3>
+<table><thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody>
+<tr><td><code>region</code></td><td><code>{x, y, width, height}</code></td><td>只识别该区域（原图像素，自动裁剪到图内）；结果坐标已加回偏移。区域完全在图外返回 <code>[]</code> + <code>OCR_INVALID_REGION</code>；形状不对（如缺字段）当前静默忽略、按全图识别</td></tr>
+<tr><td><code>minConfidence</code></td><td>number</td><td>本次调用的置信度下限，覆盖 <code>dropScore</code></td></tr>
+</tbody></table>
+<p><code>extra</code> 本身不是对象时返回 <code>[]</code> + <code>OCR_INVALID_EXTRA</code>。</p>
+<h3>2.4 上游既有 <code>ocr</code> 表面（与新增功能无关，勿混淆）</h3>
+<p><code>ocr</code> 全局同时承载上游 OCR 插件体系（ML Kit / Paddle / Rapid 插件引擎）， 与 §2.1 的 NCNN 实例互不影响，也不要求勾选 OCR 功能：</p>
+<table><thead><tr><th>方法</th><th>签名</th><th>返回</th></tr></thead><tbody>
+<tr><td><code>ocr(input?, optionsOrRegion?)</code></td><td>模块调用，等同 <code>recognizeText</code></td><td><code>string[]</code></td></tr>
+<tr><td><code>ocr.recognizeText(input?, optionsOrRegion?)</code></td><td><code>input</code>：图片对象/路径，缺省截当前屏；第二参 options 对象或 region</td><td><code>string[]</code>（纯文本行）</td></tr>
+<tr><td><code>ocr.detect(input?, optionsOrRegion?)</code></td><td>同上</td><td>上游 <code>OcrResult[]</code>（含 bounds 等，字段与 §2.1 不同）</td></tr>
+<tr><td><code>ocr.summary()</code></td><td>无参</td><td><code>string</code>（当前/可选引擎摘要）</td></tr>
+<tr><td><code>ocr.tap(mode)</code> / <code>ocr.mode</code></td><td><code>mode</code>：`&quot;mlkit&quot;\</td><td>&quot;paddle&quot;\</td><td>&quot;rapid&quot;\</td><td>&quot;auto&quot;\</td><td>&quot;&quot;<code>（不区分大小写）或引擎模块对象；</code>&quot;&quot;`/nullish 为自动</td><td>无/<code>string</code></td></tr>
+</tbody></table>
+<p>新脚本优先用 <code>ocr.newOcr()</code>（单机内置、打包可勾选）；上游表面细节以 AutoJs6 上游文档为准。</p>
+<h3>2.5 OCR 错误码</h3>
+<p><code>FEATURE_NOT_INCLUDED</code>（抛错）、<code>OCR_INVALID_CONFIG</code>、<code>OCR_INVALID_IMAGE</code>、 <code>OCR_INVALID_EXTRA</code>、<code>OCR_INVALID_REGION</code>、<code>OCR_NOT_INITIALIZED</code>、 <code>OCR_MODEL_DIR_NOT_FOUND</code>、<code>OCR_MODEL_DIR_REQUIRED</code>、<code>OCR_MODEL_NOT_INCLUDED</code> （内置模型未打包且未给 <code>modelsDir</code>）、<code>OCR_MODEL_NOT_FOUND</code>、<code>OCR_MODEL_EMPTY</code>、 <code>OCR_MODEL_INVALID</code>（param 非 NCNN 文本格式）、<code>OCR_MODEL_UNREADABLE</code>、 <code>OCR_MODEL_EXTRACT_FAILED</code>、<code>OCR_KEYS_NOT_FOUND</code>、<code>OCR_KEYS_INVALID</code>、 <code>OCR_DET_LOAD_FAILED</code>、<code>OCR_REC_LOAD_FAILED</code>、<code>OCR_MODEL_LOAD_FAILED</code>、 <code>OCR_DET_FAILED</code>、<code>OCR_REC_FAILED</code>、<code>OCR_REC_OUTPUT_SHAPE</code>、 <code>OCR_INFERENCE_FAILED</code>、<code>OCR_TIMEOUT</code>（返回部分结果）。</p>
+<h3>2.6 完整示例</h3>
+<p>见 <code>examples/ocr-yolo-hid/ocr.js</code>（预检 → 初始化 → 截屏 → 识别 → 释放）。</p>
+<h2>3. YOLO：<code>yolov8Api</code></h2>
+<p>首版兼容自备 YOLOv8s/YOLO11 NCNN 权重（<code>param</code>+<code>bin</code>，权重不内置）； 类别、阈值全部脚本端传参，<code>labels</code> 顺序与个数必须与训练一致 （个数不符时首次检测返回 <code>[]</code> 并在错误信息中写明期望通道数 <code>4 + labels.length</code>）。</p>
+<h3>3.1 全局与实例方法</h3>
+<table><thead><tr><th>方法</th><th>参数</th><th>返回</th><th>说明</th></tr></thead><tbody>
+<tr><td><code>yolov8Api.newYolov8()</code></td><td>无</td><td>实例</td><td>未勾选 YOLO 抛 <code>FEATURE_NOT_INCLUDED</code></td></tr>
+<tr><td><code>yolov8Api.getDefaultConfig(modelName, inputSize, confThreshold, iouThreshold, bindCpu, useVulkan, labels)</code></td><td>见 §3.2；<code>useVulkan</code> 此入口仅收整数 <code>0/1</code></td><td>配置对象（7 个字段）</td><td>未勾选抛 <code>FEATURE_NOT_INCLUDED</code>；不含 <code>num_thread</code>/<code>preprocess</code>/<code>channelOrder</code>，需要时手动加字段</td></tr>
+<tr><td><code>yolov8Api.getLastRawStats()</code></td><td>无</td><td><code>string</code></td><td>最近创建实例的原始输出诊断；无实例/未检测过为 <code>&quot;&quot;</code></td></tr>
+<tr><td>实例 <code>getDefaultConfig(...)</code></td><td>同上，但 <code>useVulkan</code> 另收 <code>&quot;auto&quot;</code>/<code>true</code>/<code>false</code>/<code>&quot;cpu&quot;</code>/<code>&quot;vulkan&quot;</code></td><td>配置对象（另含 <code>num_thread: 4</code>、<code>preprocess: &quot;letterbox&quot;</code>、<code>channelOrder: &quot;rgb&quot;</code>）</td><td>推荐用实例版；参数缺失/类型不对时逐项回退默认值（<code>yolov8s-640</code>/640/0.25/0.35/<code>&quot;ALL&quot;</code>/关）</td></tr>
+<tr><td>实例 <code>initYoloModel(config, paramPath, binPath)</code></td><td><code>config</code>：上面返回的对象（可改字段，见 §3.2）；路径为 NCNN param/bin 文件路径，空缺时回退 <code>config.paramPath</code>/<code>config.binPath</code>；相对路径按脚本工作目录（项目目录）解析，权重放项目 <code>models/</code> 时写 <code>models/model.ncnn.param</code> 即可，本体调试与打包独立 APK 同一写法；绝对路径原样使用</td><td><code>boolean</code></td><td>校验：inputSize 为 32 倍数、阈值 0..1、labels 非空无重复、文件存在非空、param 魔数 <code>7767517</code></td></tr>
+<tr><td>实例 <code>initYoloModel(config, paramPath, binPath, expectedParamSha256, expectedBinSha256)</code></td><td>另加可选 SHA-256 期望值（<code>null</code> 跳过）</td><td><code>boolean</code></td><td>校验模型文件完整性</td></tr>
+<tr><td>实例 <code>detectBitmap(image, labels?)</code></td><td><code>image</code>：Bitmap 或 <code>images</code> 结果；<code>labels?: string[]</code> 只保留这些类别，缺省/<code>[]</code> 全部返回</td><td>结果数组</td><td>未初始化/失败返回 <code>[]</code> + <code>getErrorMsg()</code>；过滤名写错只会得到 <code>[]</code>，不报错</td></tr>
+<tr><td>实例 <code>detectImage(image, labels?)</code></td><td>同上</td><td>结果数组</td><td><code>detectBitmap</code> 别名</td></tr>
+<tr><td>实例 <code>getLastRawStats()</code></td><td>无</td><td><code>string</code></td><td>最近一次原始输出诊断（shape/逐通道范围/top-5 分数）；检出为 0 时先看它</td></tr>
+<tr><td>实例 <code>isInitialized()</code></td><td>无</td><td><code>boolean</code></td><td>模型已加载为 <code>true</code></td></tr>
+<tr><td>实例 <code>getErrorMsg()</code></td><td>无</td><td>`string \</td><td>null`</td><td>最近一次错误</td></tr>
+<tr><td>实例 <code>release()</code> / <code>releaseAll()</code></td><td>无</td><td><code>boolean</code>（恒 <code>true</code>）</td><td>释放模型，可重复调用；两者互为别名</td></tr>
+</tbody></table>
+<p>结果项：<code>{ name, label, classId, confidence, left, top, right, bottom, width, height, center: {x, y} }</code>， 坐标为原图像素（浮点）；<code>label</code> 是 <code>name</code> 的别名，<code>width/height</code> 为框宽高。 结果按置信度降序，已做同类 NMS。类分数明显越出 0..1（导出剥离 sigmoid）时 自动做 sigmoid 变换。</p>
+<h3>3.2 配置对象字段</h3>
+<p><code>getDefaultConfig</code> 返回的对象可直接改字段再传 <code>initYoloModel</code>； 解析时 snake_case/旧拼写（<code>imgsz</code>、<code>box_thr</code>、<code>obj_names</code>、<code>useVulkanCompute</code>、 <code>backend</code> 等）亦可，但新脚本用下表规范名。</p>
+<table><thead><tr><th>字段</th><th>类型</th><th>默认</th><th>说明</th></tr></thead><tbody>
+<tr><td><code>modelName</code></td><td>string</td><td><code>&quot;yolov8s-640&quot;</code></td><td>模型标识（仅记录，不决定加载）</td></tr>
+<tr><td><code>inputSize</code></td><td>number</td><td><code>640</code></td><td>训练 <code>imgsz</code>，须为 32 的倍数</td></tr>
+<tr><td><code>confThreshold</code></td><td>number</td><td><code>0.25</code></td><td>置信度阈值，0..1</td></tr>
+<tr><td><code>iouThreshold</code></td><td>number</td><td><code>0.35</code></td><td>IoU/NMS 阈值，0..1</td></tr>
+<tr><td><code>bindCpu</code></td><td>`&quot;ALL&quot;\</td><td>&quot;BIG&quot;\</td><td>&quot;LITTLE&quot;`</td><td><code>&quot;ALL&quot;</code></td><td>CPU 绑核；非法值回退 <code>ALL</code></td></tr>
+<tr><td><code>useVulkan</code></td><td>`0 \</td><td>1 \</td><td>&quot;auto&quot;`</td><td><code>0</code></td><td><code>1</code> Vulkan、<code>0</code> CPU、<code>&quot;auto&quot;</code> 自动（实例版生成；全局版仅 0/1）</td></tr>
+<tr><td><code>labels</code></td><td><code>string[]</code></td><td>无默认，必填</td><td>类别名，顺序与个数须与训练一致</td></tr>
+<tr><td><code>num_thread</code></td><td>number</td><td><code>4</code>（实例版生成）</td><td>NCNN 线程数，须 1..16</td></tr>
+<tr><td><code>preprocess</code></td><td>`&quot;letterbox&quot;\</td><td>&quot;stretch&quot;`</td><td><code>&quot;letterbox&quot;</code></td><td>保比例+灰边 / 直接拉伸；检出为 0 且怀疑训练口径不同时切换对比</td></tr>
+<tr><td><code>channelOrder</code></td><td>`&quot;rgb&quot;\</td><td>&quot;bgr&quot;`</td><td><code>&quot;rgb&quot;</code></td><td>通道序</td></tr>
+</tbody></table>
+<h3>3.3 YOLO 错误</h3>
+<p>包装层：<code>FEATURE_NOT_INCLUDED</code>（抛错）、<code>YOLO_INVALID_CONFIG</code>、 <code>YOLO_INVALID_MODEL_PATH</code>、<code>YOLO_INVALID_IMAGE</code>。 引擎层错误为可读英文文案（无稳定前缀），包括：未初始化、Bitmap 已回收、 配置校验失败（inputSize/阈值/线程数/labels）、模型文件不存在/为空、 SHA-256 不符、param 非文本 NCNN 格式、native 加载失败、 输出 shape 与 <code>4 + labels.length</code> 不符、推理失败。 脚本判断成败用返回值 + <code>getErrorMsg()</code> 是否为 <code>null</code>，不要匹配文案。</p>
+<h3>3.4 完整示例</h3>
+<p>见 <code>examples/ocr-yolo-hid/yolo.js</code>（含 dets=0 时打印 <code>getLastRawStats()</code>）。</p>
+<h2>4. HID：<code>hidEvent</code> / <code>bleEvent</code></h2>
+<p>统一入口 <code>hidEvent</code>，用 <code>transport</code> 区分通道，后面的动作代码完全不用动：</p>
+<table><thead><tr><th><code>transport</code></th><th>形态</th><th>主控端</th></tr></thead><tbody>
+<tr><td><code>&quot;network&quot;</code></td><td>手机经 WebSocket 连主控</td><td><code>python3 cli.py serve-backend</code>（WS :8765，面板 token）</td></tr>
+<tr><td><code>&quot;usb&quot;</code></td><td>Ubuntu 主机 USB 直连，accessory 数据通道</td><td>主控激活配件模式 + <code>serve-usb</code>/后台 USB 通道；手机点授权弹窗</td></tr>
+<tr><td><code>&quot;ble&quot;</code></td><td>手机作 GATT 客户端连 BLE HID 盒/主控</td><td><code>python3 cli.py serve-ble</code></td></tr>
+</tbody></table>
+<p>连接是进程级单例：脚本 <code>init</code> 与抽屉「HID 连接」页共享同一会话。 已连接时再 <code>init</code> 同一 transport 直接返回 <code>true</code>（新配置被忽略， 改地址/token 先 <code>close()</code>）；换 transport 返回 <code>false</code> + <code>HID_TRANSPORT_CONFLICT</code>。所有动作同步等待主控 ACK（默认 5 秒， 长手势按时长延长）；断线期间命令直接失败、绝不排队重放。</p>
+<h3>4.1 <code>init</code> 配置字段</h3>
+<p>配置合并优先级：脚本参数 &gt; 抽屉「HID 连接」用户设置 &gt; 打包预设 &gt; 内置默认。 脚本里写空字符串的字段视为未写、继续向下合并（故 <code>token: &quot;&quot;</code> 不会清掉 设置里保存的 token）。</p>
+<table><thead><tr><th>字段</th><th>类型</th><th>默认</th><th>说明</th></tr></thead><tbody>
+<tr><td><code>transport</code></td><td>`&quot;ble&quot;\</td><td>&quot;usb&quot;\</td><td>&quot;network&quot;`</td><td>设置/预设，无则 <code>&quot;usb&quot;</code></td><td>通道；大小写不敏感</td></tr>
+<tr><td><code>centerUrl</code></td><td>string</td><td>设置/预设</td><td><code>network</code> 主控地址，<code>ws://</code> 或 <code>wss://</code>（<code>http/https</code> 亦映射）；token 不要放 URL 里</td></tr>
+<tr><td><code>token</code></td><td>string</td><td>设置/预设</td><td>面板 WS token（默认生成并持久化，面板关了 token 才可空）；经 <code>Authorization: Bearer</code> 头发送</td></tr>
+<tr><td><code>deviceName</code></td><td>string</td><td><code>&quot;&quot;</code>（= 默认名 <code>autojs-hid-ble</code>）</td><td><code>ble</code> 广播名或 MAC 地址（MAC 跳过扫描）</td></tr>
+<tr><td><code>timeout</code></td><td>number（毫秒）</td><td><code>15000</code></td><td>连接超时；network 钳制 1000..60000，usb/ble 下限 1000</td></tr>
+<tr><td><code>autoReconnect</code></td><td>boolean</td><td><code>true</code></td><td>已建立连接断开后自动重连（network/ble）；首次连接失败不重试</td></tr>
+<tr><td><code>offsetX</code> / <code>offsetY</code></td><td>number（像素）</td><td>持久化的 <code>setOffset</code> 值</td><td>坐标微调，见 <code>setOffset</code></td></tr>
+<tr><td><code>screenWidth</code> / <code>screenHeight</code> / <code>orientation</code></td><td>number</td><td>自动上报真实分辨率/旋转</td><td>一般不要传；传了宽高仍自动补密度/状态栏/导航栏几何</td></tr>
+<tr><td><code>deviceId</code></td><td>string</td><td>自动生成设备标识</td><td>一般不要传</td></tr>
+</tbody></table>
+<h3>4.2 <code>hidEvent</code> 方法</h3>
+<table><thead><tr><th>分类</th><th>方法</th><th>参数/返回</th><th>说明</th></tr></thead><tbody>
+<tr><td>连接</td><td><code>init()</code></td><td>无参用设置/预设 → <code>boolean</code></td><td>未勾选 HID 抛 <code>FEATURE_NOT_INCLUDED</code></td></tr>
+<tr><td>连接</td><td><code>init(config)</code></td><td><code>config: object</code>（§4.1）→ <code>boolean</code></td><td>同上</td></tr>
+<tr><td>连接</td><td><code>isConnected()</code></td><td>→ <code>boolean</code></td><td>发现底层已断开时会清会话并记录断线原因</td></tr>
+<tr><td>连接</td><td><code>close()</code></td><td>→ <code>boolean</code></td><td>先尽力 <code>stopAll</code> 再断开；未连接时返回 <code>true</code></td></tr>
+<tr><td>连接</td><td><code>getErrorMsg()</code></td><td>→ `string \</td><td>null`</td><td>最近一次错误</td></tr>
+<tr><td>连接</td><td><code>setOffset(offsetX, offsetY)</code></td><td>像素偏移 → <code>boolean</code></td><td>持久化、连接中立即生效、未连接下次 hello 携带；<code>setOffset(0, 0)</code> 清除</td></tr>
+<tr><td>触摸</td><td><code>clickPoint(x, y)</code></td><td>→ <code>boolean</code></td><td>单击</td></tr>
+<tr><td>触摸</td><td><code>doubleClickPoint(x, y)</code></td><td>→ <code>boolean</code></td><td>双击</td></tr>
+<tr><td>触摸</td><td><code>press(x, y, delayMs)</code></td><td>长按毫秒 → <code>boolean</code></td><td></td></tr>
+<tr><td>触摸</td><td><code>swipe(x1, y1, x2, y2, durationMs)</code></td><td>→ <code>boolean</code></td><td></td></tr>
+<tr><td>触摸</td><td><code>multiTouch(points, timeoutMs)</code></td><td>见下 → <code>boolean</code></td><td>空数组 <code>HID_INVALID_ARGUMENT</code></td></tr>
+<tr><td>触摸</td><td><code>touchDown(x, y)</code> / <code>touchMove(x, y)</code> / <code>touchUp(x, y)</code></td><td>→ <code>boolean</code></td><td>单指按下/移动/抬起，须配对，异常时 <code>stopAll()</code></td></tr>
+<tr><td>系统键</td><td><code>home()</code> / <code>back()</code> / <code>recents()</code> / <code>openNotification()</code></td><td>→ <code>boolean</code></td><td></td></tr>
+<tr><td>键盘</td><td><code>keyPress(modifier, keyCode)</code></td><td><code>modifier: string</code>（<code>&quot;&quot;</code>/<code>&quot;ctrl&quot;</code>/<code>&quot;ctrl+shift&quot;</code> 等），<code>keyCode: number</code> 为 HID keyboard usage id → <code>boolean</code></td><td>不是 Android KeyEvent 码（那是 <code>ime.pressKey</code>）</td></tr>
+<tr><td>键盘</td><td><code>keyPressChar(modifier, char)</code></td><td><code>char: string</code> 单字符 → <code>boolean</code></td><td>空字符串 <code>HID_INVALID_ARGUMENT</code>；多字符原样下发、由主控决定</td></tr>
+<tr><td>安全</td><td><code>stopAll()</code></td><td>→ <code>boolean</code></td><td>释放全部触摸点与按键；未连接返回 <code>false</code> + <code>HID_NOT_CONNECTED</code></td></tr>
+</tbody></table>
+<p><code>multiTouch</code> 点位：<code>{ action, x, y, pointer, delay }</code>，<code>action</code> 0 按下 / 1 弹起 / 2 移动，<code>pointer</code> 手指编号从 1 起，<code>delay</code> 该动作延迟毫秒； 缺字段默认 <code>action=0, x=0, y=0, pointer=1, delay=0</code>。坐标/时长不做 手机端范围校验，越界由主控报错（<code>HID_SERVER_ERROR</code>）。</p>
+<p>兼容别名（内部映射统一实现，新脚本优先用上面的规范名）：</p>
+<table><thead><tr><th>方法</th><th>说明</th></tr></thead><tbody>
+<tr><td><code>setHidCenter(url)</code> → <code>boolean</code>（恒 <code>true</code>）</td><td>记住 network 主控地址，供 <code>initUsbDevice()</code> 用</td></tr>
+<tr><td><code>initUsbDevice()</code> → <code>boolean</code></td><td>旧式 network 初始化：用 <code>setHidCenter</code> 的地址连接。<strong>不走设置合并</strong>：token 为空、timeout 固定 15000；面板 token 开着时会 401。未先 <code>setHidCenter</code> 返回 <code>HID_INVALID_URL</code></td></tr>
+<tr><td><code>closeUsbDevice()</code> → <code>boolean</code></td><td>等同 <code>close()</code></td></tr>
+<tr><td><code>initUsbDeviceByUsb()</code> → <code>boolean</code></td><td>强制 usb 通道连接（不走设置合并，timeout 固定 15000）</td></tr>
+<tr><td><code>clickPointByUsb(x, y)</code> / <code>doubleClickPointByUsb(x, y)</code> / <code>pressByUsb(x, y, delayMs)</code> / <code>swipeByUsb(x1, y1, x2, y2, durationMs)</code> / <code>multiTouchByUsb(points, timeoutMs)</code> / <code>homeByUsb()</code> / <code>backByUsb()</code> / <code>recentAppsByUsb()</code>（= <code>recents</code>）/ <code>openNotificationByUsb()</code></td><td>仅当当前连接是 usb 通道时可用，否则 <code>false</code> + <code>HID_NOT_CONNECTED</code></td></tr>
+</tbody></table>
+<h3>4.3 <code>bleEvent</code> 方法（蓝牙兼容别名）</h3>
+<p>与 <code>hidEvent</code> 共享同一连接槽，强制 <code>transport=&quot;ble&quot;</code>。表面比 <code>hidEvent</code> 小： <strong>没有</strong> <code>setOffset</code>、<code>setHidCenter</code>、<code>*ByUsb</code> 系列，<code>init</code> 无无参版且 不走设置合并（配置字段同 §4.1 的 ble 相关项）。</p>
+<table><thead><tr><th>方法</th><th>参数/返回</th><th>说明</th></tr></thead><tbody>
+<tr><td><code>startConnect(deviceName, autoReconnect, timeoutMs)</code></td><td>→ <code>boolean</code></td><td>未勾选 HID 抛 <code>FEATURE_NOT_INCLUDED</code>；<code>deviceName</code> 空用默认名</td></tr>
+<tr><td><code>stopConnect()</code></td><td>→ <code>boolean</code></td><td>等同 <code>close()</code></td></tr>
+<tr><td><code>init(config)</code></td><td>→ <code>boolean</code></td><td>transport 被强制为 ble</td></tr>
+<tr><td><code>isConnected()</code> / <code>getErrorMsg()</code> / <code>close()</code></td><td>同 hidEvent</td><td></td></tr>
+<tr><td><code>clickPoint</code> / <code>doubleClickPoint</code> / <code>press</code> / <code>swipe</code> / <code>multiTouch</code> / <code>touchDown</code> / <code>touchMove</code> / <code>touchUp</code> / <code>home</code> / <code>back</code> / <code>recents</code> / <code>openNotification</code> / <code>keyPress</code> / <code>keyPressChar</code> / <code>stopAll</code></td><td>参数同 hidEvent 同名方法</td><td>动作作用于当前共享连接（不限 ble）</td></tr>
+<tr><td><code>doubleClick(x, y, intervalMs)</code></td><td>→ <code>boolean</code></td><td>旧式双击；<code>intervalMs</code> 当前被忽略</td></tr>
+</tbody></table>
+<h3>4.4 HID 错误码</h3>
+<p>通用：<code>FEATURE_NOT_INCLUDED</code>（抛错）、<code>FEATURE_PROVIDER_MISSING</code>（构建接线错误）、 <code>HID_NOT_CONNECTED</code>、<code>HID_TRANSPORT_NOT_INCLUDED</code>、<code>HID_TRANSPORT_CONFLICT</code>、 <code>HID_INVALID_TRANSPORT</code>、<code>HID_INVALID_ARGUMENT</code>、<code>HID_ACK_TIMEOUT</code> （命令可能已在主控执行，不确定时先 <code>stopAll()</code>）、<code>HID_SERVER_ERROR</code> （主控 <code>ok:false</code> 的 error 原样带出）、<code>HID_CONNECTION_LOST</code>、 <code>HID_SEND_FAILED</code>、<code>HID_PROTOCOL_ERROR</code>、<code>HID_HELLO_FAILED</code>、 <code>HID_USB_NOT_IMPLEMENTED</code> / <code>HID_BLE_NOT_IMPLEMENTED</code>（该构建未接线对应通道）。 network：<code>HID_INVALID_URL</code>、<code>HID_HOST_NOT_FOUND</code>、<code>HID_CONNECT_REFUSED</code>、 <code>HID_CONNECT_TIMEOUT</code>、<code>HID_CONNECT_FAILED</code>、<code>HID_HANDSHAKE_FAILED</code> （含 401/403 提示查 token）、<code>HID_TLS_FAILED</code>、<code>HID_HEARTBEAT_TIMEOUT</code>、 <code>HID_RECONNECTING</code> / <code>HID_RECONNECT_FAILED</code>。 usb：<code>HID_USB_NOT_FOUND</code>（无 accessory/身份不符）、<code>HID_USB_UNSUPPORTED</code>、 <code>HID_USB_PERMISSION_DENIED</code> / <code>HID_USB_PERMISSION_TIMEOUT</code>（授权弹窗）、 <code>HID_USB_OPEN_FAILED</code>、<code>HID_USB_HELLO_FAILED</code>、<code>HID_USB_SEND_FAILED</code>。 ble：<code>HID_BLE_UNSUPPORTED</code>、<code>HID_BLE_DISABLED</code>、<code>HID_BLE_PERMISSION_DENIED</code>、 <code>HID_BLE_NOT_FOUND</code>、<code>HID_BLE_PAIRING_REQUIRED</code>、<code>HID_BLE_CONNECT_FAILED</code>、 <code>HID_BLE_SERVICE_NOT_FOUND</code>、<code>HID_BLE_OPEN_FAILED</code>、<code>HID_BLE_HELLO_FAILED</code>、 <code>HID_BLE_SEND_FAILED</code>、<code>HID_BLE_TIMEOUT</code>。</p>
+<p>安全约束：脚本停止、连接断开、异常退出时自动释放全部触摸点与按键 （<code>stopAll</code>），避免外设停留在按下状态。USB 切 accessory 模式由主控端 发起、可能断 ADB；手机/服务器不在手边时不要激活，蓝牙首次配对同理。</p>
+<h3>4.5 完整示例</h3>
+<p>见 <code>examples/ocr-yolo-hid/hid.js</code>（三通道只改 <code>transport</code> 一行）。</p>
+<h2>5. IME：<code>ime</code></h2>
+<p>默认内置、无需勾选。正常模式是简单拼音键盘，候选栏右侧「剪贴板」 入口打开剪贴板面板：复制过的内容自动记录（历史上限 50 条，本地 持久化），点选上屏，可置顶为常用短语（上限 50 条，清空历史不删 置顶）、单条删除、清空历史；脚本模式不弹面板。脚本模式点输入框 不弹键盘，脚本直接输入；脚本结束自动恢复正常模式并收起键盘， 下次点输入框再弹出。首次需在抽屉「输入法」开启并设为默认 （只需一次）。</p>
+<table><thead><tr><th>方法</th><th>参数</th><th>返回</th><th>说明</th></tr></thead><tbody>
+<tr><td><code>ime.setScriptMode(enabled)</code></td><td><code>enabled: boolean</code></td><td><code>boolean</code></td><td><code>true</code> 脚本模式（不弹键盘），<code>false</code> 正常模式；脚本停止自动恢复。注意：未设为默认输入法时也返回 <code>true</code>（只置标志），输入类方法才会报 <code>IME_NOT_DEFAULT</code>，故先查 <code>isDefaultIme()</code></td></tr>
+<tr><td><code>ime.isScriptMode()</code></td><td>无</td><td><code>boolean</code></td><td>当前是否脚本模式</td></tr>
+<tr><td><code>ime.isDefaultIme()</code></td><td>无</td><td><code>boolean</code></td><td>AutoJs6 输入法是否为系统默认输入法</td></tr>
+<tr><td><code>ime.inputText(text)</code></td><td><code>text: string</code></td><td><code>boolean</code></td><td>直接输入到焦点输入框（commitText，不走剪贴板）</td></tr>
+<tr><td><code>ime.pressEnter()</code></td><td>无</td><td><code>boolean</code></td><td>优先编辑器动作（发送/搜索/完成），回退回车键</td></tr>
+<tr><td><code>ime.pressDelete()</code></td><td>无</td><td><code>boolean</code></td><td>删除一字（KEYCODE_DEL）</td></tr>
+<tr><td><code>ime.pressBackspace()</code></td><td>无</td><td><code>boolean</code></td><td><code>pressDelete</code> 别名</td></tr>
+<tr><td><code>ime.pressKey(keyCode)</code></td><td><code>keyCode: number</code>，Android KeyEvent 码（如 66 回车、67 删除）</td><td><code>boolean</code></td><td>发送按下+抬起一对事件</td></tr>
+<tr><td><code>ime.clearText()</code></td><td>无</td><td><code>boolean</code></td><td>清空焦点输入框（前后双向删除）</td></tr>
+<tr><td><code>ime.getErrorMsg()</code></td><td>无</td><td>`string \</td><td>null`</td><td>最近一次失败原因</td></tr>
+</tbody></table>
+<p>错误码：<code>IME_NOT_DEFAULT</code>（未开启/未设为默认）、<code>IME_NO_INPUT_FOCUS</code> （无焦点输入框，先点击目标输入框）、<code>IME_INPUT_FAILED</code>（输入连接拒绝， 可能已失焦）、<code>IME_PROVIDER_MISSING</code>（构建接线错误）。 完整示例见 <code>examples/ocr-yolo-hid/ime.js</code>。</p>
+<h2>6. 与打包勾选的关系</h2>
+<ul>
+<li>打包界面扫描脚本中的 <code>ocr.</code>、<code>yolov8Api.</code>、<code>hidEvent.</code>、<code>bleEvent.</code> 调用自动预勾选，允许手动增减；<code>ime</code>/<code>features</code> 不触发勾选。</li>
+<li>未勾选却调用入口方法抛 <code>FEATURE_NOT_INCLUDED</code>；脚本可用 <code>features.isAvailable(...)</code> 预检、<code>features.hidTransports()</code> 查通道。</li>
+<li>勾选与裁剪细节（8 模板、超集模板裁剪、权限、包体）见 <a href="packaging.html">PACKAGING.md</a>。</li>
+</ul>
+<h2>7. 已知不一致（2026-12-23 核对，2026-12-23 已修）</h2>
+<p>以下为 2026-12-23 核对发现的文档/实现不一致，已全部修复：</p>
+<ol>
+<li><strong>OCR backend 默认值（已修）</strong>：脚本解析未传时回退 <code>cpu</code> （真机定版，Vulkan opt-in），与 <code>OcrConfig.backend</code> 默认一致。</li>
+<li><strong>OCR 非法枚举（已修）</strong>：<code>modelTier</code>/<code>backend</code> 写错时 <code>initOcr</code> 返回 <code>false</code>，<code>getErrorMsg()</code> 报 <code>OCR_INVALID_CONFIG</code>。</li>
+<li><strong>YOLO 两个 <code>getDefaultConfig</code>（已修）</strong>：全局版与实例版字段一致 （含 <code>num_thread</code>/<code>preprocess</code>/<code>channelOrder</code>），<code>useVulkan</code> 均收 <code>0</code>/<code>1</code>/<code>&quot;auto&quot;</code>。</li>
+<li><strong>类型声明字段名错误（已修）</strong>：<code>useVulkanCompute</code> 改 <code>useVulkan</code>； <code>BleEventApi</code> 已按补齐后的实际表面声明。</li>
+<li><strong><code>bleEvent</code> 表面（已修）</strong>：补齐 <code>setOffset</code>/<code>setHidCenter</code>/ <code>*ByUsb</code>/<code>initUsbDevice(ByUsb)</code> 与 <code>init()</code> 无参版，init 走设置合并。</li>
+<li><strong>旧式 HID 别名（已修）</strong>：<code>initUsbDevice()</code>/<code>initUsbDeviceByUsb()</code> 走统一设置合并（脚本 &gt; 抽屉设置 &gt; 打包预设），token 不再为空。</li>
+<li><strong><code>ime.setScriptMode</code>（已修）</strong>：未设为默认输入法时开启脚本模式 返回 <code>false</code> + <code>IME_NOT_DEFAULT</code>；关闭始终成功。</li>
+<li><strong><code>getErrorMsg()</code> 旧错误（已修）</strong>：OCR/YOLO <code>release()</code> 清错误； YOLO 不再回退 native 运行时旧错误。</li>
+<li><strong>HID <code>close()</code>（已修）</strong>：未连接返回 <code>false</code> + <code>HID_NOT_CONNECTED</code>；<code>stopAll</code> 或关闭任一失败返回 <code>false</code>。</li>
+<li><strong>HID 参数校验（已修）</strong>：坐标/时长为负、<code>multiTouch</code> action 非 0|1|2、pointer 非 1..10、<code>keyPressChar</code> 非单字符、 <code>keyCode &lt;= 0</code> 均手机端返回 <code>false</code> + <code>HID_INVALID_ARGUMENT</code>。</li>
+<li><strong>OCR <code>extra</code>（已修）</strong>：<code>region</code> 形状错误、<code>minConfidence</code> 非数字/越界返回空结果 + <code>OCR_INVALID_EXTRA</code>，不再静默忽略。</li>
+<li><strong>已连接 <code>init</code> 新配置（已修）</strong>：同 transport 但 地址/token/设备不同返回 <code>false</code> + <code>HID_ALREADY_CONNECTED</code>， 须先 <code>close()</code>；相同/未指定配置仍幂等返回 <code>true</code>。</li>
+<li><strong>历史文档口径陈旧</strong>：<code>ARCHITECTURE.md</code>、<code>YOLO-API-DRAFT.md</code>、 <code>HID-ANDROID-BRIDGE.md</code> 等保留早期方案/staging 口径（如蓝牙未实现）， 以本文、<a href="ime.html">IME.md</a>、<a href="packaging.html">PACKAGING.md</a>、 <a href="status.html">STATUS.md</a> 为准；索引中已标注。</li>
+</ol>
+</body>
+</html>

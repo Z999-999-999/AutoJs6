@@ -3,14 +3,21 @@ package org.autojs.autojs.core.plugin.debug
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.ServiceConnection
+import android.os.IBinder
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Bundle
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.autojs.autojs.app.tool.DebugAdapterInspector
 import org.autojs.autojs.core.plugin.AidlPluginHost
+import org.autojs.autojs.core.plugin.ServiceBindingLease
 import org.autojs.autojs.core.plugin.center.PluginCapabilityResolver
 import org.autojs.autojs.core.plugin.center.PluginDefaultEnabledPolicy
 import org.autojs.plugin.common.api.PluginInfo
@@ -64,6 +71,14 @@ object DebugAdapterPluginHost {
     fun queryServiceCount(context: Context): Int = queryContractServices(context).size
 
     suspend fun getCapabilities(context: Context): Bundle = withContext(Dispatchers.IO) {
+        if (DebugAdapterInspector.usesBuiltIn(context)) {
+            val leased = bindBuiltIn(context)
+            try {
+                return@withContext leased.value.getCapabilities() ?: Bundle()
+            } finally {
+                leased.bindingLease.close()
+            }
+        }
         val target = selectOrThrow(context)
         host.call(context, target) { proxy -> proxy.getCapabilities() ?: Bundle() }
     }
@@ -81,9 +96,79 @@ object DebugAdapterPluginHost {
         callback: IDebugAdapterCallback,
     ): AidlPluginHost.LeasedCall<IDebugAdapterSession> = openingDebugAdapter {
         config.validate()?.let { throw IllegalArgumentException("${it.code}: ${it.message}") }
+        if (DebugAdapterInspector.usesBuiltIn(context)) {
+            // Built-in 3-Probe Debugger (modules/feature-debug): bind the
+            // service the host itself declares, in its :debug_adapter
+            // process, exactly as the external plugin would be bound.
+            // zh-CN: 内置 3-Probe Debugger (modules/feature-debug): 绑定
+            // 本体自己声明的服务 (位于 :debug_adapter 进程), 与绑定外置
+            // 插件的方式一致.
+            val leased = bindBuiltIn(context)
+            try {
+                val session = openServerWithContract(leased.value, config, broker, callback)
+                return@openingDebugAdapter AidlPluginHost.LeasedCall(session, leased.bindingLease)
+            } catch (error: Throwable) {
+                leased.bindingLease.close()
+                throw error
+            }
+        }
         val target = selectOrThrow(context)
         host.callWithDedicatedBindingLease(context, target, retryOnRemoteException = false) { proxy ->
             openServerWithContract(proxy, config, broker, callback)
+        }
+    }
+
+    /** Binds the built-in debug adapter service declared by the host manifest. */
+    private suspend fun bindBuiltIn(context: Context): AidlPluginHost.LeasedCall<IDebugAdapterPlugin> {
+        val appContext = context.applicationContext
+        val component = ComponentName(
+            appContext.packageName,
+            "io.github.supermonster003.autojs6.plugin.three.probe.debugger.service.ThreeProbeDebuggerService",
+        )
+        return suspendCancellableCoroutine { continuation ->
+            lateinit var lease: ServiceBindingLease
+            val connection = object : ServiceConnection {
+                override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+                    if (!continuation.isActive) return
+                    val proxy = service?.let { IDebugAdapterPlugin.Stub.asInterface(it) }
+                    if (proxy == null) {
+                        lease.close()
+                        continuation.resumeWithException(IllegalStateException("built-in debug adapter returned no binder"))
+                    } else {
+                        continuation.resume(AidlPluginHost.LeasedCall(proxy, lease))
+                    }
+                }
+
+                override fun onServiceDisconnected(name: ComponentName?) = Unit
+                override fun onBindingDied(name: ComponentName?) {
+                    if (continuation.isActive) {
+                        lease.close()
+                        continuation.resumeWithException(IllegalStateException("built-in debug adapter binding died"))
+                    }
+                }
+
+                override fun onNullBinding(name: ComponentName?) {
+                    if (continuation.isActive) {
+                        lease.close()
+                        continuation.resumeWithException(IllegalStateException("built-in debug adapter returned a null binding"))
+                    }
+                }
+            }
+            lease = ServiceBindingLease { runCatching { appContext.unbindService(connection) } }
+            continuation.invokeOnCancellation { lease.close() }
+            val bound = runCatching {
+                appContext.bindService(Intent().setComponent(component), connection, Context.BIND_AUTO_CREATE)
+            }.getOrElse { error ->
+                lease.markRegistered()
+                lease.close()
+                if (continuation.isActive) continuation.resumeWithException(error)
+                return@suspendCancellableCoroutine
+            }
+            lease.markRegistered()
+            if (!bound && continuation.isActive) {
+                lease.close()
+                continuation.resumeWithException(IllegalStateException("bindService failed for built-in debug adapter"))
+            }
         }
     }
 

@@ -6,13 +6,15 @@
     android:id="@+id/item"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginHorizontal="3dp"
+    android:layout_marginHorizontal="12dp"
+    android:layout_marginVertical="4dp"
     android:clickable="true"
     android:focusable="true"
     android:foreground="?selectableItemBackground"
     app:cardBackgroundColor="?android:itemBackground"
-    app:cardElevation="0.618dp"
-    app:cardUseCompatPadding="true">
+    app:cardCornerRadius="18dp"
+    app:cardElevation="0dp"
+    app:cardUseCompatPadding="false">
 
     <org.autojs.autojs.ui.explorer.ExplorerRowLayout
         android:id="@+id/row"

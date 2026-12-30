@@ -1,0 +1,145 @@
+name: Feature templates (8-template matrix)
+
+# Builds every OCR/YOLO/HID tick combination as an inrt debug template and
+# verifies the packaging contract of docs/ocr-yolo-hid/PACKAGING.md:
+# ticked features go in (NCNN library, OCR model assets, Bluetooth
+# permission for the default ble transport), unticked ones stay out.
+# APK sizes land in the job summary so PACKAGING.md section 7 can be
+# calibrated with measured numbers instead of estimates. Debug sizes are
+# for relative comparison between templates, not release package sizes.
+
+on:
+  pull_request:
+    branches: [ "master" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: feature-templates-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  template:
+    name: template ${{ matrix.templateId }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GRADLE_CI_TIMEOUT_SECONDS: '2400'
+      GRADLE_CI_MAX_LOG_BYTES: '33554432'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { templateId: none,         ocr: false, yolo: false, hid: false }
+          - { templateId: ocr,          ocr: true,  yolo: false, hid: false }
+          - { templateId: yolo,         ocr: false, yolo: true,  hid: false }
+          - { templateId: hid,          ocr: false, yolo: false, hid: true }
+          - { templateId: ocr-yolo,     ocr: true,  yolo: true,  hid: false }
+          - { templateId: ocr-hid,      ocr: true,  yolo: false, hid: true }
+          - { templateId: yolo-hid,     ocr: false, yolo: true,  hid: true }
+          - { templateId: ocr-yolo-hid, ocr: true,  yolo: true,  hid: true }
+
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Set up JDK 21 and Gradle dependency cache
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: gradle
+
+      - name: Assemble inrt debug template ${{ matrix.templateId }}
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          bash .github/scripts/run-gradle-ci.sh \
+            ./gradlew \
+            :app:assembleInrtDebug \
+            -Pfeature.ocr=${{ matrix.ocr }} \
+            -Pfeature.yolo=${{ matrix.yolo }} \
+            -Pfeature.hid=${{ matrix.hid }} \
+            -Pfeature.templateId=${{ matrix.templateId }} \
+            --no-daemon \
+            --build-cache \
+            --console=plain \
+            --stacktrace
+
+      - name: Verify template contents and record size
+        env:
+          TEMPLATE_ID: ${{ matrix.templateId }}
+          OCR: ${{ matrix.ocr }}
+          YOLO: ${{ matrix.yolo }}
+          HID: ${{ matrix.hid }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import glob, os, sys, zipfile
+
+          template = os.environ['TEMPLATE_ID']
+          ocr = os.environ['OCR'] == 'true'
+          yolo = os.environ['YOLO'] == 'true'
+          hid = os.environ['HID'] == 'true'
+
+          apks = sorted(glob.glob('app/build/outputs/apk/inrt/debug/*.apk'))
+          if not apks:
+              sys.exit(f'{template}: no inrt debug APK found')
+
+          names = []
+          manifest = b''
+          total = 0
+          for apk in apks:
+              total += os.path.getsize(apk)
+              with zipfile.ZipFile(apk) as z:
+                  names += z.namelist()
+                  if 'AndroidManifest.xml' in z.namelist():
+                      manifest += z.read('AndroidManifest.xml')
+
+          def check(label, present, expected):
+              status = 'present' if present else 'absent'
+              want = 'present' if expected else 'absent'
+              print(f'{template}: {label} {status} (expected {want})')
+              if present != expected:
+                  sys.exit(f'{template}: {label} is {status}, expected {want}')
+
+          # NCNN runtime is shared by OCR/YOLO and must not leak otherwise.
+          check('libautojs_ncnn.so',
+                any(n.endswith('libautojs_ncnn.so') for n in names),
+                ocr or yolo)
+          # Embedded OCR model assets only when OCR is ticked.
+          check('OCR model assets',
+                any(n.startswith('assets/models/ocr/') for n in names),
+                ocr)
+          # Default HID transports include ble, so Bluetooth permission is
+          # present exactly when HID is ticked (no-ble fragment removes the
+          # baseline permissions otherwise). Binary manifest string pools
+          # may be UTF-8 or UTF-16LE; accept either encoding.
+          perm = 'android.permission.BLUETOOTH_SCAN'
+          check('BLUETOOTH_SCAN permission',
+                perm.encode() in manifest or perm.encode('utf-16-le') in manifest,
+                hid)
+
+          mib = total / 1048576
+          print(f'{template}: total APK size {total} bytes ({mib:.2f} MiB) across {apks}')
+          summary = os.environ.get('GITHUB_STEP_SUMMARY')
+          if summary:
+              with open(summary, 'a', encoding='utf-8') as f:
+                  f.write(f'| {template} | {ocr} | {yolo} | {hid} | {mib:.2f} MiB |\n')
+          PY
+
+      - name: Upload Gradle failure log
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: feature-template-${{ matrix.templateId }}-gradle-failure-log
+          path: ${{ runner.temp }}/android-gradle-build.log
+          if-no-files-found: ignore
+          retention-days: 7

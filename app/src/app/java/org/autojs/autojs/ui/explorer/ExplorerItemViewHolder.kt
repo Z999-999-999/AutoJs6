@@ -558,7 +558,7 @@ internal class ExplorerItemViewHolder(
         mName.text = null
         mFileDate.text = null
         mFileSize.text = null
-        mItem.setBackgroundColor(host.context.getColor(R.color.item_background_dark))
+        mItem.setBackgroundResource(R.drawable.ui_card_bg)
         setVisibilityIf(mFirstChar, INVISIBLE)
         setActionContainerVisibility(false)
         setVisibilityIf(mOptions, true)
@@ -575,7 +575,7 @@ internal class ExplorerItemViewHolder(
     private fun bindSelectionState(item: ExplorerItem) {
         val selected = host.isItemSelected(item)
         mItem.isSelected = selected
-        mItem.setBackgroundColor(host.context.getColor(if (selected) R.color.window_background_selected else R.color.item_background_dark))
+        mItem.setBackgroundResource(if (selected) R.drawable.ui_card_bg_selected else R.drawable.ui_card_bg)
         setVisibilityIf(
             mOptions,
             when {

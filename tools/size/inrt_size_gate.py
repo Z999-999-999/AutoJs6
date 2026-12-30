@@ -175,6 +175,40 @@ def find_apk(root: Path):
     return max(candidates, key=lambda path: path.stat().st_mtime) if candidates else None
 
 
+def feature_template_id(apk: Path):
+    """The OCR/YOLO/HID feature template of this APK, or None for the none template the budget measures.
+
+    A host-packaging build embeds the full ocr-yolo-hid template in the host
+    APK (docs/ocr-yolo-hid/PACKAGING.md section 8), so the template CI builds
+    there is intentionally far above the none-template budget; comparing it
+    would fail every build. The budget keeps guarding the none template
+    (pure template builds and the 8-template matrix). Detection, in order:
+    the featureTemplateId generateRuntimeKit writes into the sibling
+    runtime-kit.json, then the payload only a feature template carries
+    (NCNN runtime / OCR model assets).
+    """
+    kit_json = apk.parent / "runtime-kit.json"
+    if kit_json.is_file():
+        try:
+            template = json.loads(kit_json.read_text(encoding="utf-8")).get("template") or {}
+        except (OSError, ValueError):
+            template = {}
+        template_id = template.get("featureTemplateId")
+        if template_id and template_id != "none":
+            return template_id
+        if template_id == "none":
+            return None
+    try:
+        with zipfile.ZipFile(apk) as archive:
+            names = archive.namelist()
+    except (OSError, zipfile.BadZipFile):
+        return None
+    if any(name.endswith("libautojs_ncnn.so") for name in names) or \
+            any(name.startswith("assets/models/ocr/") for name in names):
+        return "ocr-yolo-hid (detected from NCNN/OCR payload)"
+    return None
+
+
 def load_budget(path: Path):
     document = json.loads(path.read_text(encoding="utf-8"))
     if document.get("schema") != SCHEMA or "baseline" not in document or "limitBytes" not in document:
@@ -267,6 +301,12 @@ def main(argv=None):
     budget_path = Path(args.budget)
     apkanalyzer = None if args.no_dex else apk_size_report.find_apkanalyzer(args.apkanalyzer)
     if args.update:
+        template_id = feature_template_id(apk)
+        if template_id is not None:
+            print("refusing --update from the %s feature template %s: the baseline is the none "
+                  "template; build :app:assembleInrtRelease with no -Pfeature.* flags first"
+                  % (template_id, apk.name), file=sys.stderr)
+            return 2
         if not args.source:
             print("--update needs --source (the commit and the build)", file=sys.stderr)
             return 2
@@ -283,6 +323,13 @@ def main(argv=None):
             now["apk"], "{:,}".format(now["measuredBytes"]),
             "" if not old else " (was %s, %s)" % ("{:,}".format(old["measuredBytes"]),
                                                   "{:+,}".format(now["measuredBytes"] - old["measuredBytes"]))))
+        return 0
+    template_id = feature_template_id(apk)
+    if template_id is not None:
+        print("SKIP size gate: %s is the %s feature template; the budget in %s measures the none "
+              "template only (docs/ocr-yolo-hid/PACKAGING.md section 8). Build a pure template "
+              "(:app:assembleInrtRelease with no -Pfeature.* flags) to run this gate."
+              % (apk.name, template_id, budget_path.name))
         return 0
     try:
         document = load_budget(budget_path)

@@ -32,10 +32,12 @@ class AppLaunchDiagnosisTest {
         accessibilityServiceBound: Boolean = false,
         overlayPermissionDeclared: Boolean = true,
         miuiBackgroundPopupDenied: Boolean = false,
+        manufacturer: String = "",
+        brand: String = "",
     ) = Facts(
         sdkInt, targetSdkVersion, hasQueryAllPackages, packageFound, launchIntentFound,
         startError, started, callerImportance, canDrawOverlays, accessibilityServiceBound,
-        overlayPermissionDeclared, miuiBackgroundPopupDenied,
+        overlayPermissionDeclared, miuiBackgroundPopupDenied, manufacturer, brand,
     )
 
     /** Resolves a string as "<resource name>(<args>)", so that a test can see which strings a message is built from. */
@@ -51,10 +53,13 @@ class AppLaunchDiagnosisTest {
         overlayPermissionDeclared: Boolean = true,
         miuiBackgroundPopupDenied: Boolean = false,
         callerImportance: Int = importanceCached,
+        manufacturer: String = "",
+        brand: String = "",
     ) = facts(
         sdkInt = sdkInt, started = true, callerImportance = callerImportance, canDrawOverlays = canDrawOverlays,
         accessibilityServiceBound = accessibilityServiceBound, overlayPermissionDeclared = overlayPermissionDeclared,
         miuiBackgroundPopupDenied = miuiBackgroundPopupDenied,
+        manufacturer = manufacturer, brand = brand,
     )
 
     @Test
@@ -184,6 +189,56 @@ class AppLaunchDiagnosisTest {
         // Not started (a failure has its own reason): no permission is blamed.
         // zh-CN: 没有启动 (失败有自己的原因) 时不归咎于权限.
         assertTrue(AppLaunchDiagnosis.missingLaunchPermissions(facts(callerImportance = importanceCached, miuiBackgroundPopupDenied = true)).isEmpty())
+    }
+
+    @Test
+    fun honorHuaweiBackgroundStartWarnsEvenWithExemptions() {
+        // HONOR/HUAWEI auto-jump reminder fires despite overlay +
+        // accessibility exemptions; we log the path, never auto-tap.
+        val honor = backgroundStart(
+            canDrawOverlays = true, accessibilityServiceBound = true,
+            manufacturer = "HONOR", brand = "HONOR",
+        )
+        assertEquals(Reason.MAYBE_BLOCKED_IN_BACKGROUND, AppLaunchDiagnosis.classify(honor))
+        assertEquals(
+            listOf(LaunchPermission.HONOR_HUAWEI_BACKGROUND_POPUP),
+            AppLaunchDiagnosis.missingLaunchPermissions(honor),
+        )
+        assertEquals(
+            "text_app_launch_may_be_blocked_in_background(com.ss.android.ugc.aweme). " +
+                    "text_app_launch_missing_honor_huawei_background_popup()",
+            AppLaunchDiagnosis.backgroundLaunchMessage(
+                "com.ss.android.ugc.aweme",
+                AppLaunchDiagnosis.missingLaunchPermissions(honor), ::fakeString,
+            ),
+        )
+        val huawei = backgroundStart(
+            canDrawOverlays = true, manufacturer = "HUAWEI", brand = "HUAWEI",
+        )
+        assertEquals(
+            listOf(LaunchPermission.HONOR_HUAWEI_BACKGROUND_POPUP),
+            AppLaunchDiagnosis.missingLaunchPermissions(huawei),
+        )
+        // Foreground starts and other brands stay silent.
+        val foreground = backgroundStart(
+            manufacturer = "HONOR",
+            callerImportance = AppLaunchDiagnosis.IMPORTANCE_FOREGROUND,
+        )
+        assertTrue(AppLaunchDiagnosis.missingLaunchPermissions(foreground).isEmpty())
+        assertNull(AppLaunchDiagnosis.classify(foreground))
+        val other = backgroundStart(canDrawOverlays = true, manufacturer = "Xiaomi")
+        assertTrue(AppLaunchDiagnosis.missingLaunchPermissions(other).isEmpty())
+        assertTrue(AppLaunchDiagnosis.isHonorHuawei("honor", ""))
+        assertTrue(AppLaunchDiagnosis.isHonorHuawei("", "HUAWEI"))
+        assertFalse(AppLaunchDiagnosis.isHonorHuawei("OPPO", "OPPO"))
+    }
+
+    @Test
+    fun honorWarnThrottleIsFiveMinutes() {
+        assertTrue(AppLaunchDiagnosis.shouldReportHonorWarn(0L, 1_000L))
+        assertFalse(AppLaunchDiagnosis.shouldReportHonorWarn(1_000L, 1_000L + 4 * 60 * 1000L))
+        assertTrue(AppLaunchDiagnosis.shouldReportHonorWarn(1_000L, 1_000L + 5 * 60 * 1000L))
+        assertEquals(5 * 60 * 1000L, AppLaunchDiagnosis.HONOR_WARN_THROTTLE_MS)
     }
 
     @Test

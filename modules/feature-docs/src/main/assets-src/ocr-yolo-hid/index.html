@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>OCR / YOLO / HID / IME 新增功能 | AutoJs6 离线文档</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body{font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;
+margin:0;padding:16px;line-height:1.65;color:#1a1a1a;background:#fff;font-size:15px}
+h1{font-size:22px;border-bottom:2px solid #e5e5e5;padding-bottom:8px}
+h2{font-size:18px;margin-top:28px;border-bottom:1px solid #eee;padding-bottom:4px}
+h3{font-size:16px;margin-top:22px}h4{font-size:15px}
+code{background:#f3f3f3;padding:1px 5px;border-radius:4px;font-size:13px;word-break:break-all}
+pre{background:#f6f8fa;padding:12px;border-radius:6px;overflow-x:auto}
+pre code{background:none;padding:0;word-break:normal}
+table{border-collapse:collapse;display:block;overflow-x:auto;margin:12px 0}
+th,td{border:1px solid #ddd;padding:6px 10px;font-size:13px;vertical-align:top}
+th{background:#f6f8fa}
+blockquote{border-left:4px solid #ddd;margin:12px 0;padding:4px 12px;color:#555}
+a{color:#0366d6;text-decoration:none}
+.nav{margin-bottom:16px;font-size:13px}
+@media (prefers-color-scheme:dark){
+body{background:#121212;color:#e0e0e0}code{background:#2a2a2a}pre{background:#1e1e1e}
+th{background:#1e1e1e}th,td{border-color:#333}h1,h2{border-color:#333}
+blockquote{border-color:#444;color:#aaa}a{color:#58a6ff}}
+</style>
+</head>
+<body>
+<div class="nav"><a href="../index.html">离线文档首页</a> · <a href="index.html">新增功能文档</a></div>
+<h1>OCR / YOLO / HID / IME 内置功能</h1>
+<p>AutoJs6 二开项目：单机版安卓自动化，OCR、YOLO、HID 可勾选内置， 打包为单个 APK；双模式输入法（IME）默认内置。脚本 API 参考 EasyClick 写法，脚本端传参。</p>
+<h2>文档（现行口径）</h2>
+<ul>
+<li><a href="script-api-spec.html">脚本 API 规范</a>：<code>ocr.newOcr()</code> / <code>yolov8Api</code> / <code>hidEvent</code> / <code>bleEvent</code> / <code>features</code> / <code>ime</code> 逐方法参数、默认值、 返回值与错误码（正式版，含已知不一致清单）</li>
+<li><a href="ime.html">内置双模式输入法</a>：正常拼音模式 / 脚本模式、<code>ime</code> 接口</li>
+<li><a href="packaging.html">功能勾选与单 APK 打包</a>：project.json 勾选、8 模板矩阵、 权限、模型内嵌/外置、包体实测、全功能模板按勾选裁剪（§9）</li>
+<li><a href="official-api-coverage.html">官方 API 文档覆盖索引</a>：上游官方接口文档的覆盖情况</li>
+<li><a href="status.html">完成度与真机调试清单</a>：验证状态与真机记录（诚实口径）</li>
+<li><a href="cloud-control-design.html">云控模式设计</a>：打包内置云控、长驻任务下发（设计稿，未实现）</li>
+<li>CI 编译验证</li>
+</ul>
+<h2>文档（历史/调研，口径可能陈旧）</h2>
+<p>以下保留早期方案与调研过程，与现行实现冲突时以上面现行文档为准：</p>
+<ul>
+<li><a href="architecture.html">架构蓝图</a>（方案草案，含已放弃的 ESP32/ONNX 设想）</li>
+<li>实施计划</li>
+<li>Phase 0 验证清单</li>
+<li>HID 安卓端 + 脚本桥接（staging 说明，蓝牙等状态已过期）</li>
+<li>HID 开源方案调研</li>
+<li>YOLO 插件核查</li>
+<li>YOLO API 草案（已被脚本 API 规范 §3 取代）</li>
+</ul>
+<p>主控端（Ubuntu HID host）说明见 <code>hid-host/README.md</code>。</p>
+<h2>示例</h2>
+<p><code>examples/ocr-yolo-hid/</code> 单独成夹、随仓库内置，每份都是可直接运行的完整脚本：</p>
+<ul>
+<li>OCR：<code>examples/ocr-yolo-hid/ocr.js</code>（打包勾选：OCR）</li>
+<li>YOLO：<code>examples/ocr-yolo-hid/yolo.js</code>（打包勾选：YOLO）</li>
+<li>HID：<code>examples/ocr-yolo-hid/hid.js</code>（打包勾选：HID）</li>
+<li>IME：<code>examples/ocr-yolo-hid/ime.js</code>（无需勾选，默认内置）</li>
+<li>综合：<code>examples/ocr-yolo-hid/ocr-yolo-hid.js</code>（OCR + YOLO + HID）</li>
+<li>冒烟：<code>examples/ocr-yolo-hid/wrapper-smoke.js</code>（无模型验证实例面/错误面）</li>
+<li>示例说明：<code>examples/ocr-yolo-hid/README.md</code></li>
+</ul>
+<p>类型声明见 <code>types/autojs6-extensions.d.ts</code>， 功能勾选配置 schema 见 <code>schemas/project-features.schema.json</code>。 未勾选对应功能却调用入口接口会抛 <code>FEATURE_NOT_INCLUDED</code>， 脚本可用 <code>features.isAvailable(&quot;ocr&quot; | &quot;yolo&quot; | &quot;hid&quot;)</code> 预检、 <code>features.hidTransports()</code> 查本包打包的 HID 通道。</p>
+</body>
+</html>

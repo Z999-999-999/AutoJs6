@@ -73,7 +73,7 @@ class PluginPackageFetcher(
 
         /** The request of the shared download kit; the plugin fields become extras. zh-CN: 共用下载库的请求; 插件字段成为 extras. */
         fun toCore(): DownloadRequest = DownloadRequest(
-            url = url,
+            urls = mirrorUrls(url),
             expectedSha256 = expectedSha256,
             expectedSizeBytes = expectedSizeBytes,
             origin = DownloadMeta.Origin.valueOf(origin.name),
@@ -171,6 +171,25 @@ class PluginPackageFetcher(
 
         /** The start of the log messages; the device tools match them (tools/plugin-center). zh-CN: 日志消息的开头; 设备工具按它匹配 (tools/plugin-center). */
         internal const val LOG_NAME = "Plugin package"
+
+        /**
+         * [url] plus GitHub release mirrors for networks where github.com times out (observed on device
+         * 2026-12-26: index fell back to jsDelivr and loaded, but the package download from github.com
+         * exhausted its retries with SocketTimeoutException, while both mirrors answered in about a
+         * second from the same network). The download kit tries them in order after the retries of one
+         * URL are used up; integrity still rests on the expected SHA-256 and signer checks, so a mirror
+         * cannot substitute another package.
+         *
+         * zh-CN: [url] 加上 GitHub 发布镜像, 用于 github.com 超时的网络 (2026-12-26 真机实测: 索引回退
+         * jsDelivr 能加载, 但安装包从 github.com 下载重试耗尽报 SocketTimeoutException, 同一网络下两个
+         * 镜像约一秒应答). 下载库在一个 URL 重试用尽后依次尝试镜像; 完整性仍由预期 SHA-256 与签名检查
+         * 保证, 镜像无法替换成其他安装包.
+         */
+        internal fun mirrorUrls(url: String): List<String> {
+            val isGitHubRelease = url.startsWith("https://github.com/") && "/releases/download/" in url
+            if (!isGitHubRelease) return listOf(url)
+            return listOf(url, "https://gh-proxy.com/$url", "https://ghproxy.net/$url")
+        }
 
         fun hostOf(url: String): String? = DownloadFetcher.hostOf(url)
 

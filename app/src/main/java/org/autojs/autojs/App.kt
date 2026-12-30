@@ -103,6 +103,36 @@ class App : Application(), WorkManagerConfiguration.Provider {
         // Flavor registrations first, in every process, before any script can run (docs/inrt-slim/ROADMAP.md S2).
         // zh-CN: 先做风味注册, 每个进程都做, 早于任何脚本运行 (docs/inrt-slim/ROADMAP.md S2).
         FlavorRegistrations.install(this)
+        // Built-in Yuyan IME runs in a dedicated ":ime" process (HID
+        // hard-keyboard state changes make some systems kill/relaunch
+        // the default IME process; isolation keeps the host UI alive).
+        // That process only initializes the IME (prefs/theme/clipboard
+        // history + dictionary warm-up); cloud/debug/LeakCanary and the
+        // rest of host startup stay in the main process.
+        if (":ime".matchesProcessNameSuffix()) {
+            runCatching {
+                com.yuyan.imemodule.application.Launcher.instance.initData(this)
+            }.onFailure { Log.w(TAG, "Yuyan IME init failed", it) }
+            return
+        }
+        if (getProcessNameCompat() == applicationInfo.processName) {
+            // Main-process cold start: clear a stale script mode left
+            // on by a dead script (timestamp-guarded, off main thread;
+            // bridging may start the :ime process).
+            val processStartedAt = System.currentTimeMillis()
+            Thread {
+                runCatching {
+                    org.autojs.feature.ime.ImeController
+                        .reconcileScriptModeOnMainColdStart(this, processStartedAt)
+                }
+            }.start()
+        }
+        // Cloud control （云控）: register the script executor / device
+        // info host and auto-connect when the effective settings say
+        // so. No-op when the cloud feature is not packaged/ticked.
+        // Runs in Application.onCreate so boot-started processes (no
+        // UI) can execute assigned tasks too.
+        org.autojs.autojs.runtime.api.modules.feature.CloudAppWiring.install(this)
 
         when {
             ":crash_report".matchesProcessNameSuffix() -> {

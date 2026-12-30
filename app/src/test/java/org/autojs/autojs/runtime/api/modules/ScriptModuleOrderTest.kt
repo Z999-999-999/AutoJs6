@@ -25,10 +25,10 @@ class ScriptModuleOrderTest {
 
     @Test
     fun everyAugmentCallIsListedOnceWithItsSubModulesAfterIt() {
-        assertEquals(108, order.size)
+        assertEquals(113, order.size)
         assertEquals("duplicates in ORDER", order.size, order.toSet().size)
         assertEquals(order.filter { '.' !in it }, topLevel)
-        assertEquals(84, topLevel.size)
+        assertEquals(89, topLevel.size)
         var current = ""
         order.forEach { name ->
             if ('.' in name) assertEquals("$name must follow its parent", current, name.substringBefore('.')) else current = name
@@ -132,7 +132,7 @@ class ScriptModuleOrderTest {
          * `camera` (3-Prism Camera roadmap P1.4), `video` / `audio` (3-Slate Studio roadmap P1.3), `xlsx` (3-Tally Sheet
          * roadmap P1.3), `debugging` (3-Probe Debugger roadmap P2.5).
          */
-        private val ADDED_AFTER_BASELINE = listOf("memory", "imgui", "alarms", "camera", "video", "audio", "pdf", "xlsx", "debugging")
+        private val ADDED_AFTER_BASELINE = listOf("memory", "imgui", "alarms", "camera", "video", "audio", "pdf", "xlsx", "debugging", "yolov8Api", "hidEvent", "bleEvent", "features", "ime")
     }
 
 }

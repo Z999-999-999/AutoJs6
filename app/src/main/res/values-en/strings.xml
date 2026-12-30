@@ -385,6 +385,7 @@
     <string name="text_app_launch_missing_display_over_other_apps">Missing the \"display over other apps\" permission: grant it in system settings under App info > Display over other apps (on MIUI / HyperOS: App info > Other permissions > Display pop-up windows), or turn on the accessibility service instead</string>
     <string name="text_app_launch_display_over_other_apps_not_declared">Missing the \"display over other apps\" permission, and this app does not declare it, so system settings cannot grant it: check SYSTEM_ALERT_WINDOW on the Build APK page and build again, or turn on the accessibility service instead</string>
     <string name="text_app_launch_missing_miui_background_popup">Missing the MIUI / HyperOS \"Display pop-up windows while running in the background\" permission: allow it in system settings under App info > Other permissions > Display pop-up windows while running in the background</string>
+    <string name="text_app_launch_missing_honor_huawei_background_popup">On HONOR / HUAWEI a background start may pop the system \"app auto-jump\" reminder or be blocked, and this app cannot auto-tap system dialogs: allow auto-start / associated start / background activity for this app under Settings > Apps > App launch management, or allow app auto-jump under App info > Permissions (exact path varies by system version)</string>
     <string name="text_background_color_dark">Dark</string>
     <string name="text_background_color_follow">Auto</string>
     <string name="text_background_color_inverse">Auto inverted</string>

@@ -15,7 +15,8 @@
         android:clickable="true"
         android:focusable="true"
         android:orientation="horizontal"
-        android:paddingVertical="8dp">
+        android:paddingStart="8dp"
+        android:paddingVertical="10dp">
 
         <ImageView
             android:id="@+id/arrow_icon"
@@ -38,8 +39,9 @@
             android:importantForAccessibility="no"
             android:maxLines="1"
             android:text="@string/text_folder"
-            android:textColor="@color/explorer_category_operation_button"
-            android:textSize="13sp" />
+            android:textColor="@color/ui_accent_text"
+            android:textSize="13sp"
+            android:textStyle="bold" />
 
     </LinearLayout>
 

@@ -11,8 +11,8 @@
     <color name="day_night_alpha_20">#33BFBFBF</color>
     <color name="night_day">@color/dawn</color>
     <color name="night_day_full">@color/dawn_full</color>
-    <color name="window_background">@color/md_gray_900</color>
-    <color name="window_background_selected">#3B3B3B</color>
+    <color name="window_background">#10201C</color>
+    <color name="window_background_selected">#23443A</color>
     <color name="text_color_primary">@color/day_night</color>
     <color name="text_color_primary_full">@color/day_night_full</color>
     <color name="text_color_primary_alpha_70">@color/day_night_alpha_70</color>
@@ -29,7 +29,7 @@
     <color name="layout_hierarchy_view_row_icon">#CCBFBFBF</color>
 
     <color name="dialog_button_advanced_settings">@color/md_blue_gray_200</color>
-    <color name="dialog_button_default">#03A9F4</color>
+    <color name="dialog_button_default">#7FC8B8</color>
     <color name="dialog_button_caution">#E57373</color>
     <color name="dialog_button_warn">#F57C00</color>
     <color name="dialog_button_attraction">#C7A4FF</color>
@@ -50,10 +50,10 @@
     <color name="editor_encoding_risk_error">@color/md_red_400</color>
     <color name="editor_encoding_risk_warning">@color/md_amber_400</color>
 
-    <color name="item_background">#333333</color>
-    <color name="item_background_dark">@color/dawn_full</color>
+    <color name="item_background">#1B2E28</color>
+    <color name="item_background_dark">#1B2E28</color>
 
-    <color name="divider">#191919</color>
+    <color name="divider">#2A423A</color>
     <color name="divider_night_day">#F2F3F5</color>
     <color name="divider_lighter_night_day">#808080</color>
     <color name="divider_functions_keyboard">#303030</color>
@@ -67,9 +67,9 @@
     <color name="github_color_fg_muted">@color/prefTextColorSecondary</color>
     <color name="plugin_center_item_icon_border">#26E2E5EA</color>
 
-    <color name="drawer_menu_group_text_color">#808080</color>
-    <color name="drawer_menu_item_text_color">#9A9A9A</color>
-    <color name="drawer_menu_group_divider_color">#323232</color>
+    <color name="drawer_menu_group_text_color">#7FC8B8</color>
+    <color name="drawer_menu_item_text_color">#D8E6E0</color>
+    <color name="drawer_menu_group_divider_color">#2A423A</color>
 
     <color name="tab_indicator">#80202020</color>
     <color name="tab_text">#A0202020</color>
@@ -80,8 +80,8 @@
     <color name="prefTextColorPrimary">#9A9A9A</color>
     <color name="prefTextColorSecondary">#808080</color>
 
-    <color name="explorer_file_operation_button">@color/md_gray_600</color>
-    <color name="explorer_category_operation_button">@color/md_gray_500</color>
+    <color name="explorer_file_operation_button">#7FC8B8</color>
+    <color name="explorer_category_operation_button">#9DB8AE</color>
     <color name="project_toolbar_button">#A9AAAB</color>
     <color name="project_toolbar_title">#A9AAAB</color>
 
@@ -94,15 +94,21 @@
     <color name="layout_inspector_search_hint">#8AF5F5F5</color>
 
     <color name="color_selector_item_text">#DEFEFEFE</color>
-    <color name="drawer_item_subtitle_color">@color/md_gray_600</color>
+    <color name="drawer_item_subtitle_color">#9DB8AE</color>
     <color name="floating_action_menu_label_bg">#CC424347</color>
     <color name="navigation_bar_background">@color/window_background</color>
     <color name="navigation_bar_background_before_android_o">@color/window_background</color>
-    <color name="swipe_refresh_background">#292929</color>
+    <color name="swipe_refresh_background">#10201C</color>
     <color name="floating_controller_background">#E6212121</color>
     <color name="floating_controller_stroke">#1FFFFFFF</color>
     <color name="diff_line_inserted_bg">#1D3A24</color>
     <color name="diff_line_deleted_bg">#4A2222</color>
     <color name="trash_expiring_soon">#FF8A65</color>
+
+    <color name="ui_primary">#2E8C7E</color>
+    <color name="ui_primary_dark">#0B4A42</color>
+    <color name="ui_accent_text">#7FC8B8</color>
+    <color name="ui_card_stroke">#2A423A</color>
+    <color name="ui_chip_selected">#23443A</color>
 
 </resources>

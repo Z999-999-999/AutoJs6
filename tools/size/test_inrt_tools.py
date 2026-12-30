@@ -1106,6 +1106,33 @@ class SizeGateTest(unittest.TestCase):
         self.assertEqual(status, 0, out)
         self.assertIn("lock the gain in with --update", out)
 
+    def test_feature_template_skips_none_budget(self):
+        # A host-packaging build's full ocr-yolo-hid template is far above
+        # the none-template budget on purpose; the gate skips it explicitly
+        # instead of failing, and --update refuses to re-baseline from it.
+        self.build()
+        status, out = self.gate("--update", "--source", "test base")
+        self.assertEqual(status, 0, out)
+        self.build(extra={"lib/arm64-v8a/libautojs_ncnn.so": b"x" * 5000,
+                          "assets/models/ocr/small/det.ncnn.bin": b"y" * 5000})
+        status, out = self.gate()
+        self.assertEqual(status, 0, out)
+        self.assertIn("SKIP size gate", out)
+        status, out = self.gate("--update", "--source", "full template")
+        self.assertEqual(status, 2, out)
+        # The sibling runtime-kit.json featureTemplateId wins over payloads.
+        self.build()
+        (self.root / "runtime-kit.json").write_text(
+            json.dumps({"template": {"featureTemplateId": "hid"}}), encoding="utf-8")
+        status, out = self.gate()
+        self.assertEqual(status, 0, out)
+        self.assertIn("hid feature template", out)
+        (self.root / "runtime-kit.json").write_text(
+            json.dumps({"template": {"featureTemplateId": "none"}}), encoding="utf-8")
+        status, out = self.gate()
+        self.assertEqual(status, 0, out)
+        self.assertIn("PASS size gate", out)
+
     def test_dex_rows(self):
         before = {"org": 10000, "org.a": 6000, "org.a.b": 6000, "com": 100}
         after = {"org": 30000, "org.a": 25000, "org.a.b": 25500, "com": 100, "io": 4000, "io.new": 4000}

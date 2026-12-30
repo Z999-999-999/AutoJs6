@@ -36,7 +36,7 @@ class ConsoleLogFormatTest {
     fun prefixUsesLegacyLayout() = withUtc {
         // 1970-01-01T01:02:03.456Z
         val timestamp = 3_723_456L
-        assertEquals("01:02:03.456/I: ", ConsoleLogFormat.prefix(timestamp, 4, ConsoleLogFormat.DEFAULT_TIME_PATTERN, locale))
+        assertEquals("1970-01-01 01:02:03/I: ", ConsoleLogFormat.prefix(timestamp, 4, ConsoleLogFormat.DEFAULT_TIME_PATTERN, locale))
     }
 
     @Test

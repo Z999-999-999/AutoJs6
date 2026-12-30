@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="skb_elevation_color">#bfbfbf</color>
+    <color name="red_400">#EF5350</color>
+    <color name="color_gray">#B4B4B4</color>
+
+    <color name="x_recycler_color_text_gray">#FF777777</color>
+    <color name="x_recycler_color_loading_color1">#55777777</color>
+    <color name="x_recycler_color_loading_color2">#B1777777</color>
+    <color name="x_recycler_color_loading_color3">#FF777777</color>
+
+    <color name="settings_accent">#2891FF</color>
+    <color name="settings_track">#E8E8E8</color>
+    <color name="settings_track_off">#E9E9EA</color>
+    <color name="settings_field">#F2F3F5</color>
+    <color name="settings_card">#FFFFFF</color>
+    <color name="settings_page">#F5F5F5</color>
+    <color name="settings_label">#888888</color>
+    <color name="settings_body">#333333</color>
+    <color name="settings_title">#131415</color>
+    <color name="settings_separator">#E9EBF0</color>
+
+    <color name="phrase_editor_accent">#2869FF</color>
+    <color name="phrase_editor_border">#DDDDDD</color>
+    <color name="phrase_editor_placeholder">#999999</color>
+    <color name="phrase_editor_cancel">#666666</color>
+</resources>

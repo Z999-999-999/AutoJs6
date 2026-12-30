@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="listener_channel_description">Shown while the DAP listener accepts connections from computer editors</string>
+    <string name="listener_channel_name">DAP listener</string>
+    <string name="listener_notification_action_stop">Stop</string>
+    <string name="listener_notification_text_endpoint">Listening on %1$s, open debug sessions: %2$d</string>
+    <string name="listener_notification_text_host_unavailable">AutoJs6 is not connected; the listener stays on and waits for it to connect again</string>
+    <string name="listener_notification_title_running">DAP listener is running</string>
+    <string name="listener_notification_title_starting">DAP listener is starting</string>
+    <string name="listener_notification_title_stopping">DAP listener is stopping</string>
+    <string name="pairing_action_allow_once">Only this time</string>
+    <string name="pairing_action_allow_remember">Allow and remember</string>
+    <string name="pairing_action_deny">Deny</string>
+    <string name="pairing_channel_description">Asks before a computer on the local network starts debugging scripts on this phone</string>
+    <string name="pairing_channel_name">Connection requests</string>
+    <string name="pairing_notification_text">%1$s at %2$s wants to debug scripts on this phone. No answer within 90 s means no.</string>
+    <string name="pairing_notification_title">Allow this computer to connect?</string>
+    <string name="pause_channel_description">Shows a script stopped at a breakpoint or a step, with a button to continue</string>
+    <string name="pause_channel_name">Paused scripts</string>
+    <string name="pause_notification_action_continue">Continue</string>
+    <string name="pause_notification_text">Continue from the editor or here</string>
+    <string name="pause_notification_text_ui">The script\'s screens do not respond while the UI thread is paused</string>
+    <string name="pause_notification_text_ui_auto">The script\'s screens do not respond; it continues by itself when the countdown ends</string>
+    <string name="pause_notification_title">Script paused</string>
+    <string name="pause_notification_title_at">Script paused at %1$s</string>
+    <string name="pause_notification_title_ui">UI thread paused</string>
+    <string name="pause_notification_title_ui_at">UI thread paused at %1$s</string>
+    <string name="plugin_author" translatable="false">SuperMonster003</string>
+    <string name="plugin_description">Debug scripts from VS Code, JetBrains IDEs and other DAP clients, with breakpoints, stepping, call stacks and variables</string>
+    <string name="plugin_engine" translatable="false">debug-adapter</string>
+    <string name="plugin_id" translatable="false">three-probe-debugger</string>
+    <string name="plugin_name" translatable="false">3-Probe Debugger</string>
+    <string name="plugin_variant" translatable="false">default</string>
+    <string name="plugin_version_date" translatable="false">built-in</string>
+    <string name="pairing_screen_client">Client: %1$s</string>
+    <string name="pairing_screen_address">Address: %1$s</string>
+    <string name="pairing_screen_warning">Allowing lets this computer debug scripts on this phone.</string>
+    <string name="pairing_screen_countdown">%1$d seconds left</string>
+</resources>

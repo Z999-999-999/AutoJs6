@@ -52,6 +52,16 @@ class OcrModule(private val runtime: ScriptRuntime) {
     @ScriptFunction
     fun summary(): String = Ocr.summary(runtime, emptyArray())
 
+    /**
+     * Feature pack entry: `ocr.newOcr()` creates one PP-OCRv6 NCNN engine
+     * instance (multi-instance, SCRIPT-API-SPEC section 2), forwarded to
+     * FeatureBridge. Throws FEATURE_NOT_INCLUDED when OCR was not ticked
+     * into the build. The upstream recognizeText/detect/mode surface above
+     * is unchanged.
+     */
+    @ScriptFunction
+    fun newOcr(): Any = runtime.featureGlobals.ocr.newOcr()
+
     @ScriptGetter
     var mode: Any?
         get() = currentMode.get()

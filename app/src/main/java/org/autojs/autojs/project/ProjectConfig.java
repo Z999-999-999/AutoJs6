@@ -243,6 +243,21 @@ public class ProjectConfig implements FuzzyDeserializer.OriginalJsonKeyAware {
     @SerializedName("locales")
     private List<String> mLocales;
 
+    /**
+     * Packaging fingerprint reduction (docs/ocr-yolo-hid/
+     * PACKAGING-ANTIFINGERPRINT-DESIGN.md). Null or absent means every
+     * option is off, exactly as before. Identity fields (package name,
+     * signing key, version) are user-managed and never randomized; the
+     * only option today selects the R8-obfuscated inrt template at
+     * packaging time. No @SerializedNameCompatible alias on purpose:
+     * the features/useFeatures alias collision (0356174) must not repeat.
+     * zh-CN: 打包减少特征; null/缺省为全关. 包名/签名/版本号为用户手动
+     * 设置的身份字段, 永不随机; 目前唯一选项是打包时选用 R8 混淆模板.
+     */
+    @Nullable
+    @SerializedName("antifingerprint")
+    private AntifingerprintConfig mAntifingerprint;
+
     @Nullable
     private transient String mSourcePath = null;
 
@@ -1182,6 +1197,41 @@ public class ProjectConfig implements FuzzyDeserializer.OriginalJsonKeyAware {
         return this;
     }
 
+    /** Whether packaging uses the R8-obfuscated inrt template; default off. zh-CN: 打包是否用 R8 混淆模板, 默认关. */
+    public boolean isObfuscatedTemplateEnabled() {
+        return mAntifingerprint != null && Boolean.TRUE.equals(mAntifingerprint.getObfuscatedTemplate());
+    }
+
+    /**
+     * Stores null for false (when no other antifingerprint option is
+     * set), so that the default writes no field.
+     * zh-CN: 关时存 null (无其他选项时), 使默认值不写入字段.
+     */
+    public ProjectConfig setObfuscatedTemplateEnabled(boolean enabled) {
+        if (enabled) {
+            if (mAntifingerprint == null) {
+                mAntifingerprint = new AntifingerprintConfig();
+            }
+            mAntifingerprint.setObfuscatedTemplate(Boolean.TRUE);
+        } else if (mAntifingerprint != null) {
+            mAntifingerprint.setObfuscatedTemplate(null);
+            if (mAntifingerprint.isEmpty()) {
+                mAntifingerprint = null;
+            }
+        }
+        return this;
+    }
+
+    @Nullable
+    public AntifingerprintConfig getAntifingerprint() {
+        return mAntifingerprint;
+    }
+
+    public ProjectConfig setAntifingerprint(@Nullable AntifingerprintConfig antifingerprint) {
+        mAntifingerprint = antifingerprint;
+        return this;
+    }
+
     public List<File> getExcludedDirs() {
         return mExcludedDirs.stream().map(dir -> {
             if (dir.endsWith("/")) {
@@ -1278,6 +1328,27 @@ public class ProjectConfig implements FuzzyDeserializer.OriginalJsonKeyAware {
     public ProjectConfig setKeyStore(@Nullable KeyStore keyStore) {
         mKeyStore = keyStore;
         return this;
+    }
+
+    public static class AntifingerprintConfig {
+
+        @Nullable
+        @SerializedName("obfuscatedTemplate")
+        private Boolean mObfuscatedTemplate;
+
+        @Nullable
+        public Boolean getObfuscatedTemplate() {
+            return mObfuscatedTemplate;
+        }
+
+        public AntifingerprintConfig setObfuscatedTemplate(@Nullable Boolean obfuscatedTemplate) {
+            mObfuscatedTemplate = obfuscatedTemplate;
+            return this;
+        }
+
+        public boolean isEmpty() {
+            return mObfuscatedTemplate == null;
+        }
     }
 
     public static class BunConfig {

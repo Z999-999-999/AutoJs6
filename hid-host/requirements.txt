@@ -1,0 +1,11 @@
+# hid-host core uses only the Python 3 standard library.
+# The packages below are OPTIONAL and only needed for real-device use:
+#
+#   pyusb       USB access to the phone (AOA control transfers).
+#               Also needs a libusb backend: sudo apt install libusb-1.0-0
+#   websockets  Not required (server.py implements RFC 6455 with the
+#               standard library); listed only as a future alternative.
+#
+# Uncomment to install:
+# pyusb>=1.2
+# websockets>=12

@@ -145,7 +145,7 @@ open class AssetsProjectLauncher(private val mAssetsProjectDir: String, private 
             .negativeText(R.string.text_exit)
             .onPositive { _, _ ->
                 Intent(Intent.ACTION_VIEW, Uri.parse(
-                    "https://github.com/SuperMonster003/AutoJs6-Plugin-NodeJs-Runtime/releases/latest"
+                    "https://github.com/Z999-999-999/AutoJs6-Plugin-NodeJs-Runtime/releases/latest"
                 )).startSafely(activity)
             }
             .onNegative { _, _ -> activity.finish() }

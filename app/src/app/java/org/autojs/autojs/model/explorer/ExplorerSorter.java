@@ -56,12 +56,26 @@ public class ExplorerSorter {
 
     public static final Comparator<ExplorerItem> SIZE = Comparator.comparingLong(ExplorerItem::getSize);
 
+    // The built-in sample folder (示例代码) is pinned to the top of the workspace
+    // folder list, so creating projects never pushes it down. The pin wins over
+    // every sort type and direction; other items keep the requested order.
+    // zh-CN: 内置示例代码文件夹在工作区文件夹列表中置顶, 创建项目后不会被挤下去;
+    // 置顶优先于所有排序方式与升降序, 其余项目保持用户选择的排序.
+    private static boolean isPinned(ExplorerItem item) {
+        return item instanceof ExplorerSamplePage && ((ExplorerSamplePage) item).isRoot();
+    }
+
+    private static Comparator<ExplorerItem> pinnedFirst(Comparator<ExplorerItem> comparator, boolean ascending) {
+        return (o1, o2) -> {
+            boolean pinned1 = isPinned(o1);
+            boolean pinned2 = isPinned(o2);
+            if (pinned1 != pinned2) return pinned1 ? -1 : 1;
+            return ascending ? comparator.compare(o1, o2) : comparator.compare(o2, o1);
+        };
+    }
+
     public static void sort(ExplorerItem[] items, Comparator<ExplorerItem> comparator, boolean ascending) {
-        if (ascending) {
-            Arrays.sort(items, comparator);
-        } else {
-            Arrays.sort(items, (o1, o2) -> comparator.compare(o2, o1));
-        }
+        Arrays.sort(items, pinnedFirst(comparator, ascending));
     }
 
     public static void sort(ExplorerItem[] items, Comparator<ExplorerItem> comparator) {
@@ -69,11 +83,7 @@ public class ExplorerSorter {
     }
 
     public static void sort(List<? extends ExplorerItem> items, Comparator<ExplorerItem> comparator, boolean ascending) {
-        if (ascending) {
-            items.sort(comparator);
-        } else {
-            items.sort((Comparator<ExplorerItem>) (o1, o2) -> comparator.compare(o2, o1));
-        }
+        items.sort(pinnedFirst(comparator, ascending));
     }
 
     public static void sort(List<? extends ExplorerItem> items, Comparator<ExplorerItem> comparator) {

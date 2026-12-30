@@ -90,6 +90,13 @@ import org.autojs.autojs.util.StringUtils;
 import org.autojs.autojs.util.ViewUtils;
 import org.autojs.autojs.util.WorkingDirectoryUtils;
 import org.autojs.autojs6.R;
+import org.autojs.feature.api.Feature;
+import org.autojs.feature.api.HidConnectionSettings;
+import org.autojs.feature.api.CloudFeature;
+import org.autojs.feature.api.HidFeature;
+import org.autojs.feature.api.FeatureConfigIssue;
+import org.autojs.feature.api.ProjectFeatures;
+import org.autojs.feature.api.ScanEvidence;
 import org.autojs.autojs6.databinding.ActivityBuildBinding;
 import org.autojs.autojs6.databinding.DialogBuildProgressBinding;
 import org.autojs.autojs6.databinding.FragmentSymbolsToolbarBinding;
@@ -231,6 +238,25 @@ public class BuildActivity extends BaseActivity {
 
     private FlexboxLayout mFlexboxAbisView;
     private FlexboxLayout mFlexboxLibsView;
+    // Resident OCR/YOLO/HID ticks on the build page (PACKAGING.md section
+    // 8/9): always visible, synced from project.json features, written
+    // back before a build. mFeatureSelectionBase keeps the sub-config
+    // (model tier, transports, HID preset) of the synced selection so
+    // toggling a tick never drops it; ticks are only written back once
+    // synced or explicitly toggled, never from the unchecked defaults.
+    private CheckBox mFeatureOcrView;
+    private CheckBox mFeatureYoloView;
+    private CheckBox mFeatureHidView;
+    private CheckBox mFeatureCloudView;
+    // Resident antifingerprint switch (obfuscated template, default off),
+    // synced from project.json antifingerprint like the feature ticks.
+    private CheckBox mAntifingerprintObfuscatedView;
+    private boolean mAntifingerprintSynced = false;
+    private boolean mAntifingerprintDirty = false;
+    @Nullable
+    private ProjectFeatures mFeatureSelectionBase;
+    private boolean mFeatureTicksSynced = false;
+    private boolean mFeatureTicksDirty = false;
     private Spinner mSignatureSchemesView;
     private Spinner mVerifiedKeyStoresView;
     private FlexboxLayout mFlexboxPermissionsView;
@@ -273,6 +299,8 @@ public class BuildActivity extends BaseActivity {
     private final ArrayList<String> mInvalidAbis = new ArrayList<>();
     private final ArrayList<String> mUnavailableAbis = new ArrayList<>();
     private final ArrayList<String> mUnavailableStandardAbis = new ArrayList<>();
+    /** True while ABI checked states are set programmatically (sync/toggle-all), so no unavailability prompt pops. zh-CN: 程序化设置 ABI 勾选状态 (同步/全选) 时为 true, 不弹不可用提示. */
+    private boolean mSyncingAbis = false;
     private final ArrayList<String> mInvalidLibs = new ArrayList<>();
     private final ArrayList<String> mUnavailableLibs = new ArrayList<>();
 
@@ -298,6 +326,7 @@ public class BuildActivity extends BaseActivity {
     private BuildPrecheck.RuntimeDexLoad mRuntimeDexLoad;
     /** Sources whose runtime DEX precheck dialog was shown on this page (only once each). zh-CN: 本页已提示过运行时 DEX 预检的源 (每个只提示一次). */
     private final Set<String> mRuntimeDexPrecheckShown = new HashSet<>();
+    private final Set<String> mFeaturePrecheckShown = new HashSet<>();
     private boolean mResolvingBuildOptionCapabilities = false;
 
     private KeyStoreViewModel mKeyStoreViewModel;
@@ -386,6 +415,28 @@ public class BuildActivity extends BaseActivity {
         mFlexboxLibsView = binding.flexboxLibraries;
         initLibsChildren();
 
+        mFeatureOcrView = binding.checkboxFeatureOcr;
+        mFeatureYoloView = binding.checkboxFeatureYolo;
+        mFeatureHidView = binding.checkboxFeatureHid;
+        mFeatureCloudView = binding.checkboxFeatureCloud;
+        android.widget.CompoundButton.OnCheckedChangeListener featureTickListener = (buttonView, isChecked) -> {
+            if (!mSuppressBuildStateTracking) {
+                mFeatureTicksDirty = true;
+            }
+            onBuildUiControlChanged();
+        };
+        mFeatureOcrView.setOnCheckedChangeListener(featureTickListener);
+        mFeatureYoloView.setOnCheckedChangeListener(featureTickListener);
+        mFeatureHidView.setOnCheckedChangeListener(featureTickListener);
+        mFeatureCloudView.setOnCheckedChangeListener(featureTickListener);
+        mAntifingerprintObfuscatedView = binding.checkboxAntifingerprintObfuscated;
+        mAntifingerprintObfuscatedView.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (!mSuppressBuildStateTracking) {
+                mAntifingerprintDirty = true;
+            }
+            onBuildUiControlChanged();
+        });
+
         mApkContentsView = binding.apkContents;
         mApkLocalesLabelView = binding.apkContentsLocalesLabel;
         mApkLocalesValueView = binding.apkContentsLocalesValue;
@@ -417,6 +468,38 @@ public class BuildActivity extends BaseActivity {
 
         binding.fab.setOnClickListener(v -> buildApk());
         ViewUtils.excludeFloatingActionButtonFromBottomNavigationBar(binding.fab);
+        // The build FAB must not cover form rows while scrolling
+        // (it hid library/permission labels): shrink it away on
+        // scroll down, bring it back on scroll up / at the bottom.
+        binding.scrollView.getViewTreeObserver().addOnScrollChangedListener(() -> {
+            var scrollView = binding.scrollView;
+            int maxScroll = Math.max(0,
+                    scrollView.getChildAt(0).getHeight() - scrollView.getHeight());
+            boolean nearBottom = scrollView.getScrollY() >= maxScroll - 8;
+            if (nearBottom || scrollView.getScrollY() <= 0) {
+                binding.fab.show();
+            }
+        });
+        binding.scrollView.setOnTouchListener(new android.view.View.OnTouchListener() {
+            private float lastY;
+
+            @Override
+            public boolean onTouch(android.view.View v, android.view.MotionEvent event) {
+                if (event.getAction() == android.view.MotionEvent.ACTION_DOWN) {
+                    lastY = event.getY();
+                } else if (event.getAction() == android.view.MotionEvent.ACTION_MOVE) {
+                    float dy = event.getY() - lastY;
+                    if (dy < -24) {
+                        binding.fab.hide();
+                        lastY = event.getY();
+                    } else if (dy > 24) {
+                        binding.fab.show();
+                        lastY = event.getY();
+                    }
+                }
+                return false;
+            }
+        });
 
         ViewUtils.excludePaddingClippableViewFromBottomNavigationBar(binding.scrollView);
 
@@ -1724,6 +1807,8 @@ public class BuildActivity extends BaseActivity {
         }
 
         boolean isAllChecked = true;
+        boolean previousSyncingAbis = mSyncingAbis;
+        mSyncingAbis = true;
         try {
             for (int i = 0; i < mFlexboxLibs.getChildCount(); i += 1) {
                 View child = mFlexboxLibs.getChildAt(i);
@@ -1761,6 +1846,7 @@ public class BuildActivity extends BaseActivity {
             }
         } finally {
             mSuppressBuildStateTracking = previousSuppress;
+            mSyncingAbis = previousSyncingAbis;
         }
         if (shouldTrack) {
             onBuildUiControlChanged();
@@ -1772,8 +1858,19 @@ public class BuildActivity extends BaseActivity {
             RoundCheckboxWithText child = new RoundCheckboxWithText(this, null);
             child.setText(abiText);
             child.setChecked(false);
-            child.setEnabled(false);
-            child.setOnCheckedChangeListener((buttonView, isChecked) -> onBuildUiControlChanged());
+            // Every ABI stays selectable: one the embedded template does not carry (per-ABI host,
+            // PACKAGING.md section 8) prompts for the universal/matching host instead of being
+            // silently greyed out, and the selection can still be saved for such a host.
+            // zh-CN: 所有 ABI 都可选: 内嵌模板未包含的 (分 ABI 本体) 勾选时提示改用 universal/对应 ABI 本体,
+            // 不再静默灰显, 勾选也可保存供该本体使用.
+            child.setEnabled(true);
+            child.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                onBuildUiControlChanged();
+                if (isChecked && !mSyncingAbis && !mApplyingBuildUiState
+                        && mUnavailableStandardAbis.contains(abiText)) {
+                    promptForUnavailability(child);
+                }
+            });
             child.setOnBeingUnavailableListener(this::promptForUnavailability);
             mFlexboxAbisView.addView(child);
         });
@@ -1811,26 +1908,36 @@ public class BuildActivity extends BaseActivity {
             List<String> projectConfigAbis = mProjectConfig.getAbis();
             if (!projectConfigAbis.isEmpty()) {
                 var candidates = new ArrayList<>(projectConfigAbis);
-                syncAbisWithDefaultCheckedFilter(standardAbi -> isAliasMatching(ABI_ALIASES, standardAbi, candidates));
+                syncAbisWithDefaultCheckedFilter(standardAbi -> isAliasMatching(ABI_ALIASES, standardAbi, candidates), true);
                 mInvalidAbis.addAll(candidates);
                 return;
             }
         }
-        syncAbisWithDefaultCheckedFilter(standardAbi -> AndroidUtils.getDeviceFilteredAbiList().contains(standardAbi));
+        syncAbisWithDefaultCheckedFilter(standardAbi -> AndroidUtils.getDeviceFilteredAbiList().contains(standardAbi), false);
     }
 
-    private void syncAbisWithDefaultCheckedFilter(Function<String, Boolean> filterForDefaultChecked) {
+    // keepUnavailableChecked: ABIs written in project.json stay checked even when this host cannot package
+    // them (the build gate explains); device-default ABIs only check the ones this host carries, so a
+    // plain build with defaults is never blocked. zh-CN: project.json 写明的 ABI 即使本机不能打包也保持勾选
+    // (打包拦截会说明); 设备默认 ABI 只勾本机包含的, 默认直接打包不被拦.
+    private void syncAbisWithDefaultCheckedFilter(Function<String, Boolean> filterForDefaultChecked, boolean keepUnavailableChecked) {
         List<String> appSupportedAbiList = AndroidUtils.getAppSupportedAbiList();
         for (int i = 0; i < mFlexboxAbisView.getChildCount(); i += 1) {
             View child = mFlexboxAbisView.getChildAt(i);
             if (child instanceof RoundCheckboxWithText) {
                 CharSequence standardAbi = ((RoundCheckboxWithText) child).getText();
                 if (standardAbi != null) {
-                    boolean isEnabled = appSupportedAbiList.contains(standardAbi.toString());
+                    boolean isAvailable = appSupportedAbiList.contains(standardAbi.toString());
                     boolean isDefaultChecked = filterForDefaultChecked.apply(standardAbi.toString());
-                    child.setEnabled(isEnabled);
-                    ((RoundCheckboxWithText) child).setChecked(isEnabled && isDefaultChecked);
-                    if (isDefaultChecked && !isEnabled) {
+                    child.setEnabled(true);
+                    ((RoundCheckboxWithText) child).setDimmed(!isAvailable);
+                    mSyncingAbis = true;
+                    try {
+                        ((RoundCheckboxWithText) child).setChecked(isDefaultChecked && (isAvailable || keepUnavailableChecked));
+                    } finally {
+                        mSyncingAbis = false;
+                    }
+                    if (!isAvailable) {
                         mUnavailableStandardAbis.add(standardAbi.toString());
                     }
                 }
@@ -2137,6 +2244,246 @@ public class BuildActivity extends BaseActivity {
                     builder.show();
                 }, error -> {
                     Log.w(LOG_TAG, "Runtime DEX precheck failed", error);
+                    next.run();
+                });
+    }
+
+    /**
+     * Before a build: scripts calling `ocr.` / `yolov8Api.` / `hidEvent.` / `bleEvent.` while the matching feature is
+     * not ticked in project.json `features` (or the feature config has problems) get a warning, once per source on this
+     * page; the selection is never changed for the user (docs/ocr-yolo-hid/PACKAGING.md section 8).
+     * zh-CN: 打包前: 脚本调用了 ocr. / yolov8Api. / hidEvent. / bleEvent. 而 project.json 的 features 未勾选对应功能
+     * (或功能配置有问题) 时给出提示, 本页每个源只提示一次; 从不代用户修改勾选 (docs/ocr-yolo-hid/PACKAGING.md 第 8 节).
+     */
+    @SuppressLint("CheckResult")
+    private void runFeaturePackagingPrecheckThen(@NonNull Runnable next) {
+        String sourcePath = mSourcePathView.getText() == null ? "" : mSourcePathView.getText().toString().trim();
+        if (sourcePath.isEmpty() && mSource != null) {
+            sourcePath = mSource;
+        }
+        if (sourcePath.isEmpty() || mFeaturePrecheckShown.contains(sourcePath)) {
+            next.run();
+            return;
+        }
+        String finalSourcePath = sourcePath;
+        List<File> excludedDirs = runtimeDexExcludedDirs();
+        // Persist the resident build-page ticks first (only once synced
+        // or explicitly toggled), so the precheck, the request preparer
+        // and the packaged project.json all see the user's selection.
+        boolean writeTicks = mFeatureTicksSynced || mFeatureTicksDirty;
+        ProjectFeatures tickSelection = writeTicks ? currentFeatureSelection() : null;
+        Observable.fromCallable(() -> {
+                    if (tickSelection != null) {
+                        FeaturePackagingPrecheck.writeSelection(new File(finalSourcePath), tickSelection);
+                    }
+                    return FeaturePackagingPrecheck.check(new File(finalSourcePath), excludedDirs);
+                })
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(result -> {
+                    if (!result.getNeedsAttention()) {
+                        next.run();
+                        return;
+                    }
+                    mFeaturePrecheckShown.add(finalSourcePath);
+                    StringBuilder content = new StringBuilder(
+                            getString(R.string.text_feature_packaging_precheck_content));
+                    for (Feature feature : result.getMissing()) {
+                        ScanEvidence evidence = result.firstEvidenceFor(feature);
+                        content.append("\n\n").append(getString(
+                                R.string.text_feature_packaging_precheck_missing,
+                                feature.getDisplayName(),
+                                evidence == null ? "" : evidence.getFileName() + ":" + evidence.getLine()));
+                    }
+                    for (FeatureConfigIssue issue : result.getIssues()) {
+                        content.append("\n\n").append(getString(
+                                R.string.text_feature_packaging_precheck_issue,
+                                issue.getPath(), issue.getMessage()));
+                    }
+                    content.append("\n\n").append(getString(
+                            R.string.text_feature_packaging_precheck_template,
+                            result.getConfigured().templateId(), result.getMerged().templateId()));
+                    // Tick controls (PACKAGING.md section 8): OCR / YOLO /
+                    // HID checkboxes pre-ticked with the merged selection
+                    // (configured union script-scan suggestion); the user
+                    // may adjust any tick before applying. Applying writes
+                    // the explicit selection back to project.json
+                    // surgically, then builds; a failed write never blocks
+                    // the confirmed build.
+                    LinearLayout tickContainer = new LinearLayout(this);
+                    tickContainer.setOrientation(LinearLayout.VERTICAL);
+                    int tickHorizontal = (int) (8 * getResources().getDisplayMetrics().density);
+                    int tickVertical = (int) (4 * getResources().getDisplayMetrics().density);
+                    tickContainer.setPadding(tickHorizontal, tickVertical, tickHorizontal, tickVertical);
+                    TextView tickContent = new TextView(this);
+                    tickContent.setText(content.toString());
+                    tickContent.setTextSize(14f);
+                    tickContent.setTextColor(getColor(R.color.text_color_primary_alpha_70));
+                    tickContainer.addView(tickContent);
+                    TextView tickHint = new TextView(this);
+                    tickHint.setText(R.string.text_feature_packaging_precheck_tick_hint);
+                    tickHint.setTextSize(13f);
+                    tickHint.setPadding(0, tickVertical * 2, 0, tickVertical);
+                    tickHint.setTextColor(getColor(R.color.text_color_primary_alpha_70));
+                    tickContainer.addView(tickHint);
+                    ProjectFeatures mergedSelection = result.getMerged();
+                    CheckBox ocrTick = createFieldPolicyCheckBox(tickContainer,
+                            R.string.text_feature_packaging_precheck_tick_ocr,
+                            mergedSelection.isEnabled(Feature.OCR), true);
+                    CheckBox yoloTick = createFieldPolicyCheckBox(tickContainer,
+                            R.string.text_feature_packaging_precheck_tick_yolo,
+                            mergedSelection.isEnabled(Feature.YOLO), true);
+                    CheckBox hidTick = createFieldPolicyCheckBox(tickContainer,
+                            R.string.text_feature_packaging_precheck_tick_hid,
+                            mergedSelection.isEnabled(Feature.HID), true);
+                    CheckBox cloudTick = createFieldPolicyCheckBox(tickContainer,
+                            R.string.text_feature_packaging_precheck_tick_cloud,
+                            mergedSelection.isEnabled(Feature.CLOUD), true);
+                    // HID preset (packaging-time defaults for the packaged
+                    // app's HID connection settings page): default mode,
+                    // WS address/token, BLE device name. Written to
+                    // project.json features.hid.preset on apply; in-app
+                    // user changes and script arguments override it.
+                    org.autojs.feature.api.HidConnectionSettings hidPreset =
+                            mergedSelection.getHid().getPreset();
+                    TextView hidPresetHint = new TextView(this);
+                    hidPresetHint.setText("HID 预设（打包后 APK 内可改）：模式 usb/network/ble、WS 地址、Token、蓝牙设备名");
+                    hidPresetHint.setTextSize(13f);
+                    hidPresetHint.setPadding(0, tickVertical * 2, 0, tickVertical);
+                    hidPresetHint.setTextColor(getColor(R.color.text_color_primary_alpha_70));
+                    tickContainer.addView(hidPresetHint);
+                    EditText hidPresetTransport = new EditText(this);
+                    hidPresetTransport.setHint("usb / network / ble");
+                    hidPresetTransport.setText(hidPreset != null ? hidPreset.getTransport() : "usb");
+                    tickContainer.addView(hidPresetTransport);
+                    EditText hidPresetUrl = new EditText(this);
+                    hidPresetUrl.setHint("ws://172.16.100.211:8765");
+                    hidPresetUrl.setText(hidPreset != null ? hidPreset.getCenterUrl() : "");
+                    tickContainer.addView(hidPresetUrl);
+                    EditText hidPresetToken = new EditText(this);
+                    hidPresetToken.setHint("Token（可空）");
+                    hidPresetToken.setText(hidPreset != null ? hidPreset.getToken() : "");
+                    tickContainer.addView(hidPresetToken);
+                    EditText hidPresetDevice = new EditText(this);
+                    hidPresetDevice.setHint("蓝牙设备名（可空）");
+                    hidPresetDevice.setText(hidPreset != null ? hidPreset.getDeviceName() : "");
+                    tickContainer.addView(hidPresetDevice);
+                    Runnable syncHidPresetVisibility = () -> {
+                        int visibility = hidTick.isChecked() ? android.view.View.VISIBLE : android.view.View.GONE;
+                        hidPresetHint.setVisibility(visibility);
+                        hidPresetTransport.setVisibility(visibility);
+                        hidPresetUrl.setVisibility(visibility);
+                        hidPresetToken.setVisibility(visibility);
+                        hidPresetDevice.setVisibility(visibility);
+                    };
+                    hidTick.setOnCheckedChangeListener((buttonView, isChecked) -> syncHidPresetVisibility.run());
+                    syncHidPresetVisibility.run();
+                    // Cloud preset (packaging-time defaults for the
+                    // packaged app's cloud settings page): center
+                    // address/token, device name/group. Written to
+                    // project.json features.cloud.preset on apply;
+                    // in-app user changes override it. Auto-start /
+                    // boot-start / foreground-service / heartbeat keep
+                    // the existing preset values (or defaults) and are
+                    // editable in the packaged app.
+                    org.autojs.feature.api.CloudConnectionSettings cloudPreset =
+                            mergedSelection.getCloud().getPreset();
+                    TextView cloudPresetHint = new TextView(this);
+                    cloudPresetHint.setText("云控预设（打包后 APK 内可改）：中控地址、Token、设备名、分组");
+                    cloudPresetHint.setTextSize(13f);
+                    cloudPresetHint.setPadding(0, tickVertical * 2, 0, tickVertical);
+                    cloudPresetHint.setTextColor(getColor(R.color.text_color_primary_alpha_70));
+                    tickContainer.addView(cloudPresetHint);
+                    EditText cloudPresetUrl = new EditText(this);
+                    cloudPresetUrl.setHint("ws://172.16.100.211:8766");
+                    cloudPresetUrl.setText(cloudPreset != null ? cloudPreset.getServerUrl() : "");
+                    tickContainer.addView(cloudPresetUrl);
+                    EditText cloudPresetToken = new EditText(this);
+                    cloudPresetToken.setHint("Token（可空）");
+                    cloudPresetToken.setText(cloudPreset != null ? cloudPreset.getToken() : "");
+                    tickContainer.addView(cloudPresetToken);
+                    EditText cloudPresetDevice = new EditText(this);
+                    cloudPresetDevice.setHint("设备名（可空）");
+                    cloudPresetDevice.setText(cloudPreset != null ? cloudPreset.getDeviceName() : "");
+                    tickContainer.addView(cloudPresetDevice);
+                    EditText cloudPresetGroup = new EditText(this);
+                    cloudPresetGroup.setHint("分组（可空，如 douyin-a）");
+                    cloudPresetGroup.setText(cloudPreset != null ? cloudPreset.getGroup() : "");
+                    tickContainer.addView(cloudPresetGroup);
+                    Runnable syncCloudPresetVisibility = () -> {
+                        int visibility = cloudTick.isChecked() ? android.view.View.VISIBLE : android.view.View.GONE;
+                        cloudPresetHint.setVisibility(visibility);
+                        cloudPresetUrl.setVisibility(visibility);
+                        cloudPresetToken.setVisibility(visibility);
+                        cloudPresetDevice.setVisibility(visibility);
+                        cloudPresetGroup.setVisibility(visibility);
+                    };
+                    cloudTick.setOnCheckedChangeListener((buttonView, isChecked) -> syncCloudPresetVisibility.run());
+                    syncCloudPresetVisibility.run();
+                    // Primary button applies the dialog ticks (pre-ticked
+                    // from the scan) and builds; "build as-is" keeps the
+                    // resident/configured selection untouched.
+                    MaterialDialog.Builder builder = new MaterialDialog.Builder(this)
+                            .title(R.string.text_feature_packaging_precheck_title)
+                            .customView(tickContainer, true)
+                            .negativeText(R.string.dialog_button_cancel)
+                            .negativeColorRes(R.color.dialog_button_default);
+                    builder.neutralText(R.string.text_feature_packaging_precheck_continue_as_is)
+                            .neutralColorRes(R.color.dialog_button_default)
+                            .onNeutral((dialog, which) -> next.run());
+                    builder.positiveText(R.string.text_feature_packaging_precheck_apply_ticks)
+                            .positiveColorRes(R.color.dialog_button_attraction)
+                            .onPositive((dialog, which) -> Observable
+                                    .fromCallable(() -> FeaturePackagingPrecheck.writeSelection(
+                                            new File(finalSourcePath),
+                                            mergedSelection.withEnabled(
+                                                    ocrTick.isChecked(),
+                                                    yoloTick.isChecked(),
+                                                    hidTick.isChecked(),
+                                                    cloudTick.isChecked())
+                                                    .copy(mergedSelection.getOcr(), mergedSelection.getYolo(),
+                                                            new HidFeature(
+                                                                    hidTick.isChecked(),
+                                                                    mergedSelection.getHid().getTransports(),
+                                                                    hidTick.isChecked() ? new HidConnectionSettings(
+                                                                            hidPresetTransport.getText().toString().trim(),
+                                                                            hidPresetUrl.getText().toString().trim(),
+                                                                            hidPresetToken.getText().toString().trim(),
+                                                                            hidPresetDevice.getText().toString().trim(),
+                                                                            15000L) : null),
+                                                            new CloudFeature(
+                                                                    cloudTick.isChecked(),
+                                                                    cloudTick.isChecked() ? new org.autojs.feature.api.CloudConnectionSettings(
+                                                                            cloudPresetUrl.getText().toString().trim(),
+                                                                            cloudPresetToken.getText().toString().trim(),
+                                                                            cloudPresetDevice.getText().toString().trim(),
+                                                                            cloudPresetGroup.getText().toString().trim(),
+                                                                            cloudPreset != null ? cloudPreset.getAutoStart() : true,
+                                                                            cloudPreset != null ? cloudPreset.getBootStart() : true,
+                                                                            cloudPreset != null ? cloudPreset.getForegroundService() : true,
+                                                                            cloudPreset != null ? cloudPreset.getHeartbeatMs() : 15000L) : null))))
+                                    .subscribeOn(Schedulers.io())
+                                    .observeOn(AndroidSchedulers.mainThread())
+                                    .subscribe(applied -> {
+                                        ViewUtils.showToast(this, applied
+                                                ? R.string.text_feature_packaging_precheck_applied_ticks
+                                                : R.string.text_feature_packaging_precheck_apply_failed,
+                                                !applied);
+                                        if (applied) {
+                                            mFeatureTicksDirty = false;
+                                            syncFeatureTicksFromSource();
+                                        }
+                                        next.run();
+                                    }, error -> {
+                                        Log.w(LOG_TAG, "Feature tick apply failed", error);
+                                        ViewUtils.showToast(this,
+                                                R.string.text_feature_packaging_precheck_apply_failed, true);
+                                        next.run();
+                                    }));
+                    DialogUtils.widgetThemeColor(builder);
+                    builder.show();
+                }, error -> {
+                    Log.w(LOG_TAG, "Feature packaging precheck failed", error);
                     next.run();
                 });
     }
@@ -2474,6 +2821,10 @@ public class BuildActivity extends BaseActivity {
             syncPermissionsCheckedStates(mProjectConfig.getPermissions());
             mAccessibilityServiceView.setChecked(mProjectConfig.isAccessibilityServiceDeclared());
             mNotificationListenerServiceView.setChecked(mProjectConfig.isNotificationListenerServiceDeclared());
+            if (!mAntifingerprintDirty) {
+                mAntifingerprintObfuscatedView.setChecked(mProjectConfig.isObfuscatedTemplateEnabled());
+            }
+            mAntifingerprintSynced = true;
             setApkLocales(mProjectConfig.getLocales());
             refreshApkServicesSummary();
             scanRuntimeDexLoads(file);
@@ -2483,6 +2834,55 @@ public class BuildActivity extends BaseActivity {
 
         mAppConfigView.setVisibility(View.VISIBLE);
         mSourcePathContainerView.setVisibility(View.VISIBLE);
+        syncFeatureTicksFromSource();
+    }
+
+    /**
+     * Loads the resident OCR/YOLO/HID ticks from the source's
+     * project.json `features` (all off when absent). Runs off the UI
+     * thread; a user toggle that lands first wins over the sync.
+     * zh-CN: 从源的 project.json features 载入常驻勾选 (无则全关);
+     * 用户先手动改动时以用户为准.
+     */
+    @SuppressLint("CheckResult")
+    private void syncFeatureTicksFromSource() {
+        String sourcePath = mSourcePathView.getText() == null ? "" : mSourcePathView.getText().toString().trim();
+        if (sourcePath.isEmpty() && mSource != null) {
+            sourcePath = mSource;
+        }
+        if (sourcePath.isEmpty()) {
+            return;
+        }
+        String finalSourcePath = sourcePath;
+        Observable.fromCallable(() -> FeaturePackagingPrecheck.check(new File(finalSourcePath)))
+                .subscribeOn(Schedulers.io())
+                .observeOn(AndroidSchedulers.mainThread())
+                .subscribe(result -> {
+                    mFeatureSelectionBase = result.getConfigured();
+                    if (!mFeatureTicksDirty) {
+                        boolean previousSuppress = mSuppressBuildStateTracking;
+                        mSuppressBuildStateTracking = true;
+                        try {
+                            mFeatureOcrView.setChecked(result.getConfigured().isEnabled(Feature.OCR));
+                            mFeatureYoloView.setChecked(result.getConfigured().isEnabled(Feature.YOLO));
+                            mFeatureHidView.setChecked(result.getConfigured().isEnabled(Feature.HID));
+                            mFeatureCloudView.setChecked(result.getConfigured().isEnabled(Feature.CLOUD));
+                        } finally {
+                            mSuppressBuildStateTracking = previousSuppress;
+                        }
+                    }
+                    mFeatureTicksSynced = true;
+                }, error -> Log.w(LOG_TAG, "Feature tick sync failed", error));
+    }
+
+    /** Resident ticks over the synced base selection (sub-config kept). */
+    private ProjectFeatures currentFeatureSelection() {
+        ProjectFeatures base = mFeatureSelectionBase != null ? mFeatureSelectionBase : ProjectFeatures.Companion.getNONE();
+        return base.withEnabled(
+                mFeatureOcrView.isChecked(),
+                mFeatureYoloView.isChecked(),
+                mFeatureHidView.isChecked(),
+                mFeatureCloudView.isChecked());
     }
 
     void selectOutputDirPath() {
@@ -2517,9 +2917,16 @@ public class BuildActivity extends BaseActivity {
             ViewUtils.showToast(this, getString(R.string.error_at_least_one_abi_needs_to_be_selected));
             return;
         }
+        RoundCheckboxWithText unavailableChecked = firstCheckedUnavailableAbi();
+        if (unavailableChecked != null) {
+            // Selected ABI the embedded template does not carry: explain instead of failing in the builder.
+            // zh-CN: 勾选了内嵌模板未包含的 ABI: 在此说明, 不让打包到中途才报错.
+            promptForUnavailability(unavailableChecked);
+            return;
+        }
         saveCurrentBuildProfileSilently();
         mTemplateApkSource = null;
-        runRuntimeDexPrecheckThen(this::resolveTemplateAndMaybeBuild);
+        runRuntimeDexPrecheckThen(() -> runFeaturePackagingPrecheckThen(this::resolveTemplateAndMaybeBuild));
     }
 
     /**
@@ -2571,6 +2978,22 @@ public class BuildActivity extends BaseActivity {
                 .subscribe(decision -> {
                     if (!decision.getCanBuild()) {
                         showTemplateUnavailableDialog(decision);
+                        return;
+                    }
+                    // Antifingerprint switch on + external plugin that does
+                    // not advertise the obfuscated template: the plugin
+                    // would silently package the plain template, so stop
+                    // here instead. The built-in builder gates itself.
+                    if (mAntifingerprintObfuscatedView.isChecked()
+                            && decision.getSource() != null
+                            && !decision.getSource().getBuiltIn()
+                            && !mBuildOptionCapabilities.getObfuscatedTemplate()) {
+                        new MaterialDialog.Builder(this)
+                                .title(R.string.text_prompt)
+                                .content(R.string.text_antifingerprint_plugin_unsupported)
+                                .positiveText(R.string.dialog_button_confirm)
+                                .positiveColorRes(R.color.dialog_button_default)
+                                .show();
                         return;
                     }
                     if (!decision.getRequiresUserConfirmation()) {
@@ -2632,11 +3055,25 @@ public class BuildActivity extends BaseActivity {
                & checkPackageNameValid(mPackageNameView);
     }
 
+    @Nullable
+    private RoundCheckboxWithText firstCheckedUnavailableAbi() {
+        for (int i = 0; i < mFlexboxAbisView.getChildCount(); i += 1) {
+            View child = mFlexboxAbisView.getChildAt(i);
+            if (child instanceof RoundCheckboxWithText abiView
+                    && abiView.isChecked()
+                    && abiView.getText() != null
+                    && mUnavailableStandardAbis.contains(abiView.getText().toString())) {
+                return abiView;
+            }
+        }
+        return null;
+    }
+
     private boolean checkAbis() {
         for (int i = 0; i < mFlexboxAbisView.getChildCount(); i += 1) {
             View child = mFlexboxAbisView.getChildAt(i);
             if (child instanceof RoundCheckboxWithText) {
-                if (((RoundCheckboxWithText) child).isChecked() && child.isEnabled()) {
+                if (((RoundCheckboxWithText) child).isChecked()) {
                     return true;
                 }
             }
@@ -2904,6 +3341,12 @@ public class BuildActivity extends BaseActivity {
                 .setAccessibilityServiceDeclared(state.accessibilityService)
                 .setNotificationListenerServiceDeclared(state.notificationListenerService)
                 .setLocales(state.locales);
+        // Antifingerprint switch: apply the resident checkbox only once
+        // it was synced from the project (or explicitly toggled), never
+        // from the unchecked default over a hand-written project.json.
+        if (mAntifingerprintSynced || mAntifingerprintDirty) {
+            resolved.setObfuscatedTemplateEnabled(mAntifingerprintObfuscatedView.isChecked());
+        }
         resolved.setLaunchConfig(launchConfig);
         return resolved;
     }

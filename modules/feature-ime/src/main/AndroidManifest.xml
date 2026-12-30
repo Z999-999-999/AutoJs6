@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Built-in dual-mode IME: always packaged (host + inrt), not a ticked
+     feature pack. Normal mode is the vendored Yuyan keyboard; script mode
+     shows no keyboard and lets scripts commitText directly. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- :ime 独立进程：HID 硬键盘状态变化时荣耀系统 relaunchIME 杀默认
+             输入法进程，隔离后只杀输入法、本体界面不受牵连。 -->
+        <service
+            android:name="org.autojs.feature.ime.AutoJsImeService"
+            android:process=":ime"
+            android:exported="true"
+            android:label="@string/ime_label"
+            android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data
+                android:name="android.view.im"
+                android:resource="@xml/ime_method" />
+        </service>
+        <!-- Cross-package ime.inputText bridge: authority is
+             "<package>.imebridge" in every AutoJs package, so a
+             script can commit text through whichever AutoJs IME is
+             the system default. Caller verification is in
+             ImeBridgeProvider. -->
+        <provider
+            android:name="org.autojs.feature.ime.ImeBridgeProvider"
+            android:process=":ime"
+            android:authorities="${applicationId}.imebridge"
+            android:exported="true" />
+    </application>
+</manifest>

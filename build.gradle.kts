@@ -11,6 +11,7 @@ plugins {
     id("com.android.library") version System.getProperty("gradle.agp.version") apply false
     id("com.google.devtools.ksp") version System.getProperty("gradle.ksp.version") apply false
     id("org.jetbrains.kotlin.plugin.parcelize") version System.getProperty("gradle.kotlin.version") apply false
+    id("org.jetbrains.kotlin.plugin.serialization") version System.getProperty("gradle.kotlin.version") apply false
 }
 
 // Top-level build file where you can add configuration options common to all sub-projects/modules.
@@ -157,6 +158,69 @@ project(":plugin-api:python-runtime-api").tasks.configureEach {
 }
 
 allprojects {
+    configurations.all {
+        resolutionStrategy {
+            force("androidx.activity:activity:1.12.2")
+            force("androidx.activity:activity-ktx:1.12.2")
+            force("androidx.annotation:annotation:1.9.1")
+            force("androidx.annotation:annotation-experimental:1.5.0")
+            force("androidx.annotation:annotation-jvm:1.9.1")
+            force("androidx.appcompat:appcompat:1.7.1")
+            force("androidx.appcompat:appcompat-resources:1.7.1")
+            force("androidx.arch.core:core-common:2.2.0")
+            force("androidx.arch.core:core-runtime:2.2.0")
+            force("androidx.collection:collection:1.5.0")
+            force("androidx.collection:collection-jvm:1.5.0")
+            force("androidx.collection:collection-ktx:1.5.0")
+            force("androidx.concurrent:concurrent-futures:1.1.0")
+            force("androidx.core:core:1.16.0")
+            force("androidx.core:core-ktx:1.16.0")
+            force("androidx.core:core-viewtree:1.0.0")
+            force("androidx.customview:customview-poolingcontainer:1.0.0")
+            force("androidx.emoji2:emoji2:1.4.0")
+            force("androidx.interpolator:interpolator:1.0.0")
+            force("androidx.lifecycle:lifecycle-common:2.9.4")
+            force("androidx.lifecycle:lifecycle-common-jvm:2.9.4")
+            force("androidx.lifecycle:lifecycle-livedata-core:2.9.4")
+            force("androidx.lifecycle:lifecycle-process:2.9.4")
+            force("androidx.lifecycle:lifecycle-runtime:2.9.4")
+            force("androidx.lifecycle:lifecycle-runtime-android:2.9.4")
+            force("androidx.lifecycle:lifecycle-runtime-ktx:2.9.4")
+            force("androidx.lifecycle:lifecycle-runtime-ktx-android:2.9.4")
+            force("androidx.lifecycle:lifecycle-viewmodel:2.9.4")
+            force("androidx.lifecycle:lifecycle-viewmodel-android:2.9.4")
+            force("androidx.lifecycle:lifecycle-viewmodel-ktx:2.9.4")
+            force("androidx.lifecycle:lifecycle-viewmodel-savedstate:2.9.4")
+            force("androidx.lifecycle:lifecycle-viewmodel-savedstate-android:2.9.4")
+            force("androidx.profileinstaller:profileinstaller:1.4.0")
+            force("androidx.savedstate:savedstate:1.3.2")
+            force("androidx.savedstate:savedstate-android:1.3.2")
+            force("androidx.savedstate:savedstate-ktx:1.3.2")
+            force("androidx.startup:startup-runtime:1.1.1")
+            force("androidx.tracing:tracing:1.2.0")
+            force("androidx.versionedparcelable:versionedparcelable:1.1.1")
+            force("androidx.window:window:1.5.0")
+            force("androidx.window:window-core:1.5.0")
+            force("androidx.window:window-core-android:1.5.0")
+            force("org.jetbrains.kotlin:kotlin-stdlib:2.4.0")
+            force("org.jetbrains.kotlin:kotlin-stdlib-common:2.4.0")
+            // 1.11.0: Ktor 3.5.1 (built-in MCP Server, modules/feature-mcp) is built
+            // against coroutines 1.11.0 and calls BuildersKt.runBlockingK$default,
+            // absent from 1.9.0; forcing 1.9.0 killed the MCP listener at bind time
+            // with NoSuchMethodError on device (2026-12-26).
+            // zh-CN: 1.11.0: Ktor 3.5.1 (内置 MCP Server, modules/feature-mcp) 基于
+            // coroutines 1.11.0 构建并调用 BuildersKt.runBlockingK$default, 1.9.0
+            // 无此方法; 强制 1.9.0 使 MCP 监听 bind 时 NoSuchMethodError 死亡
+            // (真机 2026-12-26 实测).
+            force("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+            force("org.jetbrains.kotlinx:kotlinx-coroutines-bom:1.11.0")
+            force("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
+            force("org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.11.0")
+            force("org.jetbrains.kotlinx:kotlinx-serialization-bom:1.10.0")
+            force("org.jetbrains.kotlinx:kotlinx-serialization-core:1.10.0")
+            force("org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.10.0")
+        }
+    }
     repositories {
         // The dependencies that were published only on JitPack are kept in the repository in Maven layout, with the same
         // coordinates, versions and metadata, and are resolved only from there, so the project builds without JitPack.
@@ -177,6 +241,7 @@ allprojects {
         }
         mavenCentral()
         google()
+        maven("https://jitpack.io")
         gradlePluginPortal()
         maven("https://maven.aliyun.com/repository/central")
         maven("https://maven.aliyun.com/repository/google")
@@ -200,10 +265,12 @@ tasks {
 
     register("assembleApkBuilderTemplateDistribution").configure {
         group = "build"
-        description = "Builds app release without built-in APK builder template and matching APK builder template plugin release."
+        description = "Builds app release with the built-in full-feature APK builder template (assets/runtime-kit/), " +
+            "verifies the template is inside the host APKs, and builds the matching APK builder template plugin release."
         dependsOn(
             ":app:generateRuntimeKit",
             ":app:packageAppRelease",
+            ":app:verifyAppReleaseBuiltInTemplate",
             ":plugins:apk-builder-template:packageRelease",
         )
     }

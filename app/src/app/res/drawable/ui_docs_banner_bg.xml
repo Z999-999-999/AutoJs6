@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Docs offline banner: deep teal, 18dp radius. zh-CN: 文档离线横幅: 深青底, 18dp 圆角. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/ui_primary_dark" />
+    <corners android:radius="18dp" />
+</shape>

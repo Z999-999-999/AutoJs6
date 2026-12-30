@@ -6,5 +6,5 @@ import org.autojs.plugin.terminal.api.TerminalIds
 internal object ThreeShellTerminalOfficialPlugin {
     const val DISPLAY_NAME = "3-Shell Terminal"
     const val PACKAGE_NAME = TerminalIds.DEFAULT_PACKAGE_NAME
-    const val REPOSITORY_URL = "https://github.com/SuperMonster003/AutoJs6-Plugin-Three-Shell-Terminal"
+    const val REPOSITORY_URL = "https://github.com/Z999-999-999/AutoJs6-Plugin-Three-Shell-Terminal"
 }

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Group header chip: selected tint, 12dp radius. zh-CN: 分组标题底: 选中色, 12dp 圆角. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/ui_chip_selected" />
+    <corners android:radius="12dp" />
+</shape>

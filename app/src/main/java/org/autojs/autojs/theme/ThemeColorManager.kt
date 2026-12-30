@@ -20,8 +20,9 @@ object ThemeColorManager {
     var defaultThemeColor = when {
         // R.color.md_blue_gray_900
         isInrt -> "#263238"
-        // R.color.theme_color_default
-        else -> "#FFDEAD"
+        // R.color.theme_color_default (low-saturation teal design primary)
+        // zh-CN: 低饱和青绿设计主色.
+        else -> "#14746A"
     }.let { ThemeColor(ColorUtils.parseColor(it)) }
 
     @JvmStatic
@@ -54,7 +55,15 @@ object ThemeColorManager {
     }
 
     fun init() {
-        ThemeColor.fromPreferences()?.let { currentThemeColor = it } ?: setThemeColor(defaultThemeColor)
+        val stored = ThemeColor.fromPreferences()
+        when {
+            stored == null -> setThemeColor(defaultThemeColor)
+            // Migrate the former built-in default (navajo white) to the teal design primary;
+            // a color the user picked themselves is left untouched.
+            // zh-CN: 旧内置默认色 (米色) 迁移为青绿设计主色; 用户自选颜色不改.
+            !isInrt && stored == ThemeColor(ColorUtils.parseColor("#FFDEAD")) -> setThemeColor(defaultThemeColor)
+            else -> currentThemeColor = stored
+        }
     }
 
     @JvmStatic

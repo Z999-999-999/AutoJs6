@@ -313,6 +313,16 @@ object OfflineDocsPluginStateMonitor {
             }
         }
 
+        // No eligible external plugin: serve the documentation built into
+        // the host (modules/feature-docs) when this build carries it.
+        // zh-CN: 无合格外置插件时, 用本体内置文档 (modules/feature-docs).
+        OfflineDocsPluginHost.loadBuiltIn(context)?.let { builtIn ->
+            return Inspection(
+                state = builtIn.candidate.toState(Status.AVAILABLE, errorCode = null),
+                loadedPlugin = builtIn,
+            )
+        }
+
         val rejected = discovered.firstOrNull()
         val rejectedCandidate = rejected?.candidate
         val rejectedError = rejected?.error

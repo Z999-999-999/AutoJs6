@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>官方 API 文档覆盖索引 | AutoJs6 离线文档</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body{font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;
+margin:0;padding:16px;line-height:1.65;color:#1a1a1a;background:#fff;font-size:15px}
+h1{font-size:22px;border-bottom:2px solid #e5e5e5;padding-bottom:8px}
+h2{font-size:18px;margin-top:28px;border-bottom:1px solid #eee;padding-bottom:4px}
+h3{font-size:16px;margin-top:22px}h4{font-size:15px}
+code{background:#f3f3f3;padding:1px 5px;border-radius:4px;font-size:13px;word-break:break-all}
+pre{background:#f6f8fa;padding:12px;border-radius:6px;overflow-x:auto}
+pre code{background:none;padding:0;word-break:normal}
+table{border-collapse:collapse;display:block;overflow-x:auto;margin:12px 0}
+th,td{border:1px solid #ddd;padding:6px 10px;font-size:13px;vertical-align:top}
+th{background:#f6f8fa}
+blockquote{border-left:4px solid #ddd;margin:12px 0;padding:4px 12px;color:#555}
+a{color:#0366d6;text-decoration:none}
+.nav{margin-bottom:16px;font-size:13px}
+@media (prefers-color-scheme:dark){
+body{background:#121212;color:#e0e0e0}code{background:#2a2a2a}pre{background:#1e1e1e}
+th{background:#1e1e1e}th,td{border-color:#333}h1,h2{border-color:#333}
+blockquote{border-color:#444;color:#aaa}a{color:#58a6ff}}
+</style>
+</head>
+<body>
+<div class="nav"><a href="../index.html">离线文档首页</a> · <a href="index.html">新增功能文档</a></div>
+<h1>官方接口文档覆盖核查（OFFICIAL-API-COVERAGE）</h1>
+<blockquote>核查日期：2026-12-23。官方文档备份：<a href="https://github.com/Z999-999-999/AutoJs6-Documentation">Z999-999-999/AutoJs6-Documentation</a> <code>api/</code>（提交 <code>8845419e3890abcbd122c71a1eab115b5788da9d</code>）；实现基线：本仓库分支 <code>feature/ocr-yolo-hid</code> 提交 <code>a8b391326203bdda023bac15a4a8793dfacb6dd2</code>。 对照口径：脚本全局模块注册表 <code>ScriptModuleLayer.ORDER</code>（<code>app/src/main/java/org/autojs/autojs/runtime/api/modules/ScriptModuleLayer.kt</code>，共 113 项、顶层 89 项）与 <code>@ScriptModule</code> 注册注解；插件后端与打包占位另以 <code>docs/api-coverage/PLUGIN-APIS.md</code>、<code>ScriptModulePlaceholders.TABLE</code> 为据。成员级（函数/参数）覆盖不在本页重复，见 <code>docs/api-coverage/MATRIX.md</code>（4352 行运行时矩阵）。 本页只做索引与一致性标注：实现不存在的接口不虚构，明确标注「无宿主注册 / 需插件 / 占位」。</blockquote>
+<h2>汇总</h2>
+<p>官方 <code>api/</code> 共 214 项：<code>.md</code> 文档 209 页，另有 <code>.gitignore</code>、<code>404.html</code>、<code>index.html</code>、<code>images/</code>、<code>static/</code> 5 项站点文件（非接口文档，不计入下表）。</p>
+<table><thead><tr><th>类别</th><th>页数</th><th>说明</th></tr></thead><tbody>
+<tr><td>指南/站点页</td><td>29</td><td></td></tr>
+<tr><td>宿主 Java 对象页</td><td>3</td><td></td></tr>
+<tr><td>类型/对象页</td><td>91</td><td></td></tr>
+<tr><td>主模块页</td><td>76</td><td></td></tr>
+<tr><td>插件/运行时自有页</td><td>8</td><td></td></tr>
+<tr><td>全局成员页</td><td>2</td><td></td></tr>
+<tr><td><strong>合计</strong></td><td><strong>209</strong></td><td></td></tr>
+</tbody></table>
+<p>一致性结论（按页计）：</p>
+<ul>
+<li>✅ 主模块页中宿主已注册（含插件后端/占位，见下）：76 页全部有对应注册，无「官方有主模块文档但宿主完全缺失」的模块。</li>
+<li>🔌 其中能力由插件提供或打包应用占位的：24 页（alarms/audio/files/plugins 为部分子模块，见差异清单 §3.2）。</li>
+<li>🔌 官方有文档但无宿主同名注册、需插件自有入口的：8 页（语言运行时、3-Probe Debugger、3-Slate Studio、Compose 设计器）。</li>
+<li>实现新增、官方无文档的顶层模块：5 个（<code>yolov8Api</code> / <code>hidEvent</code> / <code>bleEvent</code> / <code>features</code> / <code>ime</code>），另 <code>ocr.newOcr()</code> 为官方 <code>ocr</code> 模块上的新增成员。文档见 <a href="script-api-spec.html">SCRIPT-API-SPEC.md</a> 与 <a href="ime.html">IME.md</a>，类型声明见 <code>types/autojs6-extensions.d.ts</code>。</li>
+</ul>
+<h2>1. 官方文档全索引（209 页）</h2>
+<p>链接指向官方文档备份仓库对应 <code>api/*.md</code> 文件（固定提交，避免上游漂移）。</p>
+<table><thead><tr><th>官方文档页</th><th>官方标题（sidebar）</th><th>类别</th><th>对应注册/入口</th><th>一致性标注</th></tr></thead><tbody>
+<tr><td>404.md</td><td>—</td><td>指南/站点页</td><td><code>—</code></td><td>📄 非模块页，无独立注册</td></tr>
+<tr><td>activity.md</td><td>Activity - 活动</td><td>宿主 Java 对象页</td><td><code>全局 Java 对象</code></td><td>✅ 宿主对象（非模块注册）</td></tr>
+<tr><td>agentEventType.md</td><td>AgentEvent</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>agentResultType.md</td><td>AgentResult</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>agentRunOptionsType.md</td><td>AgentRunOptions</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>agentRunType.md</td><td>AgentRun</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>agentScriptEntryType.md</td><td>AgentScriptEntry</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>ai.md</td><td>AI - 人工智能</td><td>主模块页</td><td><code>ai</code></td><td>🔌 已注册，能力（部分）由插件提供，未装插件时不可用/降级</td></tr>
+<tr><td>alarms.md</td><td>Alarms - 闹钟</td><td>主模块页</td><td><code>alarms</code></td><td>✅ 已实现；部分子模块/成员插件化或打包占位（见差异清单）</td></tr>
+<tr><td>androidBundleType.md</td><td>AndroidBundle</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>androidRectType.md</td><td>AndroidRect</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>apiLevel.md</td><td>Android API Level - 安卓 API 级别</td><td>指南/站点页</td><td><code>—</code></td><td>📄 非模块页，无独立注册</td></tr>
+<tr><td>app.md</td><td>App - 通用应用</td><td>主模块页</td><td><code>app</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>appType.md</td><td>App - 应用枚举类</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>arrayx.md</td><td>Arrayx - Array 扩展</td><td>主模块页</td><td><code>Arrayx</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>asyncAwait.md</td><td>Async/Await - async/await 与 continuation</td><td>指南/站点页</td><td><code>—</code></td><td>📄 非模块页，无独立注册</td></tr>
+<tr><td>audio.md</td><td>Audio - 音频</td><td>主模块页</td><td><code>audio</code></td><td>✅ 已实现；部分子模块/成员插件化或打包占位（见差异清单）</td></tr>
+<tr><td>autojs.md</td><td>AutoJs6 - 本体应用</td><td>主模块页</td><td><code>autojs</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>autojs4Runtime.md</td><td>AutoJs4 Runtime - AutoJs4 运行时</td><td>插件/运行时自有页</td><td><code>—（无宿主注册）</code></td><td>🔌 需对应插件，宿主不注册同名模块</td></tr>
+<tr><td>automator.md</td><td>Automator - 自动化</td><td>主模块页</td><td><code>automator</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>barcode.md</td><td>Barcode - 条码</td><td>主模块页</td><td><code>barcode</code></td><td>🔌 已注册，能力（部分）由插件提供，未装插件时不可用/降级</td></tr>
+<tr><td>base64.md</td><td>Base64</td><td>主模块页</td><td><code>base64</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>bundledLibraries.md</td><td>Bundled Libraries - 脚本库</td><td>指南/站点页</td><td><code>—</code></td><td>📄 非模块页，无独立注册</td></tr>
+<tr><td>camera.md</td><td>Camera - 相机</td><td>主模块页</td><td><code>camera</code></td><td>🔌 已注册，能力由插件提供；打包应用中为占位（PACKAGED_APP_UNAVAILABLE）</td></tr>
+<tr><td>canvas.md</td><td>Canvas - 画布</td><td>主模块页</td><td><code>Canvas</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>changelog.md</td><td>Changelog - 文档更新日志</td><td>指南/站点页</td><td><code>—</code></td><td>📄 非模块页，无独立注册</td></tr>
+<tr><td>classSyntax.md</td><td>Class Syntax - 类语法</td><td>指南/站点页</td><td><code>—</code></td><td>📄 非模块页，无独立注册</td></tr>
+<tr><td>color.md</td><td>Color - 颜色</td><td>主模块页</td><td><code>colors / Color</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>colorTable.md</td><td>Color Table - 颜色列表</td><td>指南/站点页</td><td><code>—</code></td><td>📄 非模块页，无独立注册</td></tr>
+<tr><td>colorType.md</td><td>Color - 颜色类</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>companionPack.md</td><td>Companion Pack - 伴生包</td><td>指南/站点页</td><td><code>—</code></td><td>📄 非模块页，无独立注册</td></tr>
+<tr><td>compose.md</td><td>3-Block Compose</td><td>主模块页</td><td><code>compose</code></td><td>🔌 已注册，能力（部分）由插件提供，未装插件时不可用/降级</td></tr>
+<tr><td>composeComponents.md</td><td>Compose 组件目录</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>composeDesigner.md</td><td>3-Block Compose Designer - 设计器</td><td>插件/运行时自有页</td><td><code>—（无宿主注册）</code></td><td>🔌 需对应插件，宿主不注册同名模块</td></tr>
+<tr><td>composeFloatyWindowType.md</td><td>ComposeFloatyWindow - Compose 悬浮窗</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>composeModifierType.md</td><td>ComposeModifier - Compose 修饰链</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>composeNodeType.md</td><td>ComposeNode - Compose 节点</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>composeSessionType.md</td><td>ComposeSession - Compose 会话</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>composeStateType.md</td><td>ComposeState - Compose 状态</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>composeThemeType.md</td><td>ComposeTheme - Compose 主题</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>console.md</td><td>Console - 控制台</td><td>主模块页</td><td><code>console</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>consoleBuildOptionsType.md</td><td>ConsoleBuildOptions</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>context.md</td><td>Context - 上下文</td><td>宿主 Java 对象页</td><td><code>全局 Java 对象</code></td><td>✅ 宿主对象（非模块注册）</td></tr>
+<tr><td>continuation.md</td><td>Continuation - 续体</td><td>主模块页</td><td><code>continuation</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>coverpage.md</td><td>—</td><td>指南/站点页</td><td><code>—</code></td><td>📄 非模块页，无独立注册</td></tr>
+<tr><td>crypto.md</td><td>Crypto - 密文</td><td>主模块页</td><td><code>crypto</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>cryptoCipherOptionsType.md</td><td>CryptoCipherOptions</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>cryptoKeyPairType.md</td><td>CryptoKeyPair</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>cryptoKeyType.md</td><td>CryptoKey</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>cvt.md</td><td>Converter - 单位转换</td><td>主模块页</td><td><code>cvt</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>dataTypes.md</td><td>Data Types - 数据类型</td><td>指南/站点页</td><td><code>—</code></td><td>📄 非模块页，无独立注册</td></tr>
+<tr><td>debugScripts.md</td><td>Debug Scripts - 调试脚本</td><td>指南/站点页</td><td><code>—</code></td><td>📄 非模块页，无独立注册</td></tr>
+<tr><td>debugging.md</td><td>Debugging - 调试</td><td>主模块页</td><td><code>debugging</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>device.md</td><td>Device - 设备</td><td>主模块页</td><td><code>device</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>dialogs.md</td><td>Dialogs - 对话框</td><td>主模块页</td><td><code>dialogs</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>documentation.md</td><td>About - 关于文档</td><td>指南/站点页</td><td><code>—</code></td><td>📄 非模块页，无独立注册</td></tr>
+<tr><td>e4x.md</td><td>E4X</td><td>指南/站点页</td><td><code>—</code></td><td>📄 非模块页，无独立注册</td></tr>
+<tr><td>engines.md</td><td>Engines - 引擎</td><td>主模块页</td><td><code>engines</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>epub.md</td><td>EPUB - 电子书</td><td>主模块页</td><td><code>epub</code></td><td>🔌 已注册，能力（部分）由插件提供，未装插件时不可用/降级</td></tr>
+<tr><td>epubBookType.md</td><td>EpubBook - 电子书对象</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>epubLocatorType.md</td><td>EpubLocator</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>epubReaderSessionType.md</td><td>EpubReaderSession - 阅读器会话</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>eventEmitterType.md</td><td>EventEmitter - 事件发射器</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>events.md</td><td>Events - 事件监听</td><td>主模块页</td><td><code>events</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>exceptions.md</td><td>Exceptions - 异常</td><td>指南/站点页</td><td><code>—</code></td><td>📄 非模块页，无独立注册</td></tr>
+<tr><td>files.md</td><td>Files - 文件</td><td>主模块页</td><td><code>files</code></td><td>✅ 已实现；部分子模块/成员插件化或打包占位（见差异清单）</td></tr>
+<tr><td>floaty.md</td><td>Floaty - 悬浮窗</td><td>主模块页</td><td><code>floaty</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>flow.md</td><td>Flow - 流程</td><td>主模块页</td><td><code>flow</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>flowErrorType.md</td><td>FlowError - 流程错误</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>flowType.md</td><td>Flow - 流程对象</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>fmt.md</td><td>Formatter - 格式化</td><td>主模块页</td><td><code>fmt</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>gallery.md</td><td>Gallery - 相册</td><td>主模块页</td><td><code>gallery</code></td><td>🔌 已注册，能力由插件提供；打包应用中为占位（PACKAGED_APP_UNAVAILABLE）</td></tr>
+<tr><td>galleryViewSessionType.md</td><td>GalleryViewSession - 查看器会话</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>global.md</td><td>Global - 全局对象</td><td>主模块页</td><td><code>global</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>glossaries.md</td><td>Glossaries - 术语</td><td>指南/站点页</td><td><code>—</code></td><td>📄 非模块页，无独立注册</td></tr>
+<tr><td>http.md</td><td>HTTP</td><td>主模块页</td><td><code>http</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>httpHeaderGlossary.md</td><td>—</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>httpRequestBuilderOptionsType.md</td><td>—</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>httpRequestHeadersType.md</td><td>—</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>httpRequestMethodsGlossary.md</td><td>—</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>httpResponseBodyType.md</td><td>—</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>httpResponseHeadersType.md</td><td>—</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>httpResponseType.md</td><td>—</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>i18n.md</td><td>Internationalization - 国际化</td><td>全局成员页</td><td><code>global.i18n（getter）</code></td><td>✅ 已实现（全局 getter，无 ORDER 条目）</td></tr>
+<tr><td>image.md</td><td>Images - 图像</td><td>主模块页</td><td><code>images</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>imageWrapperType.md</td><td>ImageWrapper - 包装图像类</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>imgui.md</td><td>ImGui</td><td>主模块页</td><td><code>imgui</code></td><td>🔌 已注册，能力（部分）由插件提供，未装插件时不可用/降级</td></tr>
+<tr><td>imguiComponentType.md</td><td>ImguiComponent - ImGui 高层组件</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>imguiDataTableType.md</td><td>ImguiDataTable - ImGui 数据表格</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>imguiDialogPromiseType.md</td><td>ImguiDialogPromise - ImGui 对话框 Promise</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>imguiDialogType.md</td><td>ImguiDialog - ImGui 对话框</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>imguiDrawListType.md</td><td>ImguiDrawList - ImGui 绘制列表</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>imguiFloatingButtonType.md</td><td>ImguiFloatingButton - ImGui 悬浮按钮</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>imguiLogWindowType.md</td><td>ImguiLogWindow - ImGui 日志窗口</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>imguiMultiSelectIOType.md</td><td>ImguiMultiSelectIO - ImGui 多选结果</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>imguiSelectionStorageType.md</td><td>ImguiSelectionStorage - ImGui 选择存储</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>imguiSessionType.md</td><td>ImguiSession - ImGui 会话</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>imguiStatsOverlayType.md</td><td>ImguiStatsOverlay - ImGui 帧率覆盖层</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>imguiTextureType.md</td><td>ImguiTexture - ImGui 纹理</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>imguiToastType.md</td><td>ImguiToast - ImGui 短消息</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>injectableWebClientType.md</td><td>InjectableWebClient</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>injectableWebViewType.md</td><td>InjectableWebView</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>installer.md</td><td>Installer - 安装器</td><td>主模块页</td><td><code>installer</code></td><td>🔌 已注册，能力由插件提供；打包应用中为占位（PACKAGED_APP_UNAVAILABLE）</td></tr>
+<tr><td>intentType.md</td><td>Intent - 意图</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>javaRuntime.md</td><td>Java Runtime - Java 运行时</td><td>插件/运行时自有页</td><td><code>—（无宿主注册）</code></td><td>🔌 需对应插件，宿主不注册同名模块</td></tr>
+<tr><td>jsox.md</td><td>Jsox - JavaScript 对象扩展</td><td>主模块页</td><td><code>jsox</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>keys.md</td><td>Keys - 按键</td><td>主模块页</td><td><code>keys</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>kotlinRuntime.md</td><td>Kotlin Runtime - Kotlin 运行时</td><td>插件/运行时自有页</td><td><code>—（无宿主注册）</code></td><td>🔌 需对应插件，宿主不注册同名模块</td></tr>
+<tr><td>luaRuntime.md</td><td>Lua Runtime - Lua 运行时</td><td>插件/运行时自有页</td><td><code>—（无宿主注册）</code></td><td>🔌 需对应插件，宿主不注册同名模块</td></tr>
+<tr><td>mail.md</td><td>Mail - 邮件</td><td>主模块页</td><td><code>mail</code></td><td>🔌 已注册，能力（部分）由插件提供，未装插件时不可用/降级</td></tr>
+<tr><td>mailAccountOptionsType.md</td><td>MailAccountOptions</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>mailClientType.md</td><td>MailClient - 邮件客户端</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>mailMessageType.md</td><td>MailMessage - 邮件消息</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>mailSearchQueryType.md</td><td>MailSearchQuery</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>manual.md</td><td>—</td><td>指南/站点页</td><td><code>—</code></td><td>📄 非模块页，无独立注册</td></tr>
+<tr><td>mathx.md</td><td>Mathx - Math 扩展</td><td>主模块页</td><td><code>Mathx</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>media.md</td><td>Media - 多媒体</td><td>主模块页</td><td><code>media</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>mediainfo.md</td><td>MediaInfo - 媒体信息</td><td>主模块页</td><td><code>mediainfo</code></td><td>🔌 已注册，能力（部分）由插件提供，未装插件时不可用/降级</td></tr>
+<tr><td>memory.md</td><td>Memory - 内存</td><td>主模块页</td><td><code>memory</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>mime.md</td><td>MIME - 媒体类型</td><td>主模块页</td><td><code>mime</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>mimeTypeGlossary.md</td><td>MimeType - MIME 类型</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>modules.md</td><td>Module - 模块</td><td>指南/站点页</td><td><code>—</code></td><td>📄 非模块页，无独立注册</td></tr>
+<tr><td>nanoid.md</td><td>Nano ID - 随机 ID</td><td>主模块页</td><td><code>nanoid</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>notice.md</td><td>Notice - 消息通知</td><td>主模块页</td><td><code>notice</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>noticeBuilderType.md</td><td>NoticeBuilder</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>noticeChannelOptionsType.md</td><td>NoticeChannelOptions</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>noticeOptionsType.md</td><td>NoticeOptions</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>noticePresetConfigurationType.md</td><td>NoticePresetConfiguration</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>notificationChannelGlossary.md</td><td>NotificationChannel - 通知渠道</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>numberx.md</td><td>Numberx - Number 扩展</td><td>主模块页</td><td><code>Numberx</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>ocr.md</td><td>OCR - 光学字符识别</td><td>主模块页</td><td><code>ocr（+ ocr.mlkit/paddle/rapid）</code></td><td>✅ 已实现；官方引擎子模块为插件后端，fork 新增 ocr.newOcr() 内置 PP-OCRv6（勾选 OCR）</td></tr>
+<tr><td>ocrOptionsType.md</td><td>OcrOptions</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>okhttp3HttpUrlType.md</td><td>Okhttp3HttpUrl</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>okhttp3RequestType.md</td><td>Okhttp3Request</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>omniTypes.md</td><td>Omnipotent Types - 全能类型</td><td>指南/站点页</td><td><code>—</code></td><td>📄 非模块页，无独立注册</td></tr>
+<tr><td>openCCConversionType.md</td><td>OpenCCConversion</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>opencc.md</td><td>OpenCC - 中文转换</td><td>主模块页</td><td><code>opencc</code></td><td>🔌 已注册，能力（部分）由插件提供，未装插件时不可用/降级</td></tr>
+<tr><td>opencvPointType.md</td><td>OpenCVPoint</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>opencvRectType.md</td><td>OpenCVRect</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>opencvSizeType.md</td><td>OpenCVSize</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>overview.md</td><td>Overview - 综述</td><td>指南/站点页</td><td><code>—</code></td><td>📄 非模块页，无独立注册</td></tr>
+<tr><td>pangu.md</td><td>Pangu - 文本间距</td><td>全局成员页</td><td><code>global.pangu（getter）</code></td><td>✅ 已实现（全局 getter，无 ORDER 条目）</td></tr>
+<tr><td>pdf.md</td><td>PDF - PDF 文档</td><td>主模块页</td><td><code>pdf</code></td><td>🔌 已注册，能力（部分）由插件提供，未装插件时不可用/降级</td></tr>
+<tr><td>pdfDocumentType.md</td><td>PdfDocument - PDF 文档对象</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>pdfViewSessionType.md</td><td>PdfViewSession - PDF 查看器会话</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>pinyin.md</td><td>Pinyin - 拼音</td><td>主模块页</td><td><code>pinyin</code></td><td>🔌 已注册，能力（部分）由插件提供，未装插件时不可用/降级</td></tr>
+<tr><td>pinyin4j.md</td><td>Pinyin4j</td><td>主模块页</td><td><code>pinyin4j</code></td><td>🔌 已注册，能力（部分）由插件提供，未装插件时不可用/降级</td></tr>
+<tr><td>plugins.md</td><td>Plugins - 插件</td><td>主模块页</td><td><code>plugins</code></td><td>✅ 已实现；部分子模块/成员插件化或打包占位（见差异清单）</td></tr>
+<tr><td>polyfill.md</td><td>Polyfill - 代码填泥</td><td>指南/站点页</td><td><code>—</code></td><td>📄 非模块页，无独立注册</td></tr>
+<tr><td>powerManager.md</td><td>PowerManager - 电源管理</td><td>主模块页</td><td><code>powerManager</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>progress.md</td><td>Progress - 文档部署进度</td><td>指南/站点页</td><td><code>—</code></td><td>📄 非模块页，无独立注册</td></tr>
+<tr><td>projectConfig.md</td><td>Project Config - 项目配置</td><td>指南/站点页</td><td><code>—</code></td><td>📄 非模块页，无独立注册</td></tr>
+<tr><td>pythonRuntime.md</td><td>Python Runtime - Python 运行时</td><td>插件/运行时自有页</td><td><code>—（无宿主注册）</code></td><td>🔌 需对应插件，宿主不注册同名模块</td></tr>
+<tr><td>qa.md</td><td>Q &amp; A - 疑难解答</td><td>指南/站点页</td><td><code>—</code></td><td>📄 非模块页，无独立注册</td></tr>
+<tr><td>qrcode.md</td><td>QR Code - 二维码</td><td>主模块页</td><td><code>qrcode</code></td><td>🔌 已注册，能力（部分）由插件提供，未装插件时不可用/降级</td></tr>
+<tr><td>recorder.md</td><td>Recorder - 记录器</td><td>主模块页</td><td><code>recorder</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>runtime.md</td><td>Runtime - 运行时</td><td>宿主 Java 对象页</td><td><code>全局 Java 对象</code></td><td>✅ 宿主对象（非模块注册）</td></tr>
+<tr><td>runtimeApis.md</td><td>Runtime APIs - 运行时 API</td><td>指南/站点页</td><td><code>—</code></td><td>📄 非模块页，无独立注册</td></tr>
+<tr><td>s13n.md</td><td>Standardization - 标准化</td><td>主模块页</td><td><code>s13n</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>scriptingJava.md</td><td>Scripting Java - 脚本化 Java</td><td>指南/站点页</td><td><code>—</code></td><td>📄 非模块页，无独立注册</td></tr>
+<tr><td>sensors.md</td><td>Sensors - 传感器</td><td>主模块页</td><td><code>sensors</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>settings.md</td><td>Settings - 应用设置</td><td>主模块页</td><td><code>settings</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>shell.md</td><td>Shell</td><td>主模块页</td><td><code>shell</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>shellProcessType.md</td><td>ShellProcess - Shell 进程</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>shizuku.md</td><td>Shizuku</td><td>主模块页</td><td><code>shizuku</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>sidebar.md</td><td>—</td><td>指南/站点页</td><td><code>—</code></td><td>📄 非模块页，无独立注册</td></tr>
+<tr><td>speech.md</td><td>Speech - 语音</td><td>主模块页</td><td><code>speech</code></td><td>🔌 已注册，能力（部分）由插件提供，未装插件时不可用/降级</td></tr>
+<tr><td>speechModelInfoType.md</td><td>SpeechModelInfo</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>speechRecognitionResultType.md</td><td>SpeechRecognitionResult</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>speechSessionType.md</td><td>SpeechSession - 听写会话</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>speechWakeSessionType.md</td><td>SpeechWakeSession - 唤醒会话</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>sqlite.md</td><td>SQLite - 数据库</td><td>主模块页</td><td><code>sqlite</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>storageType.md</td><td>Storage - 存储类</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>storages.md</td><td>Storages - 存储</td><td>主模块页</td><td><code>storages</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>suspicious.md</td><td>Suspicious - 存疑内容</td><td>指南/站点页</td><td><code>—</code></td><td>📄 非模块页，无独立注册</td></tr>
+<tr><td>sysprops.md</td><td>Sysprops - 系统属性</td><td>主模块页</td><td><code>sysprops</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>tasks.md</td><td>Tasks - 任务</td><td>主模块页</td><td><code>tasks</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>terminal.md</td><td>Terminal - 终端</td><td>主模块页</td><td><code>terminal</code></td><td>🔌 已注册，能力由插件提供；打包应用中为占位（PACKAGED_APP_UNAVAILABLE）</td></tr>
+<tr><td>terminalErrorType.md</td><td>TerminalError - 终端错误</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>terminalOpenOptionsType.md</td><td>TerminalOpenOptions - 终端选项</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>terminalSessionType.md</td><td>TerminalSession - 终端会话</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>threads.md</td><td>Threads - 线程</td><td>主模块页</td><td><code>threads</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>threeProbeDebugger.md</td><td>3-Probe Debugger - 远程调试</td><td>插件/运行时自有页</td><td><code>—（无宿主注册）</code></td><td>🔌 需对应插件，宿主不注册同名模块</td></tr>
+<tr><td>threeSlateStudio.md</td><td>3-Slate Studio - 视频与音频加工</td><td>插件/运行时自有页</td><td><code>—（无宿主注册）</code></td><td>🔌 需对应插件，宿主不注册同名模块</td></tr>
+<tr><td>timers.md</td><td>Timers - 定时器</td><td>主模块页</td><td><code>timers</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>toast.md</td><td>Toast - 消息浮动框</td><td>主模块页</td><td><code>toast</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>toc.md</td><td>—</td><td>指南/站点页</td><td><code>—</code></td><td>📄 非模块页，无独立注册</td></tr>
+<tr><td>tts.md</td><td>TTS - 文本转语音</td><td>主模块页</td><td><code>tts</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>ui.md</td><td>UI - 用户界面</td><td>主模块页</td><td><code>ui</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>uiAndroidAttributes.md</td><td>UI Android Attributes - Android XML 属性</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>uiAttributes.md</td><td>UI Attributes - UI 布局属性</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>uiObjectActionsType.md</td><td>UiObjectActions - 控件节点行为</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>uiObjectCollectionType.md</td><td>UiObjectCollection - 控件集合</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>uiObjectType.md</td><td>UiObject - 控件节点</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>uiSelectorType.md</td><td>UiSelector - 选择器</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>upgradeTo68.md</td><td>Upgrade to 6.8 - 从 6.7 升级到 6.8</td><td>指南/站点页</td><td><code>—</code></td><td>📄 非模块页，无独立注册</td></tr>
+<tr><td>util.md</td><td>Util - 工具</td><td>主模块页</td><td><code>util</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>versionType.md</td><td>Version - 版本工具类</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>video.md</td><td>Video - 视频</td><td>主模块页</td><td><code>video</code></td><td>🔌 已注册，能力（部分）由插件提供，未装插件时不可用/降级</td></tr>
+<tr><td>web.md</td><td>Web - 万维网</td><td>主模块页</td><td><code>web</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>webSocketType.md</td><td>WebSocket</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>workManager.md</td><td>WorkManager - 计划任务兼容接口</td><td>主模块页</td><td><code>workManager</code></td><td>✅ 已实现（宿主注册）</td></tr>
+<tr><td>xlsx.md</td><td>Xlsx - 表格</td><td>主模块页</td><td><code>xlsx</code></td><td>🔌 已注册，能力（部分）由插件提供，未装插件时不可用/降级</td></tr>
+<tr><td>xlsxSheetType.md</td><td>Sheet - 工作表对象</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>xlsxViewSessionType.md</td><td>SheetViewSession - 表格查看器会话</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>xlsxWorkbookType.md</td><td>Workbook - 工作簿对象</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>xlsxWriterType.md</td><td>Writer - 写出器对象</td><td>类型/对象页</td><td><code>类型/返回对象（随父模块）</code></td><td>✅ 类型页，无独立注册</td></tr>
+<tr><td>yolo.md</td><td>YOLO - 目标检测</td><td>主模块页</td><td><code>yolo</code></td><td>🔌 已注册，能力由插件提供；打包应用中为占位（PACKAGED_APP_UNAVAILABLE）</td></tr>
+<tr><td>zip.md</td><td>Zip - 压缩文件</td><td>主模块页</td><td><code>zip</code></td><td>✅ 已实现（宿主注册）</td></tr>
+</tbody></table>
+<h2>2. 实现注册表对照（ORDER 113 项）</h2>
+<table><thead><tr><th>ORDER 注册名</th><th>官方文档页</th><th>标注</th></tr></thead><tbody>
+<tr><td><code>global</code></td><td>global.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>legacy</code></td><td>global.md</td><td>✅ 官方有文档（合并/异名页，见 §3.3）</td></tr>
+<tr><td><code>isNullish</code></td><td>global.md</td><td>✅ 官方有文档（合并/异名页，见 §3.3）</td></tr>
+<tr><td><code>util</code></td><td>util.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>util.java</code></td><td>util.md（父模块页）</td><td>子模块，随父模块</td></tr>
+<tr><td><code>util.version</code></td><td>util.md（父模块页）</td><td>子模块，随父模块</td></tr>
+<tr><td><code>util.versionCodes</code></td><td>util.md（父模块页）</td><td>子模块，随父模块</td></tr>
+<tr><td><code>util.inspect</code></td><td>util.md（父模块页）</td><td>子模块，随父模块</td></tr>
+<tr><td><code>util.morseCode</code></td><td>util.md（父模块页）</td><td>子模块，随父模块</td></tr>
+<tr><td><code>species</code></td><td>global.md</td><td>✅ 官方有文档（合并/异名页，见 §3.3）</td></tr>
+<tr><td><code>app</code></td><td>app.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>autojs</code></td><td>autojs.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>autojs.version</code></td><td>autojs.md（父模块页）</td><td>子模块，随父模块</td></tr>
+<tr><td><code>shell</code></td><td>shell.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>timers</code></td><td>timers.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>auto</code></td><td>automator.md</td><td>✅ 官方有文档（合并/异名页，见 §3.3）</td></tr>
+<tr><td><code>automator</code></td><td>automator.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>flow</code></td><td>flow.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>selector</code></td><td>uiSelectorType.md</td><td>✅ 官方有文档（合并/异名页，见 §3.3）</td></tr>
+<tr><td><code>events</code></td><td>events.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>keys</code></td><td>keys.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>Canvas</code></td><td>canvas.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>images</code></td><td>image.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>ocr</code></td><td>—</td><td>无官方文档页</td></tr>
+<tr><td><code>ocr.mlkit</code></td><td>—</td><td>🔌 官方 OCR 引擎子模块，插件后端</td></tr>
+<tr><td><code>ocr.paddle</code></td><td>—</td><td>🔌 官方 OCR 引擎子模块，插件后端</td></tr>
+<tr><td><code>ocr.rapid</code></td><td>—</td><td>🔌 官方 OCR 引擎子模块，插件后端</td></tr>
+<tr><td><code>barcode</code></td><td>barcode.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>qrcode</code></td><td>qrcode.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>yolo</code></td><td>yolo.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>threads</code></td><td>threads.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>ui</code></td><td>ui.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>colors</code></td><td>color.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>colors.theme</code></td><td>color.md（父模块页）</td><td>子模块，随父模块</td></tr>
+<tr><td><code>Color</code></td><td>color.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>tasks</code></td><td>tasks.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>workManager</code></td><td>workManager.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>dialogs</code></td><td>dialogs.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>continuation</code></td><td>continuation.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>ai</code></td><td>ai.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>tts</code></td><td>tts.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>http</code></td><td>http.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>web</code></td><td>web.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>WebSocket</code></td><td>webSocketType.md</td><td>✅ 官方有文档（合并/异名页，见 §3.3）</td></tr>
+<tr><td><code>s13n</code></td><td>s13n.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>cvt</code></td><td>cvt.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>cvt.bytes</code></td><td>cvt.md（父模块页）</td><td>子模块，随父模块</td></tr>
+<tr><td><code>fmt</code></td><td>fmt.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>fmt.bytes</code></td><td>fmt.md（父模块页）</td><td>子模块，随父模块</td></tr>
+<tr><td><code>console</code></td><td>console.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>plugins</code></td><td>plugins.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>plugins.tools</code></td><td>plugins.md（父模块页）</td><td>🔌 插件工具入口；打包应用占位</td></tr>
+<tr><td><code>Arrayx</code></td><td>arrayx.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>Numberx</code></td><td>numberx.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>Mathx</code></td><td>mathx.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>jsox</code></td><td>jsox.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>files</code></td><td>files.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>files.batchRename</code></td><td>files.md（父模块页）</td><td>🔌 Batch Rename 插件后端</td></tr>
+<tr><td><code>crypto</code></td><td>crypto.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>RootAutomator</code></td><td>automator.md</td><td>✅ 官方有文档（合并/异名页，见 §3.3）</td></tr>
+<tr><td><code>engines</code></td><td>engines.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>floaty</code></td><td>floaty.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>storages</code></td><td>storages.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>device</code></td><td>device.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>powerManager</code></td><td>powerManager.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>settings</code></td><td>settings.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>recorder</code></td><td>recorder.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>toast</code></td><td>toast.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>media</code></td><td>media.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>sensors</code></td><td>sensors.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>base64</code></td><td>base64.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>notice</code></td><td>notice.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>notice.channel</code></td><td>notice.md（父模块页）</td><td>子模块，随父模块</td></tr>
+<tr><td><code>shizuku</code></td><td>shizuku.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>opencc</code></td><td>opencc.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>mime</code></td><td>mime.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>sysprops</code></td><td>sysprops.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>sqlite</code></td><td>sqlite.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>zip</code></td><td>zip.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>nanoid</code></td><td>nanoid.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>pinyin</code></td><td>pinyin.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>pinyin4j</code></td><td>pinyin4j.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>mediainfo</code></td><td>mediainfo.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>mail</code></td><td>mail.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>installer</code></td><td>installer.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>epub</code></td><td>epub.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>gallery</code></td><td>gallery.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>terminal</code></td><td>terminal.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>speech</code></td><td>speech.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>speech.models</code></td><td>speech.md（父模块页）</td><td>子模块，随父模块</td></tr>
+<tr><td><code>speech.speaker</code></td><td>speech.md（父模块页）</td><td>子模块，随父模块</td></tr>
+<tr><td><code>speech.resident</code></td><td>speech.md（父模块页）</td><td>子模块，随父模块</td></tr>
+<tr><td><code>compose</code></td><td>compose.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>memory</code></td><td>memory.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>imgui</code></td><td>imgui.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>alarms</code></td><td>alarms.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>alarms.ringtones</code></td><td>alarms.md（父模块页）</td><td>打包应用占位（alarms.system 除外）</td></tr>
+<tr><td><code>alarms.system</code></td><td>alarms.md（父模块页）</td><td>子模块，随父模块</td></tr>
+<tr><td><code>alarms.timers</code></td><td>alarms.md（父模块页）</td><td>打包应用占位（alarms.system 除外）</td></tr>
+<tr><td><code>alarms.stopwatch</code></td><td>alarms.md（父模块页）</td><td>打包应用占位（alarms.system 除外）</td></tr>
+<tr><td><code>alarms.holidays</code></td><td>alarms.md（父模块页）</td><td>打包应用占位（alarms.system 除外）</td></tr>
+<tr><td><code>camera</code></td><td>camera.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>video</code></td><td>video.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>video.subtitles</code></td><td>video.md（父模块页）</td><td>打包应用占位</td></tr>
+<tr><td><code>audio</code></td><td>audio.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>pdf</code></td><td>pdf.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>xlsx</code></td><td>xlsx.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>debugging</code></td><td>debugging.md</td><td>✅ 官方有文档</td></tr>
+<tr><td><code>yolov8Api</code></td><td>—</td><td>🆕 fork 新增，官方无文档；见 SCRIPT-API-SPEC.md / IME.md</td></tr>
+<tr><td><code>hidEvent</code></td><td>—</td><td>🆕 fork 新增，官方无文档；见 SCRIPT-API-SPEC.md / IME.md</td></tr>
+<tr><td><code>bleEvent</code></td><td>—</td><td>🆕 fork 新增，官方无文档；见 SCRIPT-API-SPEC.md / IME.md</td></tr>
+<tr><td><code>features</code></td><td>—</td><td>🆕 fork 新增，官方无文档；见 SCRIPT-API-SPEC.md / IME.md</td></tr>
+<tr><td><code>ime</code></td><td>—</td><td>🆕 fork 新增，官方无文档；见 SCRIPT-API-SPEC.md / IME.md</td></tr>
+</tbody></table>
+<h2>3. 差异清单</h2>
+<h3>3.1 官方有文档、实现无同名注册（需插件或非模块）</h3>
+<table><thead><tr><th>文档页</th><th>实际情况</th></tr></thead><tbody>
+<tr><td>autojs4Runtime / javaRuntime / kotlinRuntime / luaRuntime / pythonRuntime</td><td>语言运行时插件自有 API，宿主不注册同名 JS 模块；入口与条目数见 <code>docs/api-coverage/PLUGIN-APIS.md</code> §2.4。未装对应运行时插件时不可用，不要按宿主模块调用。</td></tr>
+<tr><td>threeProbeDebugger</td><td>3-Probe Debugger 插件页；fork 已源码内置调试服务（见 STATUS.md），但不注册同名脚本模块。</td></tr>
+<tr><td>threeSlateStudio</td><td>3-Slate Studio 插件页；宿主对应的是 <code>video</code> / <code>audio</code> 模块，无 <code>threeSlateStudio</code> 注册名。</td></tr>
+<tr><td>composeDesigner</td><td>Compose 设计器界面页；脚本入口是 <code>compose</code> 模块，无同名注册。</td></tr>
+<tr><td>i18n / pangu</td><td>不是独立模块：<code>global</code> 模块的 getter 成员（<code>GlobalModule.i18n</code> / <code>pangu</code>），脚本直接读全局名。</td></tr>
+<tr><td>activity / context / runtime / intentType</td><td>宿主 Java 对象/类型页，无模块注册；经全局 Java 类与 <code>runtime</code> 对象访问。</td></tr>
+<tr><td>e4x / classSyntax / asyncAwait / scriptingJava / polyfill</td><td>Rhino 引擎语言特性页，非模块接口。</td></tr>
+</tbody></table>
+<h3>3.2 已注册但插件化 / 打包占位（调用前需确认插件或打包形态）</h3>
+<ul>
+<li>插件后端（宿主模块在、能力由插件提供，未装/未启用时不可用或降级）：<code>ai</code>（agent 部分）、<code>barcode</code> / <code>qrcode</code>、<code>camera</code>、<code>compose</code>、<code>epub</code>、<code>gallery</code>、<code>imgui</code>、<code>installer</code>、<code>mail</code>、<code>mediainfo</code>、<code>ocr.mlkit</code> / <code>ocr.paddle</code> / <code>ocr.rapid</code>、<code>opencc</code>、<code>pdf</code>、<code>pinyin</code> / <code>pinyin4j</code>、<code>speech</code>、<code>terminal</code>、<code>video</code>、<code>xlsx</code>、<code>yolo</code>、<code>files.batchRename</code>。依据：<code>docs/api-coverage/PLUGIN-APIS.md</code> §3.1 与各模块的插件契约（<code>plugin-api/*-api</code>）。</li>
+<li>打包应用占位（<code>ScriptModulePlaceholders.TABLE</code>，仅 AutoJs6 本体可用，打包应用中状态查询返回不可用、其余调用抛 <code>PACKAGED_APP_UNAVAILABLE</code>）：<code>yolo</code>、<code>plugins.tools</code>、<code>installer</code>、<code>gallery</code>、<code>terminal</code>、<code>camera</code>、<code>alarms.ringtones</code> / <code>alarms.timers</code> / <code>alarms.stopwatch</code> / <code>alarms.holidays</code>、<code>video.subtitles</code>。<code>alarms.system</code> 不占位。</li>
+<li>fork 内置功能与勾选的关系：未勾选对应功能时 <code>ocr.newOcr()</code> / <code>yolov8Api</code> / <code>hidEvent</code> 等抛 <code>FEATURE_NOT_INCLUDED</code>，可用 <code>features.isAvailable(&quot;ocr&quot;|&quot;yolo&quot;|&quot;hid&quot;)</code> 预检（见 <a href="packaging.html">PACKAGING.md</a>）。</li>
+</ul>
+<h3>3.3 实现有、官方文档异名/合并（不是缺失）</h3>
+<table><thead><tr><th>注册名</th><th>官方文档页</th><th>说明</th></tr></thead><tbody>
+<tr><td><code>images</code></td><td>image.md</td><td>文件名用单数，标题为 Images</td></tr>
+<tr><td><code>colors</code> / <code>Color</code></td><td>color.md（+ colorType.md / colorTable.md）</td><td>颜色模块与颜色类合并一页</td></tr>
+<tr><td><code>Canvas</code> / <code>Arrayx</code> / <code>Numberx</code> / <code>Mathx</code></td><td>canvas.md / arrayx.md / numberx.md / mathx.md</td><td>文件名全小写</td></tr>
+<tr><td><code>auto</code> / <code>RootAutomator</code></td><td>automator.md</td><td>无障碍自动化入口合并页</td></tr>
+<tr><td><code>selector</code></td><td>uiSelectorType.md（+ uiObjectType.md 等）</td><td>选择器以类型页形式文档化</td></tr>
+<tr><td><code>WebSocket</code></td><td>webSocketType.md</td><td>以类型页形式文档化</td></tr>
+<tr><td><code>legacy</code> / <code>isNullish</code> / <code>species</code></td><td>global.md</td><td>全局成员，无独立页</td></tr>
+<tr><td><code>powerManager</code> / <code>workManager</code></td><td>powerManager.md / workManager.md</td><td>另有别名 <code>power_manager</code> / <code>work_manager</code></td></tr>
+</tbody></table>
+<h3>3.4 实现新增、官方无文档（fork 扩展）</h3>
+<table><thead><tr><th>注册名</th><th>用途</th><th>本仓库文档</th></tr></thead><tbody>
+<tr><td><code>ocr.newOcr()</code>（<code>ocr</code> 新增成员）</td><td>内置 PP-OCRv6 NCNN 多实例 OCR，勾选 OCR</td><td><a href="script-api-spec.html">SCRIPT-API-SPEC.md</a> §2</td></tr>
+<tr><td><code>yolov8Api</code></td><td>内置 YOLOv8 NCNN 目标检测，勾选 YOLO；与官方插件版 <code>yolo</code> 并存、互不替代</td><td><a href="script-api-spec.html">SCRIPT-API-SPEC.md</a> §3</td></tr>
+<tr><td><code>hidEvent</code></td><td>HID 注入（usb/network/ble 三通道），勾选 HID</td><td><a href="script-api-spec.html">SCRIPT-API-SPEC.md</a> §4</td></tr>
+<tr><td><code>bleEvent</code></td><td>蓝牙 HID 入口（hidEvent 的 BLE 形态）</td><td><a href="script-api-spec.html">SCRIPT-API-SPEC.md</a> §4</td></tr>
+<tr><td><code>features</code></td><td>功能勾选查询（<code>features.isAvailable(...)</code>）</td><td><a href="packaging.html">PACKAGING.md</a></td></tr>
+<tr><td><code>ime</code></td><td>内置双模式输入法脚本接口</td><td><a href="ime.html">IME.md</a></td></tr>
+</tbody></table>
+<h2>4. 维护说明</h2>
+<ul>
+<li>官方文档备份或 ORDER 变更后重跑本核查：先取 <code>AutoJs6-Documentation</code> 的 <code>api/</code> 清单与 sidebar 标题，再与 <code>ScriptModuleLayer.ORDER</code> 及 <code>@ScriptModule</code> 注解对照，更新本页的基线提交与计数；不要凭记忆增删行。</li>
+<li>成员级一致性（函数是否存在、签名、Node/Bun 运行时状态）以 <code>docs/api-coverage/MATRIX.md</code> 为准，本页不逐成员判定；发现成员缺失时登记到 MATRIX 的 policy/pending 流程，不要在本页虚构接口。</li>
+<li>新增 fork 模块时同步补 §3.4 与 <code>types/autojs6-extensions.d.ts</code>。</li>
+</ul>
+</body>
+</html>

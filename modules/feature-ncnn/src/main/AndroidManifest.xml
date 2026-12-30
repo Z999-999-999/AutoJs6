@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Namespace is declared in build.gradle.kts; no components or
+     permissions are contributed by the NCNN runtime module. Model files
+     are read from paths supplied by the script layer. -->
+<manifest />

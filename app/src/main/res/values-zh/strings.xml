@@ -384,6 +384,7 @@
     <string name="text_app_launch_missing_display_over_other_apps">缺少 \"显示在其他应用上层\" 权限: 在系统设置的 应用信息 > 显示在其他应用上层 授予 (MIUI / HyperOS 为 应用信息 > 其他权限 > 显示悬浮窗), 也可以改为开启无障碍服务</string>
     <string name="text_app_launch_display_over_other_apps_not_declared">缺少 \"显示在其他应用上层\" 权限, 而且本应用没有声明这项权限, 系统设置中无法授予: 在打包页勾选 SYSTEM_ALERT_WINDOW 后重新打包, 也可以改为开启无障碍服务</string>
     <string name="text_app_launch_missing_miui_background_popup">缺少 MIUI / HyperOS 的 \"后台弹出界面\" 权限: 在系统设置的 应用信息 > 其他权限 > 后台弹出界面 允许</string>
+    <string name="text_app_launch_missing_honor_huawei_background_popup">荣耀/华为后台启动可能弹系统「应用自动跳转」提醒或被拦截, 本应用不能自动点系统弹窗: 请在 设置 > 应用 > 应用启动管理 允许本应用自启动/关联启动/后台活动, 或在 应用信息 > 权限 中允许应用自动跳转 (路径以系统版本为准)</string>
     <string name="text_background_color_dark">暗色</string>
     <string name="text_background_color_follow">自动跟随</string>
     <string name="text_background_color_inverse">自动反色</string>

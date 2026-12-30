@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Injected by app/build.gradle.kts only for variants packaging the HID
+     ble transport (host app always; inrt template when ble is ticked).
+     Keep in sync with ProjectFeatures.additionalPermissions() /
+     additionalUsesFeatures() in modules/feature-api and
+     docs/ocr-yolo-hid/PACKAGING.md section 4. The base manifest already
+     declares these permissions; re-declaring them here keeps the ble
+     build correct if the base ever drops them, while
+     AndroidManifest-no-ble.xml removes them from templates without ble. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-feature
+        android:name="android.hardware.bluetooth_le"
+        android:required="false" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+    <!-- Android <= 11 (API 30) scanning/connecting; also declared by the
+         base manifest without maxSdkVersion. -->
+    <uses-permission android:name="android.permission.BLUETOOTH" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
+</manifest>
