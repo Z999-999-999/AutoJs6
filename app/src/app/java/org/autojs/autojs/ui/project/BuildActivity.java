@@ -1908,15 +1908,19 @@ public class BuildActivity extends BaseActivity {
             List<String> projectConfigAbis = mProjectConfig.getAbis();
             if (!projectConfigAbis.isEmpty()) {
                 var candidates = new ArrayList<>(projectConfigAbis);
-                syncAbisWithDefaultCheckedFilter(standardAbi -> isAliasMatching(ABI_ALIASES, standardAbi, candidates));
+                syncAbisWithDefaultCheckedFilter(standardAbi -> isAliasMatching(ABI_ALIASES, standardAbi, candidates), true);
                 mInvalidAbis.addAll(candidates);
                 return;
             }
         }
-        syncAbisWithDefaultCheckedFilter(standardAbi -> AndroidUtils.getDeviceFilteredAbiList().contains(standardAbi));
+        syncAbisWithDefaultCheckedFilter(standardAbi -> AndroidUtils.getDeviceFilteredAbiList().contains(standardAbi), false);
     }
 
-    private void syncAbisWithDefaultCheckedFilter(Function<String, Boolean> filterForDefaultChecked) {
+    // keepUnavailableChecked: ABIs written in project.json stay checked even when this host cannot package
+    // them (the build gate explains); device-default ABIs only check the ones this host carries, so a
+    // plain build with defaults is never blocked. zh-CN: project.json 写明的 ABI 即使本机不能打包也保持勾选
+    // (打包拦截会说明); 设备默认 ABI 只勾本机包含的, 默认直接打包不被拦.
+    private void syncAbisWithDefaultCheckedFilter(Function<String, Boolean> filterForDefaultChecked, boolean keepUnavailableChecked) {
         List<String> appSupportedAbiList = AndroidUtils.getAppSupportedAbiList();
         for (int i = 0; i < mFlexboxAbisView.getChildCount(); i += 1) {
             View child = mFlexboxAbisView.getChildAt(i);
@@ -1929,7 +1933,7 @@ public class BuildActivity extends BaseActivity {
                     ((RoundCheckboxWithText) child).setDimmed(!isAvailable);
                     mSyncingAbis = true;
                     try {
-                        ((RoundCheckboxWithText) child).setChecked(isDefaultChecked);
+                        ((RoundCheckboxWithText) child).setChecked(isDefaultChecked && (isAvailable || keepUnavailableChecked));
                     } finally {
                         mSyncingAbis = false;
                     }
