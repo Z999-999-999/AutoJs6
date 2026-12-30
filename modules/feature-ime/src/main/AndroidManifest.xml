@@ -5,8 +5,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <application>
+        <!-- :ime 独立进程：HID 硬键盘状态变化时荣耀系统 relaunchIME 杀默认
+             输入法进程，隔离后只杀输入法、本体界面不受牵连。 -->
         <service
             android:name="org.autojs.feature.ime.AutoJsImeService"
+            android:process=":ime"
             android:exported="true"
             android:label="@string/ime_label"
             android:permission="android.permission.BIND_INPUT_METHOD">
@@ -24,6 +27,7 @@
              ImeBridgeProvider. -->
         <provider
             android:name="org.autojs.feature.ime.ImeBridgeProvider"
+            android:process=":ime"
             android:authorities="${applicationId}.imebridge"
             android:exported="true" />
     </application>

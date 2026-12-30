@@ -103,13 +103,29 @@ class App : Application(), WorkManagerConfiguration.Provider {
         // Flavor registrations first, in every process, before any script can run (docs/inrt-slim/ROADMAP.md S2).
         // zh-CN: 先做风味注册, 每个进程都做, 早于任何脚本运行 (docs/inrt-slim/ROADMAP.md S2).
         FlavorRegistrations.install(this)
-        // Built-in Yuyan IME: prefs/theme/clipboard-history init + dictionary
-        // warm-up on a child thread. Main process only (the IME service runs
-        // there); guarded so an IME init failure can never block app start.
-        if (getProcessNameCompat() == applicationInfo.processName) {
+        // Built-in Yuyan IME runs in a dedicated ":ime" process (HID
+        // hard-keyboard state changes make some systems kill/relaunch
+        // the default IME process; isolation keeps the host UI alive).
+        // That process only initializes the IME (prefs/theme/clipboard
+        // history + dictionary warm-up); cloud/debug/LeakCanary and the
+        // rest of host startup stay in the main process.
+        if (":ime".matchesProcessNameSuffix()) {
             runCatching {
                 com.yuyan.imemodule.application.Launcher.instance.initData(this)
             }.onFailure { Log.w(TAG, "Yuyan IME init failed", it) }
+            return
+        }
+        if (getProcessNameCompat() == applicationInfo.processName) {
+            // Main-process cold start: clear a stale script mode left
+            // on by a dead script (timestamp-guarded, off main thread;
+            // bridging may start the :ime process).
+            val processStartedAt = System.currentTimeMillis()
+            Thread {
+                runCatching {
+                    org.autojs.feature.ime.ImeController
+                        .reconcileScriptModeOnMainColdStart(this, processStartedAt)
+                }
+            }.start()
         }
         // Cloud control （云控）: register the script executor / device
         // info host and auto-connect when the effective settings say

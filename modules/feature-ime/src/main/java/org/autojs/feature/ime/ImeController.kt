@@ -25,13 +25,15 @@ interface ImeInputTarget {
 }
 
 /**
- * Process-wide dual-mode IME state and script entry point.
+ * Dual-mode IME state and script entry point.
  *
- * When this package's IME is the system default, service and scripts
- * share a process and mode switching is a plain singleton flag. When
- * another AutoJs package's IME is the default (host vs packaged cloud
- * client on one phone), calls bridge to that package's
- * [ImeBridgeProvider], so ime.inputText works either way. Normal mode
+ * The IME service runs in a dedicated ":ime" process (HID hard-keyboard
+ * state changes make some systems kill and relaunch the default IME
+ * process; isolation keeps that from taking the host UI down with it).
+ * Scripts and host UI run in the main process, so every operation
+ * bridges to the default IME package's [ImeBridgeProvider] -- own
+ * package included -- and ime.inputText works whichever AutoJs IME is
+ * the system default. Normal mode
  * shows the Yuyan keyboard (26-key / T9 / double pinyin);
  * script mode shows no keyboard at all (tapping an input field does not
  * pop anything up) and scripts inject text via [inputText] etc.
@@ -124,11 +126,65 @@ object ImeController {
         }
     }
 
-    fun setScriptMode(enabled: Boolean): Boolean {
+    // Script-mode state is persisted by the :ime process so a system
+    // relaunch of that process (HID keyboard state change) restores
+    // script mode instead of popping the keyboard mid-script. The
+    // timestamp lets the main process reconcile a stale "on" left by a
+    // dead script without racing a script that just turned it on.
+    private const val PREFS_SCRIPT_MODE = "ime_script_mode_state"
+    private const val KEY_SCRIPT_MODE = "script_mode"
+    private const val KEY_UPDATED_AT = "updated_at"
+
+    @Volatile
+    var scriptModeUpdatedAt: Long = 0L
+        private set
+
+    /** :ime-process side: apply + persist script mode synchronously. */
+    fun setScriptModeLocal(context: Context, enabled: Boolean): Boolean {
         scriptMode = enabled
+        scriptModeUpdatedAt = System.currentTimeMillis()
         lastError = null
+        runCatching {
+            context.getSharedPreferences(PREFS_SCRIPT_MODE, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_SCRIPT_MODE, enabled)
+                .putLong(KEY_UPDATED_AT, scriptModeUpdatedAt)
+                .commit()
+        }
         target()?.onScriptModeChanged(enabled)
         return true
+    }
+
+    /** :ime-process side: reload persisted state after process relaunch. */
+    fun restorePersistedScriptMode(context: Context): Boolean {
+        runCatching {
+            val prefs = context.getSharedPreferences(PREFS_SCRIPT_MODE, Context.MODE_PRIVATE)
+            scriptMode = prefs.getBoolean(KEY_SCRIPT_MODE, false)
+            scriptModeUpdatedAt = prefs.getLong(KEY_UPDATED_AT, 0L)
+        }
+        return scriptMode
+    }
+
+    /**
+     * Main-process cold start: no script can be running yet in this
+     * process, so a script mode switched on before [processStartedAt]
+     * is stale (script/host died while it was on) and is cleared via
+     * the bridge. A mode switched on after process start belongs to a
+     * live script or the user and is left alone. Call off the main
+     * thread; bridging may start the :ime process.
+     */
+    fun reconcileScriptModeOnMainColdStart(context: Context, processStartedAt: Long) {
+        val bundle = bridgeBundle(
+            context, context.packageName,
+            ImeBridgeProvider.METHOD_IS_SCRIPT_MODE, null,
+        ) ?: return
+        if (!bundle.getBoolean("scriptMode", false)) return
+        if (bundle.getLong("updatedAt", 0L) >= processStartedAt) return
+        bridgeCall(
+            context, context.packageName,
+            ImeBridgeProvider.METHOD_SET_SCRIPT_MODE,
+            Bundle().apply { putBoolean("enabled", false) },
+        )
     }
 
     /**
@@ -137,15 +193,21 @@ object ImeController {
      * Disabling always succeeds (restore path).
      */
     fun setScriptMode(context: Context, enabled: Boolean): Boolean {
-        if (isDefaultIme(context)) return setScriptMode(enabled)
-        val other = otherAutoJsDefaultPackage(context)
-        if (other != null) {
-            // Cross-package: the default IME lives in the other AutoJs
-            // package; toggle script mode there via its bridge.
-            return bridgeCall(context, other, ImeBridgeProvider.METHOD_SET_SCRIPT_MODE,
+        val defaultPkg = defaultImeComponent(context)
+            ?.takeIf { it.second == SERVICE_CLASS }?.first
+        if (defaultPkg != null) {
+            // The default IME lives in that package's :ime process
+            // (own package included); toggle script mode via its bridge.
+            return bridgeCall(context, defaultPkg, ImeBridgeProvider.METHOD_SET_SCRIPT_MODE,
                 Bundle().apply { putBoolean("enabled", enabled) })
         }
-        if (!enabled) return setScriptMode(false)
+        if (!enabled) {
+            // Restore path: also clear any persisted state in own :ime
+            // process so it cannot resurrect on the next relaunch.
+            return bridgeCall(context, context.packageName,
+                ImeBridgeProvider.METHOD_SET_SCRIPT_MODE,
+                Bundle().apply { putBoolean("enabled", false) })
+        }
         lastError = "IME_NOT_DEFAULT: 当前默认输入法不是 AutoJs 输入法，" +
             "脚本直输需把「${displayName(context)}」设为默认" +
             "（抽屉「输入法」里按引导开启并设为默认，只需一次）"
@@ -154,10 +216,11 @@ object ImeController {
 
     /** Script mode of whichever AutoJs IME is default (cross-package aware). */
     fun isScriptMode(context: Context): Boolean {
-        if (isDefaultIme(context)) return scriptMode
-        val other = otherAutoJsDefaultPackage(context) ?: return scriptMode
+        val defaultPkg = defaultImeComponent(context)
+            ?.takeIf { it.second == SERVICE_CLASS }?.first
+            ?: return scriptMode
         val bundle = bridgeBundle(
-            context, other, ImeBridgeProvider.METHOD_IS_SCRIPT_MODE, null,
+            context, defaultPkg, ImeBridgeProvider.METHOD_IS_SCRIPT_MODE, null,
         ) ?: return scriptMode
         return bundle.getBoolean("scriptMode", scriptMode)
     }
@@ -199,26 +262,44 @@ object ImeController {
         dispatch(context, ImeBridgeProvider.METHOD_CLEAR_TEXT, null) { it.clearText() }
 
     /**
-     * Own package is default: run locally. Another AutoJs package is
-     * default: bridge to its provider. Otherwise fail with a clear
-     * "switch to this IME" message instead of silently doing nothing.
+     * Whichever AutoJs package is default (own included), bridge to
+     * its :ime process. Otherwise fail with a clear "switch to this
+     * IME" message instead of silently doing nothing.
      */
-    private inline fun dispatch(
+    private fun dispatch(
         context: Context,
         method: String,
         extras: Bundle?,
-        action: (ImeInputTarget) -> Boolean,
+        @Suppress("UNUSED_PARAMETER") action: (ImeInputTarget) -> Boolean,
     ): Boolean {
-        if (!isDefaultIme(context)) {
-            val other = otherAutoJsDefaultPackage(context)
-            if (other != null) return bridgeCall(context, other, method, extras)
-            lastError = "IME_NOT_DEFAULT: 当前默认输入法不是 AutoJs 输入法，" +
-                "脚本直输需把「${displayName(context)}」设为默认" +
-                "（抽屉「输入法」里按引导开启并设为默认，只需一次）"
-            return false
-        }
-        return withTarget(context, action)
+        val defaultPkg = defaultImeComponent(context)
+            ?.takeIf { it.second == SERVICE_CLASS }?.first
+        if (defaultPkg != null) return bridgeCall(context, defaultPkg, method, extras)
+        lastError = "IME_NOT_DEFAULT: 当前默认输入法不是 AutoJs 输入法，" +
+            "脚本直输需把「${displayName(context)}」设为默认" +
+            "（抽屉「输入法」里按引导开启并设为默认，只需一次）"
+        return false
     }
+
+    /**
+     * :ime-process side execution, called by [ImeBridgeProvider] only.
+     * Runs directly on the service target; never bridges (that would
+     * recurse back into the same provider).
+     */
+    fun executeLocal(context: Context, method: String, extras: Bundle?): Boolean =
+        when (method) {
+            ImeBridgeProvider.METHOD_INPUT_TEXT ->
+                withTarget(context) { it.commitTextDirect(extras?.getString("text") ?: "") }
+            ImeBridgeProvider.METHOD_PRESS_ENTER ->
+                withTarget(context) { it.pressEnter() }
+            ImeBridgeProvider.METHOD_PRESS_DELETE ->
+                withTarget(context) { it.pressDelete() }
+            ImeBridgeProvider.METHOD_PRESS_KEY ->
+                withTarget(context) { it.pressKey(extras?.getInt("keyCode") ?: 0) }
+            ImeBridgeProvider.METHOD_CLEAR_TEXT ->
+                withTarget(context) { it.clearText() }
+            else -> false
+        }
 
     private fun bridgeBundle(
         context: Context, pkg: String, method: String, extras: Bundle?,
@@ -232,7 +313,18 @@ object ImeController {
     private fun bridgeCall(
         context: Context, pkg: String, method: String, extras: Bundle?,
     ): Boolean {
-        val bundle = bridgeBundle(context, pkg, method, extras)
+        // The :ime process may be mid-relaunch (HID keyboard state
+        // change kills it); a null bundle means unreachable, so retry
+        // twice with a short pause while the system relaunches it.
+        // Business errors (no input focus etc.) return a bundle and
+        // are never retried.
+        var bundle = bridgeBundle(context, pkg, method, extras)
+        var retries = 0
+        while (bundle == null && retries < 2) {
+            retries++
+            runCatching { Thread.sleep(300) }
+            bundle = bridgeBundle(context, pkg, method, extras)
+        }
         if (bundle == null) {
             lastError = "IME_BRIDGE_UNREACHABLE: 无法连接默认输入法所在应用（$pkg），" +
                 "请确认其版本已更新，或把「${displayName(context)}」设为默认输入法"

@@ -15,28 +15,34 @@
         android:supportsRtl="true">
         <activity
             android:name=".ui.activity.SettingsActivity"
+            android:process=":ime"
             android:exported="true">
         </activity>
         <!-- Host (AutoJs6) is the launcher; no LAUNCHER entry here to avoid
              a second desktop icon. Kept declared for in-app enable flow. -->
         <activity
             android:name=".ui.activity.LauncherActivity"
+            android:process=":ime"
             android:exported="false" />
 
         <activity android:name=".ui.setup.SetupActivity"
+            android:process=":ime"
             android:exported="false"
             android:launchMode="singleTask" />
         <activity
             android:name=".ui.fragment.theme.CustomThemeActivity"
+            android:process=":ime"
             android:configChanges="orientation|screenSize"
             android:exported="false"
             android:label="@string/edit_theme" />
         <activity
             android:name=".libs.cropper.CropImageActivity"
+            android:process=":ime"
             android:exported="false"
             android:theme="@style/Theme.CropActivityTheme"/>
         <provider
             android:name=".libs.cropper.CropFileProvider"
+            android:process=":ime"
             android:authorities="${applicationId}.cropper.fileprovider"
             android:exported="false"
             android:grantUriPermissions="true">

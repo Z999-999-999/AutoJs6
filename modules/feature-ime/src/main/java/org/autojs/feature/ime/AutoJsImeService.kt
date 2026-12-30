@@ -18,8 +18,9 @@ class AutoJsImeService : ImeService(), ImeInputTarget {
 
     override fun onCreate() {
         super.onCreate()
-        // Restore script mode if the service was recreated mid-script.
-        setScriptMode(ImeController.scriptMode)
+        // Restore persisted script mode if this :ime process was
+        // relaunched mid-script (e.g. HID keyboard state change).
+        setScriptMode(ImeController.restorePersistedScriptMode(this))
         ImeController.registerTarget(this)
     }
 

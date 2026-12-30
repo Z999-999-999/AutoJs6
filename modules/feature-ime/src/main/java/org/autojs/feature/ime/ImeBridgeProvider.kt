@@ -14,15 +14,16 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * Cross-package IME bridge.
+ * IME bridge into the ":ime" process.
  *
- * The IME service runs in the process of whichever AutoJs package the
- * user set as the system default (host app or a packaged cloud
- * client), while scripts run in their own package's process and
+ * The IME service runs in the ":ime" process of whichever AutoJs
+ * package the user set as the system default (host app or a packaged
+ * cloud client), while scripts and host UI run in a main process and
  * cannot reach that InputConnection directly. This provider, present
- * in every AutoJs package at authority "<package>.imebridge", lets a
- * script in another AutoJs package commit text through the default
- * IME: ime.inputText works when ANY AutoJs IME is the default.
+ * in every AutoJs package at authority "<package>.imebridge" and
+ * running in the same ":ime" process as the service, lets any AutoJs
+ * script commit text through the default IME: ime.inputText works
+ * when ANY AutoJs IME is the default, own package included.
  *
  * Callers are verified: the calling package must itself declare the
  * AutoJs IME service (or be this package), and input operations only
@@ -30,7 +31,12 @@ import java.util.concurrent.TimeUnit
  */
 class ImeBridgeProvider : ContentProvider() {
 
-    override fun onCreate(): Boolean = true
+    override fun onCreate(): Boolean {
+        // Reload persisted script mode before answering any call, in
+        // case this process was relaunched ahead of the IME service.
+        context?.let { ImeController.restorePersistedScriptMode(it) }
+        return true
+    }
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
         val ctx = context ?: return result(false, "IME_BRIDGE_NO_CONTEXT")
@@ -39,16 +45,23 @@ class ImeBridgeProvider : ContentProvider() {
             METHOD_PING -> result(true, null).apply {
                 putBoolean("isDefault", ImeController.isDefaultIme(ctx))
                 putBoolean("scriptMode", ImeController.isScriptMode())
+                putLong("updatedAt", ImeController.scriptModeUpdatedAt)
             }
             METHOD_IS_SCRIPT_MODE -> result(true, null).apply {
                 putBoolean("scriptMode", ImeController.isScriptMode())
+                putLong("updatedAt", ImeController.scriptModeUpdatedAt)
             }
             METHOD_SET_SCRIPT_MODE -> {
-                if (!ImeController.isDefaultIme(ctx)) {
+                val enabled = extras?.getBoolean("enabled") ?: false
+                if (enabled && !ImeController.isDefaultIme(ctx)) {
                     result(false, "IME_NOT_DEFAULT: 本包输入法不是当前默认输入法")
                 } else {
-                    val enabled = extras?.getBoolean("enabled") ?: false
-                    result(ImeController.setScriptMode(enabled), ImeController.getErrorMsg())
+                    // Disabling is always allowed (restore path clears
+                    // persisted state even when not default).
+                    result(
+                        ImeController.setScriptModeLocal(ctx, enabled),
+                        ImeController.getErrorMsg(),
+                    )
                 }
             }
             METHOD_INPUT_TEXT, METHOD_PRESS_ENTER, METHOD_PRESS_DELETE,
@@ -56,17 +69,9 @@ class ImeBridgeProvider : ContentProvider() {
                 if (!ImeController.isDefaultIme(ctx)) {
                     result(false, "IME_NOT_DEFAULT: 本包输入法不是当前默认输入法")
                 } else {
-                    val ok = runOnMain {
-                        when (method) {
-                            METHOD_INPUT_TEXT ->
-                                ImeController.inputText(ctx, extras?.getString("text") ?: "")
-                            METHOD_PRESS_ENTER -> ImeController.pressEnter(ctx)
-                            METHOD_PRESS_DELETE -> ImeController.pressDelete(ctx)
-                            METHOD_PRESS_KEY ->
-                                ImeController.pressKey(ctx, extras?.getInt("keyCode") ?: 0)
-                            else -> ImeController.clearText(ctx)
-                        }
-                    }
+                    // Local execution on the service target; bridging
+                    // from here would recurse into this same provider.
+                    val ok = runOnMain { ImeController.executeLocal(ctx, method, extras) }
                     result(ok, ImeController.getErrorMsg())
                 }
             }
