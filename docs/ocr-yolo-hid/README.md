@@ -36,6 +36,7 @@ AutoJs6 二开项目：单机版安卓自动化，OCR、YOLO、HID 可勾选内�
   `hidEvent` / `bleEvent` / `features` / `ime` 逐方法参数、默认值、
   返回值与错误码（正式版，含已知不一致清单）
 - [内置双模式输入法](IME.md)：正常拼音模式 / 脚本模式、`ime` 接口
+- [语燕词库与许可来源清单](YUYAN-LICENSE-INVENTORY.md)：组件出处/许可证/再分发标注，存疑项待维护者定
 - [功能勾选与单 APK 打包](PACKAGING.md)：project.json 勾选、8 模板矩阵、
   权限、模型内嵌/外置、包体实测、全功能模板按勾选裁剪（§9）
 - [官方 API 文档覆盖索引](OFFICIAL-API-COVERAGE.md)：上游官方接口文档的覆盖情况

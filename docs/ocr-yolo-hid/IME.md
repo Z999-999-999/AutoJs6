@@ -33,7 +33,7 @@ AutoJs6 内置一个双模式输入法，解决 HID 点击输入框时系统键�
 
 | 方法 | 参数 | 说明 |
 |---|---|---|
-| `ime.setScriptMode(enabled)` | `enabled: boolean` | `true` 脚本模式（不弹键盘），`false` 正常模式；脚本停止/异常自动恢复。注意：未设为默认输入法时也返回 `true`（只置标志），先查 `isDefaultIme()` |
+| `ime.setScriptMode(enabled)` | `enabled: boolean` | `true` 脚本模式（不弹键盘），`false` 正常模式；脚本停止/异常自动恢复。未设为默认输入法时开启返回 `false`，`getErrorMsg()` 给 `IME_NOT_DEFAULT`；关闭始终成功。先查 `isDefaultIme()` 并检查返回值 |
 | `ime.isScriptMode()` | 无 | 当前是否脚本模式 |
 | `ime.isDefaultIme()` | 无 | AutoJs6 输入法是否为系统默认输入法 |
 | `ime.inputText(text)` | `text: string` | 直接输入到焦点输入框（commitText，不走剪贴板） |
@@ -46,7 +46,7 @@ AutoJs6 内置一个双模式输入法，解决 HID 点击输入框时系统键�
 
 ```js
 if (!ime.isDefaultIme()) { /* 先按上文首次设置 */ }
-ime.setScriptMode(true);        // 开启脚本模式（不弹键盘）
+if (!ime.setScriptMode(true)) { log(ime.getErrorMsg()); exit(); } // 未设默认返回 false
 // ... 用 HID / 无障碍点击目标输入框 ...
 ime.inputText("哈哈哈");         // 直接输入（commitText，不走剪贴板）
 ime.pressEnter();               // 发送

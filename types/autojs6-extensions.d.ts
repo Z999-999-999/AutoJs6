@@ -336,9 +336,10 @@ declare const features: {
 
 interface ImeApi {
   /**
-   * true = 脚本模式（不弹键盘），false = 正常模式（简单拼音键盘）。
-   * 脚本停止自动恢复。未设为默认输入法时也返回 true（只置标志），
-   * 先查 isDefaultIme()。
+   * true = 脚本模式（不弹键盘），false = 正常模式（内置语燕键盘，
+   * ime.* 接口不变）。脚本停止自动恢复。未设为默认输入法时开启
+   * 返回 false，getErrorMsg() 给 IME_NOT_DEFAULT；关闭始终成功。
+   * 先查 isDefaultIme() 并检查返回值。
    */
   setScriptMode(enabled: boolean): boolean;
   isScriptMode(): boolean;

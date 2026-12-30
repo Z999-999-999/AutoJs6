@@ -256,7 +256,7 @@ SHA-256 不符、param 非文本 NCNN 格式、native 加载失败、
 | 连接 | `init()` | 无参用设置/预设 → `boolean` | 未勾选 HID 抛 `FEATURE_NOT_INCLUDED` |
 | 连接 | `init(config)` | `config: object`（§4.1）→ `boolean` | 同上 |
 | 连接 | `isConnected()` | → `boolean` | 发现底层已断开时会清会话并记录断线原因 |
-| 连接 | `close()` | → `boolean` | 先尽力 `stopAll` 再断开；未连接时返回 `true` |
+| 连接 | `close()` | → `boolean` | 先尽力 `stopAll` 再断开；未连接时返回 `false` + `HID_NOT_CONNECTED` |
 | 连接 | `getErrorMsg()` | → `string \| null` | 最近一次错误 |
 | 连接 | `setOffset(offsetX, offsetY)` | 像素偏移 → `boolean` | 持久化、连接中立即生效、未连接下次 hello 携带；`setOffset(0, 0)` 清除 |
 | 触摸 | `clickPoint(x, y)` | → `boolean` | 单击 |
@@ -331,17 +331,16 @@ ble：`HID_BLE_UNSUPPORTED`、`HID_BLE_DISABLED`、`HID_BLE_PERMISSION_DENIED`�
 
 ## 5. IME：`ime`
 
-默认内置、无需勾选。正常模式是简单拼音键盘，候选栏右侧「剪贴板」
-入口打开剪贴板面板：复制过的内容自动记录（历史上限 50 条，本地
-持久化），点选上屏，可置顶为常用短语（上限 50 条，清空历史不删
-置顶）、单条删除、清空历史；脚本模式不弹面板。脚本模式点输入框
+默认内置、无需勾选，`ime.*` 接口不变。正常模式是内置语燕键盘
+（librime 引擎、离线词库）：26 键全拼 / 九键 / 双拼、候选联想、
+剪贴板历史、常用语、主题等；脚本模式不弹面板。脚本模式点输入框
 不弹键盘，脚本直接输入；脚本结束自动恢复正常模式并收起键盘，
 下次点输入框再弹出。首次需在抽屉「输入法」开启并设为默认
 （只需一次）。
 
 | 方法 | 参数 | 返回 | 说明 |
 |---|---|---|---|
-| `ime.setScriptMode(enabled)` | `enabled: boolean` | `boolean` | `true` 脚本模式（不弹键盘），`false` 正常模式；脚本停止自动恢复。注意：未设为默认输入法时也返回 `true`（只置标志），输入类方法才会报 `IME_NOT_DEFAULT`，故先查 `isDefaultIme()` |
+| `ime.setScriptMode(enabled)` | `enabled: boolean` | `boolean` | `true` 脚本模式（不弹键盘），`false` 正常模式；脚本停止自动恢复。未设为默认输入法时开启返回 `false`，`getErrorMsg()` 给 `IME_NOT_DEFAULT`；关闭始终成功。故先查 `isDefaultIme()` 并检查返回值 |
 | `ime.isScriptMode()` | 无 | `boolean` | 当前是否脚本模式 |
 | `ime.isDefaultIme()` | 无 | `boolean` | AutoJs6 输入法是否为系统默认输入法 |
 | `ime.inputText(text)` | `text: string` | `boolean` | 直接输入到焦点输入框（commitText，不走剪贴板） |
