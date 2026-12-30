@@ -363,19 +363,56 @@ private class HidTransportHandleAdapter(
 
     override fun touchUp(x: Int, y: Int): Boolean = transport?.touchUp(x, y) ?: false
 
-    override fun home(): Boolean = transport?.home() ?: false
+    // Key input reroutes to the ime channel: the HID keyboard
+    // interface was removed host-side so the accessory never
+    // enumerates as a hard keyboard (hard-keyboard state changes
+    // trigger relaunchIME, which kills the default IME's whole
+    // package).  hidEvent API is unchanged; only touch commands
+    // still travel to the host.  Requires this app's IME as default,
+    // same as ime.* (cross-package bridge included).
+    override fun home(): Boolean =
+        org.autojs.feature.ime.ImeController.pressKey(
+            ScriptRuntime.applicationContext, android.view.KeyEvent.KEYCODE_HOME)
 
-    override fun back(): Boolean = transport?.back() ?: false
+    override fun back(): Boolean =
+        org.autojs.feature.ime.ImeController.pressKey(
+            ScriptRuntime.applicationContext, android.view.KeyEvent.KEYCODE_BACK)
 
-    override fun recents(): Boolean = transport?.recents() ?: false
+    override fun recents(): Boolean =
+        org.autojs.feature.ime.ImeController.pressKey(
+            ScriptRuntime.applicationContext, android.view.KeyEvent.KEYCODE_APP_SWITCH)
 
     override fun openNotification(): Boolean = transport?.openNotification() ?: false
 
-    override fun keyPress(modifier: String, keyCode: Int): Boolean =
-        transport?.keyPress(modifier, keyCode) ?: false
+    override fun keyPress(modifier: String, keyCode: Int): Boolean {
+        val mods = modifier.lowercase().split("+").map { it.trim() }
+            .filter { it.isNotEmpty() }
+        // System-level combos (ctrl/alt/meta) have no ime equivalent;
+        // dropped with the HID keyboard interface by design.
+        if (mods.any { it in setOf("ctrl", "control", "alt", "meta", "win", "cmd", "lgui", "rgui", "lctrl", "rctrl", "lalt", "ralt") }) {
+            return false
+        }
+        val ctx = ScriptRuntime.applicationContext
+        if ("shift" in mods || "lshift" in mods || "rshift" in mods) {
+            hidUsageToChar(keyCode)?.let { ch ->
+                return org.autojs.feature.ime.ImeController.inputText(
+                    ctx, ch.uppercase())
+            }
+        }
+        val androidCode = hidUsageToAndroidKeyCode(keyCode) ?: return false
+        return org.autojs.feature.ime.ImeController.pressKey(ctx, androidCode)
+    }
 
-    override fun keyPressChar(modifier: String, char: String): Boolean =
-        transport?.keyPressChar(modifier, char) ?: false
+    override fun keyPressChar(modifier: String, char: String): Boolean {
+        if (char.length != 1) return false
+        val mods = modifier.lowercase()
+        if (listOf("ctrl", "alt", "meta", "win", "cmd").any { it in mods }) {
+            return false
+        }
+        val text = if ("shift" in mods) char.uppercase() else char
+        return org.autojs.feature.ime.ImeController.inputText(
+            ScriptRuntime.applicationContext, text)
+    }
 
     override fun stopAll(): Boolean = transport?.stopAll() ?: true
 }
@@ -426,4 +463,54 @@ private fun readDisplayGeometry(): org.autojs.feature.bridge.HidScreenInfo? {
         navigationBarHeight = dimen("navigation_bar_height"),
         rotation = rotation,
     )
+}
+
+/** HID usage id (page 0x07) -> Android KeyEvent keycode, for the
+ *  hidEvent keyPress reroute onto ime.pressKey. */
+private fun hidUsageToAndroidKeyCode(usage: Int): Int? = when (usage) {
+    in 4..29 -> android.view.KeyEvent.KEYCODE_A + (usage - 4)
+    in 30..38 -> android.view.KeyEvent.KEYCODE_1 + (usage - 30)
+    39 -> android.view.KeyEvent.KEYCODE_0
+    40 -> android.view.KeyEvent.KEYCODE_ENTER
+    41 -> android.view.KeyEvent.KEYCODE_ESCAPE
+    42 -> android.view.KeyEvent.KEYCODE_DEL
+    43 -> android.view.KeyEvent.KEYCODE_TAB
+    44 -> android.view.KeyEvent.KEYCODE_SPACE
+    45 -> android.view.KeyEvent.KEYCODE_MINUS
+    46 -> android.view.KeyEvent.KEYCODE_EQUALS
+    47 -> android.view.KeyEvent.KEYCODE_LEFT_BRACKET
+    48 -> android.view.KeyEvent.KEYCODE_RIGHT_BRACKET
+    49 -> android.view.KeyEvent.KEYCODE_BACKSLASH
+    51 -> android.view.KeyEvent.KEYCODE_SEMICOLON
+    52 -> android.view.KeyEvent.KEYCODE_APOSTROPHE
+    53 -> android.view.KeyEvent.KEYCODE_GRAVE
+    54 -> android.view.KeyEvent.KEYCODE_COMMA
+    55 -> android.view.KeyEvent.KEYCODE_PERIOD
+    56 -> android.view.KeyEvent.KEYCODE_SLASH
+    57 -> android.view.KeyEvent.KEYCODE_CAPS_LOCK
+    in 58..69 -> android.view.KeyEvent.KEYCODE_F1 + (usage - 58)
+    70 -> android.view.KeyEvent.KEYCODE_SYSRQ
+    71 -> android.view.KeyEvent.KEYCODE_SCROLL_LOCK
+    72 -> android.view.KeyEvent.KEYCODE_BREAK
+    73 -> android.view.KeyEvent.KEYCODE_INSERT
+    74 -> android.view.KeyEvent.KEYCODE_MOVE_HOME
+    75 -> android.view.KeyEvent.KEYCODE_PAGE_UP
+    76 -> android.view.KeyEvent.KEYCODE_FORWARD_DEL
+    77 -> android.view.KeyEvent.KEYCODE_MOVE_END
+    78 -> android.view.KeyEvent.KEYCODE_PAGE_DOWN
+    79 -> android.view.KeyEvent.KEYCODE_DPAD_RIGHT
+    80 -> android.view.KeyEvent.KEYCODE_DPAD_LEFT
+    81 -> android.view.KeyEvent.KEYCODE_DPAD_DOWN
+    82 -> android.view.KeyEvent.KEYCODE_DPAD_UP
+    101 -> android.view.KeyEvent.KEYCODE_MENU
+    102 -> android.view.KeyEvent.KEYCODE_SEARCH
+    else -> null
+}
+
+private fun hidUsageToChar(usage: Int): String? = when (usage) {
+    in 4..29 -> ('a' + (usage - 4)).toString()
+    in 30..38 -> ('1' + (usage - 30)).toString()
+    39 -> "0"
+    44 -> " "
+    else -> null
 }

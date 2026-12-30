@@ -114,8 +114,8 @@ main();
 | `swipe(x1,y1,x2,y2,durationMs)` | 滑动 |
 | `multiTouch(points, timeoutMs)` | 多点触摸（贝塞尔滑动等） |
 | `touchDown/Move/Up(x,y)` | 单指按下/移动/抬起 |
-| `home()`/`back()`/`recents()`/`openNotification()` | 系统键 |
-| `keyPress(modifier,keyCode)` / `keyPressChar(modifier,char)` | 键盘 |
+| `home()`/`back()`/`recents()`/`openNotification()` | 系统键（home/back/recents 经 ime 通道，openNotification 为触摸下滑） |
+| `keyPress(modifier,keyCode)` / `keyPressChar(modifier,char)` | 按键（经 ime 通道，ctrl/alt/meta 组合不支持） |
 | `stopAll()` | 释放全部触摸点与按键 |
 | `bleEvent.*` | 蓝牙兼容别名（见文末） |
 
@@ -499,3 +499,13 @@ ble：`HID_BLE_UNSUPPORTED`、`HID_BLE_DISABLED`、`HID_BLE_PERMISSION_DENIED`�
 **安全注意**：USB 切 accessory 模式由主控发起、可能断 ADB；手机/服务器
 不在手边时不要激活，蓝牙首次配对同理。HID 注入本身不需人工确认，
 只有 App 打开配件通道首次弹权限框，勾「默认用于该 USB 配件」后免弹窗。
+
+## HID 描述符（触摸专用）
+
+主控只注册 Digitizer 触摸描述符，不注册键盘/鼠标：硬键盘枚举会让
+系统在 USB 插拔时 relaunchIME 杀掉默认输入法所在整个包（连带本体）。
+按键统一走手机端 ime 通道（`ime.pressKey/pressEnter/pressDelete`），
+`hidEvent` 按键方法已自动改道，脚本不用改。面板手动 home/back/
+text/paste 按钮走主控键盘命令，现会明确报错，请用脚本 ime 方法。
+BLE HID 盒为外部硬件，其固件描述符不在此范围；`serve-ble` 与
+USB/WS 共用同一执行器，键盘命令同样拒绝。

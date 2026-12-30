@@ -437,8 +437,12 @@ class ExecutionState:
 class CommandExecutor:
     """Executes parsed commands against a device (AoaDevice or fake).
 
-    The device only needs ``send_touch(contacts)``, ``send_keyboard(...)``
-    and ``release_all()``.  ``sleep_fn`` is injectable for tests.
+    The device only needs ``send_touch(contacts)`` and
+    ``release_all()``.  Key commands are rejected: the HID keyboard
+    interface was removed so the accessory never enumerates as a hard
+    keyboard (hard-keyboard changes trigger relaunchIME package
+    kills); keys go through the phone-side ime channel instead.
+    ``sleep_fn`` is injectable for tests.
     """
 
     def __init__(self, device, default_screen_w: Optional[int] = None,
@@ -670,11 +674,11 @@ class CommandExecutor:
         return {"contacts": len(cmd.contacts), "steps": steps}
 
     def _key(self, cmd: Command, generation: int) -> dict:
-        mask = modifier_mask(cmd.modifiers)
-        codes = [k if isinstance(k, int) else key_code_for(k) for k in cmd.keys]
-        self.device.send_keyboard(mask, codes)
-        try:
-            self._sleep_ms(cmd.duration_ms, generation)
-        finally:
-            self.device.send_keyboard(0, [])
-        return {"keys": cmd.keys, "modifiers": cmd.modifiers}
+        # HID keyboard interface removed (touch-only enumeration, see
+        # aoa_hid.register_all).  Phone scripts never reach here for
+        # keys: hidEvent key methods reroute to ime.pressKey locally.
+        # Panel/manual key commands land here and get a clear error.
+        raise CommandError(
+            "HID 键盘接口已移除，按键请走手机端 ime 通道"
+            "（ime.pressKey/pressEnter/pressDelete；"
+            "脚本 hidEvent 按键方法已自动改道）")

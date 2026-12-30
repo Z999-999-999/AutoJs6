@@ -592,9 +592,18 @@ class AoaDevice:
         self._registered.discard(hid_id)
 
     def register_all(self) -> None:
-        """Register keyboard, mouse and multitouch digitizer."""
-        self.register_hid(HID_ID_KEYBOARD, KEYBOARD_REPORT_DESCRIPTOR)
-        self.register_hid(HID_ID_MOUSE, MOUSE_REPORT_DESCRIPTOR)
+        """Register ONLY the multitouch digitizer.
+
+        Keyboard/mouse descriptors are deliberately NOT registered:
+        a HID keyboard makes Android treat the accessory as a hard
+        keyboard, and hard-keyboard state changes (USB plug/unplug)
+        trigger relaunchIME, which kills the default IME's whole
+        package -- including the AutoJs6 host app sharing that
+        package.  Touch-only enumeration never triggers the keyboard
+        configuration change.  Key input goes through the phone-side
+        ime channel instead (ime.pressKey/pressEnter/pressDelete,
+        hidEvent key methods reroute there on the phone).
+        """
         self.register_hid(HID_ID_TOUCH, TOUCH_REPORT_DESCRIPTOR)
 
     def unregister_all(self) -> None:
@@ -610,12 +619,15 @@ class AoaDevice:
 
     def send_keyboard(self, modifiers: int = 0,
                       keycodes: Sequence[int] = ()) -> None:
-        self.send_hid_event(HID_ID_KEYBOARD,
-                            pack_keyboard_report(modifiers, keycodes))
+        raise AoaError(
+            "HID 键盘接口已移除（避免硬键盘状态变化触发系统杀默认输入法"
+            "整个包）；按键请走手机端 ime 通道：ime.pressKey/"
+            "pressEnter/pressDelete，hidEvent 按键方法已自动改道")
 
     def send_mouse(self, buttons: int, x_abs: int, y_abs: int) -> None:
-        self.send_hid_event(HID_ID_MOUSE,
-                            pack_mouse_report(buttons, x_abs, y_abs))
+        raise AoaError(
+            "HID 鼠标接口已移除，只保留 Digitizer 触摸；"
+            "点击/滑动请用触摸命令")
 
     def send_touch(self, contacts: Sequence[TouchContact]) -> None:
         self.send_hid_event(HID_ID_TOUCH, pack_touch_report(contacts))
@@ -677,12 +689,10 @@ class AoaDevice:
                            timeout_ms=timeout_ms)
 
     def release_all(self) -> None:
-        """Lift every finger, mouse button and key (stopAll / disconnect)."""
+        """Lift every finger (stopAll / disconnect). Touch-only now."""
         errors = []
         for hid_id, report in (
-                (HID_ID_TOUCH, empty_touch_report()),
-                (HID_ID_MOUSE, pack_mouse_report(0, 0, 0)),
-                (HID_ID_KEYBOARD, pack_keyboard_report())):
+                (HID_ID_TOUCH, empty_touch_report()),):
             try:
                 self.send_hid_event(hid_id, report)
             except AoaError as exc:

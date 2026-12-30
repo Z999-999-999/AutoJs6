@@ -230,13 +230,14 @@ class TestExecutorAndStopAll(unittest.TestCase):
         self.assertEqual(empty[-1], 0)
         self.assertEqual(down[-1], 1)  # contact count
 
-    def test_key_press_and_release(self):
+    def test_key_command_rejected_keyboard_removed(self):
+        # HID keyboard interface removed (touch-only enumeration);
+        # keys go through the phone-side ime channel instead.
         cmd = self.executor.parse({"id": "1", "type": "key", "key": "a",
                                    "modifiers": ["shift"], "durationMs": 0})
-        self.executor.execute(cmd)
-        self.assertEqual(self.device.events[0][1],
-                         aoa_hid.pack_keyboard_report(0x02, [4]))
-        self.assertEqual(self.device.events[1][1], bytes(8))
+        with self.assertRaises(commands.CommandError):
+            self.executor.execute(cmd)
+        self.assertEqual(self.device.events, [])
 
     def test_swipe_and_multi_touch(self):
         cmd = self.executor.parse({"id": "1", "type": "swipe", "x1": 0,
@@ -592,10 +593,11 @@ class TestUsbChannel(unittest.TestCase):
         acks = [json.loads(line) for line in
                 channel.written.decode().splitlines()]
         self.assertEqual([ack["id"] for ack in acks], [1, 2, 3])
-        self.assertTrue(all(ack["ok"] for ack in acks))
+        self.assertTrue(acks[0]["ok"] and acks[1]["ok"])
+        self.assertFalse(acks[2]["ok"])  # key: keyboard interface removed
         kinds = [kind for kind, _ in device.events]
         self.assertIn("touch", kinds)
-        self.assertIn("keyboard", kinds)
+        self.assertNotIn("keyboard", kinds)
         # EOF must release everything (cable-pulled safety).
         self.assertEqual(kinds[-1], "release_all")
 
@@ -725,8 +727,8 @@ class TestBackendPanel(unittest.TestCase):
         self.assertEqual(manager.activate(confirm=True)["state"], "active")
         ack = manager.inject({"type": "click", "x": 540, "y": 1200})
         self.assertTrue(ack["ok"])
-        ack = manager.inject({"type": "key", "key": "home"})
-        self.assertTrue(ack["ok"])
+        with self.assertRaises(backend.BackendError):
+            manager.inject({"type": "key", "key": "home"})
         with self.assertRaises(backend.BackendError):
             manager.inject({"type": "nope"})
         reset = manager.reset()
@@ -979,15 +981,18 @@ class TestBackendPanelUpgrade(unittest.TestCase):
 
     def test_convenience_inject_home_back_text_paste(self):
         manager = self._active()
+        # openNotification is a touch swipe, still works.  Key-based
+        # conveniences (home/back/recents/paste/text) now error clearly:
+        # HID keyboard interface removed, keys go via phone ime channel.
+        self.assertTrue(manager.inject(
+            {"type": "openNotification"})["ok"])
         for command in ({"type": "home"}, {"type": "back"},
-                        {"type": "recents"},
-                        {"type": "openNotification"},
-                        {"type": "paste"},
+                        {"type": "recents"}, {"type": "paste"},
                         {"type": "text", "text": "Hi 1"}):
-            self.assertTrue(manager.inject(command)["ok"], command)
-        with self.assertRaises(backend.BackendError) as ctx:
+            with self.assertRaises(backend.BackendError, msg=str(command)):
+                manager.inject(command)
+        with self.assertRaises(backend.BackendError):
             manager.inject({"type": "text", "text": "哈哈哈"})
-        self.assertIn("paste", str(ctx.exception))
         with self.assertRaises(backend.BackendError):
             manager.inject({"type": "text", "text": ""})
         with self.assertRaises(backend.BackendError):
@@ -1062,7 +1067,7 @@ class TestBackendPanelUpgrade(unittest.TestCase):
             self.assertTrue(json.loads(body)["appliedLive"])
             code, body = call("/api/inject",
                               {"command": {"type": "home"}})
-            self.assertTrue(json.loads(body)["ok"])
+            self.assertFalse(json.loads(body)["ok"])  # keyboard removed
             code, body = call("/api/calibrate/five-point",
                               {"holdMs": 200})
             self.assertEqual(len(json.loads(body)["points"]), 5)
@@ -1119,10 +1124,11 @@ class TestBleChannel(unittest.TestCase):
         acks = [json.loads(line) for line in
                 b"".join(packets).decode().splitlines()]
         self.assertEqual([ack["id"] for ack in acks], [1, 2, 3])
-        self.assertTrue(all(ack["ok"] for ack in acks))
+        self.assertTrue(acks[0]["ok"] and acks[1]["ok"])
+        self.assertFalse(acks[2]["ok"])  # key: keyboard interface removed
         kinds = [kind for kind, _ in device.events]
         self.assertIn("touch", kinds)
-        self.assertIn("keyboard", kinds)
+        self.assertNotIn("keyboard", kinds)
         # Link drop must release everything, exactly once.
         session.close()
         session.close()
