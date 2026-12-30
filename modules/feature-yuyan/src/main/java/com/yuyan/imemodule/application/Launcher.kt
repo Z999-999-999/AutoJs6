@@ -36,6 +36,12 @@ class Launcher {
         }
         // 旧版本保存的已移除键盘模式与方案先回退，避免键盘恢复时切到不存在的布局/方案
         InputModeSwitcher.sanitizeSavedPrefs()
+        // EmojiCompat must exist before any EmojiTextView is inflated.
+        // The AndroidX startup provider only runs in the main process,
+        // so in the ":ime" process initialize synchronously here instead
+        // of on the child thread after dictionary warm-up (keyboard
+        // views crashed with "EmojiCompat is not initialized").
+        runCatching { YuyanEmojiCompat.init(context) }
         ThemeManager.init(context.resources.configuration)
         DataBaseKT.instance.sideSymbolDao().getAllSideSymbolPinyin()  //操作一次查询，提前创建数据库，避免使用时才创建数据库
         ClipboardHelper.init()
@@ -59,7 +65,6 @@ class Launcher {
                 )
                 migratePhrasesToEngine()
             }
-            YuyanEmojiCompat.init(context)
             //初始化键盘主题
             val isFollowSystemDayNight = prefs.followSystemDayNightTheme.getValue()
             if (isFollowSystemDayNight) {
