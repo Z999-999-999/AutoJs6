@@ -72,6 +72,11 @@ class RoundCheckboxWithText : LinearLayout {
         super.setEnabled(enabled)
     }
 
+    /** Dim the label without disabling: selectable, but not available in the current host. zh-CN: 弱化文字但不禁用: 可选, 但当前本体不包含. */
+    fun setDimmed(dimmed: Boolean) {
+        mTextView.alpha = if (dimmed) 0.7f else 1.0f
+    }
+
     fun setOnBeingUnavailableListener(l: OnBeingUnavailableListener) {
         mOnBeingUnavailableListener = l
     }

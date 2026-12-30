@@ -299,6 +299,8 @@ public class BuildActivity extends BaseActivity {
     private final ArrayList<String> mInvalidAbis = new ArrayList<>();
     private final ArrayList<String> mUnavailableAbis = new ArrayList<>();
     private final ArrayList<String> mUnavailableStandardAbis = new ArrayList<>();
+    /** True while ABI checked states are set programmatically (sync/toggle-all), so no unavailability prompt pops. zh-CN: 程序化设置 ABI 勾选状态 (同步/全选) 时为 true, 不弹不可用提示. */
+    private boolean mSyncingAbis = false;
     private final ArrayList<String> mInvalidLibs = new ArrayList<>();
     private final ArrayList<String> mUnavailableLibs = new ArrayList<>();
 
@@ -1805,6 +1807,8 @@ public class BuildActivity extends BaseActivity {
         }
 
         boolean isAllChecked = true;
+        boolean previousSyncingAbis = mSyncingAbis;
+        mSyncingAbis = true;
         try {
             for (int i = 0; i < mFlexboxLibs.getChildCount(); i += 1) {
                 View child = mFlexboxLibs.getChildAt(i);
@@ -1842,6 +1846,7 @@ public class BuildActivity extends BaseActivity {
             }
         } finally {
             mSuppressBuildStateTracking = previousSuppress;
+            mSyncingAbis = previousSyncingAbis;
         }
         if (shouldTrack) {
             onBuildUiControlChanged();
@@ -1853,8 +1858,19 @@ public class BuildActivity extends BaseActivity {
             RoundCheckboxWithText child = new RoundCheckboxWithText(this, null);
             child.setText(abiText);
             child.setChecked(false);
-            child.setEnabled(false);
-            child.setOnCheckedChangeListener((buttonView, isChecked) -> onBuildUiControlChanged());
+            // Every ABI stays selectable: one the embedded template does not carry (per-ABI host,
+            // PACKAGING.md section 8) prompts for the universal/matching host instead of being
+            // silently greyed out, and the selection can still be saved for such a host.
+            // zh-CN: 所有 ABI 都可选: 内嵌模板未包含的 (分 ABI 本体) 勾选时提示改用 universal/对应 ABI 本体,
+            // 不再静默灰显, 勾选也可保存供该本体使用.
+            child.setEnabled(true);
+            child.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                onBuildUiControlChanged();
+                if (isChecked && !mSyncingAbis && !mApplyingBuildUiState
+                        && mUnavailableStandardAbis.contains(abiText)) {
+                    promptForUnavailability(child);
+                }
+            });
             child.setOnBeingUnavailableListener(this::promptForUnavailability);
             mFlexboxAbisView.addView(child);
         });
@@ -1907,11 +1923,17 @@ public class BuildActivity extends BaseActivity {
             if (child instanceof RoundCheckboxWithText) {
                 CharSequence standardAbi = ((RoundCheckboxWithText) child).getText();
                 if (standardAbi != null) {
-                    boolean isEnabled = appSupportedAbiList.contains(standardAbi.toString());
+                    boolean isAvailable = appSupportedAbiList.contains(standardAbi.toString());
                     boolean isDefaultChecked = filterForDefaultChecked.apply(standardAbi.toString());
-                    child.setEnabled(isEnabled);
-                    ((RoundCheckboxWithText) child).setChecked(isEnabled && isDefaultChecked);
-                    if (isDefaultChecked && !isEnabled) {
+                    child.setEnabled(true);
+                    ((RoundCheckboxWithText) child).setDimmed(!isAvailable);
+                    mSyncingAbis = true;
+                    try {
+                        ((RoundCheckboxWithText) child).setChecked(isDefaultChecked);
+                    } finally {
+                        mSyncingAbis = false;
+                    }
+                    if (!isAvailable) {
                         mUnavailableStandardAbis.add(standardAbi.toString());
                     }
                 }
@@ -2891,6 +2913,13 @@ public class BuildActivity extends BaseActivity {
             ViewUtils.showToast(this, getString(R.string.error_at_least_one_abi_needs_to_be_selected));
             return;
         }
+        RoundCheckboxWithText unavailableChecked = firstCheckedUnavailableAbi();
+        if (unavailableChecked != null) {
+            // Selected ABI the embedded template does not carry: explain instead of failing in the builder.
+            // zh-CN: 勾选了内嵌模板未包含的 ABI: 在此说明, 不让打包到中途才报错.
+            promptForUnavailability(unavailableChecked);
+            return;
+        }
         saveCurrentBuildProfileSilently();
         mTemplateApkSource = null;
         runRuntimeDexPrecheckThen(() -> runFeaturePackagingPrecheckThen(this::resolveTemplateAndMaybeBuild));
@@ -3022,11 +3051,25 @@ public class BuildActivity extends BaseActivity {
                & checkPackageNameValid(mPackageNameView);
     }
 
+    @Nullable
+    private RoundCheckboxWithText firstCheckedUnavailableAbi() {
+        for (int i = 0; i < mFlexboxAbisView.getChildCount(); i += 1) {
+            View child = mFlexboxAbisView.getChildAt(i);
+            if (child instanceof RoundCheckboxWithText abiView
+                    && abiView.isChecked()
+                    && abiView.getText() != null
+                    && mUnavailableStandardAbis.contains(abiView.getText().toString())) {
+                return abiView;
+            }
+        }
+        return null;
+    }
+
     private boolean checkAbis() {
         for (int i = 0; i < mFlexboxAbisView.getChildCount(); i += 1) {
             View child = mFlexboxAbisView.getChildAt(i);
             if (child instanceof RoundCheckboxWithText) {
-                if (((RoundCheckboxWithText) child).isChecked() && child.isEnabled()) {
+                if (((RoundCheckboxWithText) child).isChecked()) {
                     return true;
                 }
             }

@@ -2720,7 +2720,7 @@
     <string name="text_typescript_project_rename">Rename project symbol</string>
     <string name="text_typescript_project_rename_applied">Project symbol renamed in all affected files</string>
     <string name="text_typescript_project_rename_preview">Rename \"%1$s\" to \"%2$s\" in %3$d files (%4$d references)? All affected files will be saved as one transaction.</string>
-    <string name="text_unable_to_build_apk_as_autojs6_does_not_include_selected_abi">The selected ABI \"%s\" cannot be used to create a packaged application, because the current version of AutoJs6 does not include the above ABI.</string>
+    <string name="text_unable_to_build_apk_as_autojs6_does_not_include_selected_abi">The selected ABI \"%s\" cannot be packaged with the current host: this is a per-ABI build whose embedded template does not include the above ABI. Package with the universal host or the host matching that ABI (the selection can be kept for such a host).</string>
     <string name="text_unavailable">Unavailable</string>
     <string name="text_unavailable_abi_for">ABI \"%s\" is unavailable</string>
     <string name="text_unbound">Unbound</string>

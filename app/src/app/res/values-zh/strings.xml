@@ -2721,7 +2721,7 @@
     <string name="text_typescript_project_rename">重命名项目符号</string>
     <string name="text_typescript_project_rename_applied">已在所有受影响文件中重命名项目符号</string>
     <string name="text_typescript_project_rename_preview">将 \"%1$s\" 重命名为 \"%2$s\", 涉及 %3$d 个文件和 %4$d 个引用? 所有受影响文件将作为一个事务保存.</string>
-    <string name="text_unable_to_build_apk_as_autojs6_does_not_include_selected_abi">选择的 ABI 架构 \"%s\" 无法用于创建打包应用, 因当前 AutoJs6 版本未包含上述 ABI 架构.</string>
+    <string name="text_unable_to_build_apk_as_autojs6_does_not_include_selected_abi">选择的 ABI 架构 \"%s\" 无法用当前本体打包: 当前为分 ABI 版本, 内嵌打包模板未包含上述 ABI 架构. 请改用 universal 本体或对应 ABI 的本体打包 (勾选可以保留, 换本体后即可打包).</string>
     <string name="text_unavailable">不可用</string>
     <string name="text_unavailable_abi_for">ABI \"%s\" 不可用</string>
     <string name="text_unbound">未绑定</string>
