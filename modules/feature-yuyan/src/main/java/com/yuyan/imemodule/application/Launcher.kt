@@ -42,6 +42,22 @@ class Launcher {
         // of on the child thread after dictionary warm-up (keyboard
         // views crashed with "EmojiCompat is not initialized").
         runCatching { YuyanEmojiCompat.init(context) }
+        // DefaultEmojiCompatConfig.create() returns null on devices
+        // without a downloadable-font provider, leaving EmojiCompat
+        // uninitialized; EmojiTextView (candidate bar) then crashes on
+        // inflate. Fall back to a no-op metadata loader so EmojiCompat
+        // exists (load state never succeeds, system emoji font is used).
+        runCatching { androidx.emoji2.text.EmojiCompat.get() }.onFailure {
+            runCatching {
+                androidx.emoji2.text.EmojiCompat.init(
+                    object : androidx.emoji2.text.EmojiCompat.Config(
+                        androidx.emoji2.text.EmojiCompat.MetadataRepoLoader { callback ->
+                            callback.onFailed(IllegalStateException("no emoji font provider"))
+                        }
+                    ) {}
+                )
+            }
+        }
         ThemeManager.init(context.resources.configuration)
         DataBaseKT.instance.sideSymbolDao().getAllSideSymbolPinyin()  //操作一次查询，提前创建数据库，避免使用时才创建数据库
         ClipboardHelper.init()
